@@ -39,6 +39,9 @@ const usage = `Switchyard: one address for every model your machines are running
   switchyard scan [--server-key PORT=FILE]...
       Shows which model servers are running on this machine, and changes nothing.
 
+  switchyard install gateway|agent [the same options]
+      Runs it in the background, now and whenever the machine starts. "uninstall" undoes it.
+
   switchyard version
 `
 
@@ -57,6 +60,10 @@ func main() {
 		err = runAgent(ctx, os.Args[2:])
 	case "scan":
 		err = runScan(ctx, os.Args[2:])
+	case "install":
+		err = install(ctx, os.Args[2:])
+	case "uninstall":
+		err = uninstall(ctx, os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("switchyard", version)
 	case "help", "--help", "-h":
@@ -82,17 +89,38 @@ func dataDir(kind string) string {
 	return filepath.Join(base, ".switchyard", kind)
 }
 
-func runGateway(ctx context.Context, args []string) error {
+type gatewayFlags struct{ listen, dir string }
+
+func parseGateway(args []string) gatewayFlags {
+	var o gatewayFlags
 	f := flag.NewFlagSet("gateway", flag.ExitOnError)
-	listen := f.String("listen", "127.0.0.1:4141", "address to listen on; use 0.0.0.0:4141 for other machines to reach it")
-	dir := f.String("data", dataDir("gateway"), "where its settings are kept")
+	f.StringVar(&o.listen, "listen", "127.0.0.1:4141", "address to listen on; use 0.0.0.0:4141 for other machines to reach it")
+	f.StringVar(&o.dir, "data", dataDir("gateway"), "where its settings are kept")
 	f.Parse(args)
+	return o
+}
+
+func shown(fresh *gateway.Fresh) string {
+	if fresh == nil {
+		return ""
+	}
+	return fmt.Sprintf("\n  Admin key:  %s\n  Join key:   %s\n\nThese are shown once. The admin key signs you in; machines join with the join key.\n\n", fresh.Admin, fresh.Join)
+}
+
+// firstStart makes a new gateway's keys, so that installing it shows them here and not only in a log.
+func firstStart(args []string) (string, error) {
+	_, fresh, err := gateway.New(parseGateway(args).dir, version, slog.New(slog.DiscardHandler))
+	return shown(fresh), err
+}
+
+func runGateway(ctx context.Context, args []string) error {
+	o := parseGateway(args)
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	g, fresh, err := gateway.New(*dir, version, log)
+	g, fresh, err := gateway.New(o.dir, version, log)
 	if err != nil {
 		return err
 	}
-	l, err := net.Listen("tcp", *listen)
+	l, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
 	}
@@ -100,10 +128,7 @@ func runGateway(ctx context.Context, args []string) error {
 	if host, port, _ := net.SplitHostPort(at); host == "::" || host == "0.0.0.0" {
 		at = "127.0.0.1:" + port
 	}
-	fmt.Printf("Switchyard is at http://%s\n", at)
-	if fresh != nil {
-		fmt.Printf("\n  Admin key:  %s\n  Join key:   %s\n\nThese are shown once. The admin key signs you in; machines join with the join key.\n\n", fresh.Admin, fresh.Join)
-	}
+	fmt.Printf("Switchyard is at http://%s\n%s", at, shown(fresh))
 	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -151,6 +176,18 @@ func readKey(path string) (string, error) {
 }
 
 func runAgent(ctx context.Context, args []string) error {
+	o, dir, err := agentOptions(args)
+	if err != nil {
+		return err
+	}
+	if o.ID, err = identity(dir); err != nil {
+		return err
+	}
+	return agent.New(o).Run(ctx)
+}
+
+// agentOptions reads the agent's flags and the key files they name.
+func agentOptions(args []string) (o agent.Options, dataDirectory string, err error) {
 	f := flag.NewFlagSet("agent", flag.ExitOnError)
 	to := f.String("gateway", os.Getenv("SWITCHYARD_GATEWAY"), "the gateway's address")
 	tokenFile := f.String("token-file", "", "file holding the gateway's join key (or set SWITCHYARD_JOIN)")
@@ -164,20 +201,16 @@ func runAgent(ctx context.Context, args []string) error {
 	f.Parse(args)
 	u, err := url.Parse(*to)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("--gateway needs the gateway's address, such as http://10.0.0.5:4141")
+		return o, "", errors.New("--gateway needs the gateway's address, such as http://10.0.0.5:4141")
 	}
 	token := os.Getenv("SWITCHYARD_JOIN")
 	if *tokenFile != "" {
 		if token, err = readKey(*tokenFile); err != nil {
-			return err
+			return o, "", err
 		}
 	}
 	if token == "" {
-		return errors.New("--token-file needs the file with the gateway's join key")
-	}
-	id, err := identity(*dir)
-	if err != nil {
-		return err
+		return o, "", errors.New("--token-file needs the file with the gateway's join key")
 	}
 	level := slog.LevelInfo
 	if *debug {
@@ -187,8 +220,8 @@ func runAgent(ctx context.Context, args []string) error {
 	if port, err := strconv.Atoi(u.Port()); err == nil {
 		skip[port] = true
 	}
-	return agent.New(agent.Options{Gateway: u, Token: token, ID: id, Name: *name, Version: version, Keys: keys, Skip: skip,
-		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}).Run(ctx)
+	return agent.Options{Gateway: u, Token: token, Name: *name, Version: version, Keys: keys, Skip: skip,
+		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}, *dir, nil
 }
 
 // identity is this machine's own, made once, so its name can change.

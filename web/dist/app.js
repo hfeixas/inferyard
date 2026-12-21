@@ -55,10 +55,10 @@ const marks = {
   ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 3v4l3 2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
 }
 const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', off: 'Not offered', away: 'Offline' }
-function status(kind) {
+function status(kind, word = words[kind]) {
   const s = h('span.state.' + kind)
   s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
-  s.append(words[kind])
+  s.append(word)
   return s
 }
 
@@ -221,7 +221,7 @@ function machines() {
   return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the switchyard agent, which finds its model servers and passes requests to them.'))),
     state.machines.map((m) => h('.row', h('div', h('b', m.name), h('span.small.soft', { style: { display: 'block' } }, [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB', 'agent ' + m.version].filter(Boolean).join(', '))),
       h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : 'No model servers are running.'),
-      m.online ? status('ready') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
+      m.online ? status('ready', 'Online') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
     h('section.others', h('h2', { style: { 'margin-bottom': '20px' } }, 'Add a machine'), joining()))
 }
 

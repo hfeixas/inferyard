@@ -135,7 +135,15 @@ func (a *Agent) scan(ctx context.Context) {
 	a.mu.Lock()
 	before := append([]detect.Server(nil), a.servers...)
 	a.servers = found
-	running := summary(slices.DeleteFunc(append([]detect.Server(nil), found...), func(s detect.Server) bool { return !s.Own() }))
+	running := "" // the engines and their models, but not how busy they are
+	for _, s := range found {
+		if s.Own() {
+			running += fmt.Sprintf(" :%d", s.Port)
+			for _, m := range s.Models {
+				running += " " + m.ID
+			}
+		}
+	}
 	for i := range a.servers {
 		a.verify(ctx, &a.servers[i], running)
 	}

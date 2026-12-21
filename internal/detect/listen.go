@@ -167,11 +167,21 @@ func linuxListeners(proc string) []Listener {
 			found = append(found, l.Listener)
 		}
 	}
+	type process struct {
+		pid  int
+		args []string
+	}
+	var engines []process // seen by command line, which everyone may read
 	dirs, _ := filepath.Glob(filepath.Join(proc, "[0-9]*"))
 	for _, dir := range dirs {
 		pid, err := strconv.Atoi(filepath.Base(dir))
 		if err != nil {
 			continue
+		}
+		raw, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+		if args[0] != "" && engineOf(args[0], args[1:]) != "" {
+			engines = append(engines, process{pid, args})
 		}
 		links, err := os.ReadDir(filepath.Join(dir, "fd"))
 		if err != nil {
@@ -187,13 +197,34 @@ func linuxListeners(proc string) []Listener {
 				continue
 			}
 			found[at].PID = pid
-			raw, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
-			if args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"); len(args) > 0 && args[0] != "" {
+			if args[0] != "" {
 				found[at].Exe, found[at].Args = args[0], args[1:]
 			}
 		}
 	}
+	// A server in a container, or another user's, doesn't show which port is its own, but its command line may name it.
+	for i := range found {
+		if found[i].PID != 0 {
+			continue
+		}
+		for _, p := range engines {
+			if namesPort(p.args[1:], found[i].Port) {
+				found[i].PID, found[i].Exe, found[i].Args = p.pid, p.args[0], p.args[1:]
+			}
+		}
+	}
 	return found
+}
+
+// namesPort says whether a command line gives a port: --port 8000, --port=8000 or --host 0.0.0.0:8000.
+func namesPort(args []string, port int) bool {
+	want := strconv.Itoa(port)
+	for i, a := range args {
+		if a == want && i > 0 && strings.HasPrefix(args[i-1], "-") || strings.HasSuffix(a, "="+want) || strings.HasSuffix(a, ":"+want) {
+			return true
+		}
+	}
+	return false
 }
 
 type procListener struct {

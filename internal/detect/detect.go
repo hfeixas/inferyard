@@ -187,16 +187,23 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	byProcess := engineOf(l.Exe, l.Args)
 	s.own, s.pid = byProcess != "", l.PID
 	r, ok := get(ctx, s.Base, "/v1/models", key)
-	if !ok {
+	if !ok || strings.HasPrefix(r.header.Get("Server"), "Switchyard") { // another gateway offers what is offered already
 		return s, false
 	}
 	switch {
 	case r.status == 401 || r.status == 403:
-		// Plenty of things turn strangers away. It counts as a model server only when its process says so.
-		if byProcess == "" {
+		// Plenty of things turn strangers away. It counts as a model server only when its process or its answer says so.
+		s.Engine = first(byProcess, engineOf(r.header.Get("Server"), nil))
+		if s.Engine == "" && refusedLikeAModel(r) {
+			s.Engine = "openai-compatible"
+		}
+		if s.Engine == "" {
 			return s, false
 		}
-		s.Engine, s.State, s.Why = byProcess, NeedsKey, "It wants an API key before it says which models it has."
+		s.State, s.Why = NeedsKey, fmt.Sprintf("It wants an API key. Save the key in a file there and start the agent with --server-key %d=FILE.", l.Port)
+		if key != "" {
+			s.Why = fmt.Sprintf("It didn't take the key given with --server-key %d.", l.Port)
+		}
 		return s, true
 	case r.status == 503 && byProcess != "":
 		s.Engine, s.State, s.Why = byProcess, Loading, "It is still loading."
@@ -241,6 +248,17 @@ var signatures = []struct{ word, engine string }{
 
 // engineOf reads the engine from a process. Only the program and what it was told to run are looked at, so a model's
 // folder or a flag's value never names the engine.
+// refusedLikeAModel says whether a refusal has the shape the OpenAI API gives its errors.
+func refusedLikeAModel(r reply) bool {
+	var body struct {
+		Error struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(r.body, &body) == nil && body.Error.Message != "" && body.Error.Type != ""
+}
+
 func engineOf(exe string, args []string) string {
 	say := []string{filepath.Base(exe), exe}
 	for i, a := range args {

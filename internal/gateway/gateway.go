@@ -141,7 +141,10 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Server", "Switchyard") // so an agent on this machine knows it isn't a model server
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // Who may do what ------------------------------------------------------------------------------------------------------

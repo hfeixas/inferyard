@@ -2,6 +2,7 @@ package detect
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -119,5 +120,51 @@ func TestParsers(t *testing.T) {
 	linux := linuxListeners(root)
 	if len(linux) != 1 || linux[0].Host != "10.0.0.5" || linux[0].Port != 8888 || linux[0].PID != 77 || linux[0].Exe != "/opt/tensorfold" {
 		t.Errorf("proc: %+v", linux)
+	}
+}
+
+func TestAContainersServerIsKnownByItsCommandLine(t *testing.T) {
+	proc := t.TempDir()
+	write := func(path, text string) {
+		full := filepath.Join(proc, path)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 10.0.0.5:8888 and 127.0.0.1:5555, both listening, their processes' sockets not ours to see.
+	write("net/tcp", "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"+
+		"   0: 0500000A:22B8 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 77 1 0 100 0 0 10 0\n"+
+		"   1: 0100007F:15B3 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 78 1 0 100 0 0 10 0\n")
+	write("40/cmdline", "tensorfold\x00serve\x00/model\x00--host\x0010.0.0.5\x00--port\x008888\x00")
+	write("41/cmdline", "vim\x00notes-5555\x00")
+	got := onePerPort(linuxListeners(proc))
+	if len(got) != 2 || got[0].Port != 5555 || got[0].PID != 0 || got[1].Port != 8888 || got[1].PID != 40 || got[1].Host != "10.0.0.5" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestWhoRefusesMatters(t *testing.T) {
+	for name, c := range map[string]struct {
+		server, body, engine string
+		found                bool
+	}{
+		"an engine that names itself": {"TensorFold", `{"error": {"message": "A valid API key is required", "type": "invalid_request_error"}}`, "tensorfold", true},
+		"OpenAI's error":              {"", `{"error":{"message":"Unauthorized","type":"invalid_request_error"}}`, "openai-compatible", true},
+		"some other service":          {"", `{"error":"Not the hub."}`, "", false},
+		"nothing said":                {"AirTunes/950.7.1", ``, "", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Server", c.server)
+			w.WriteHeader(401)
+			io.WriteString(w, c.body)
+		}))
+		u, _ := url.Parse(srv.URL)
+		port, _ := strconv.Atoi(u.Port())
+		s, ok := Look(t.Context(), Listener{Port: port, Host: "127.0.0.1"}, "")
+		if ok != c.found || (ok && (s.Engine != c.engine || s.State != NeedsKey)) {
+			t.Errorf("%s: %v %+v", name, ok, s)
+		}
+		srv.Close()
 	}
 }
