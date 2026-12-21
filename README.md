@@ -68,7 +68,7 @@ Codex, Python and curl. It tells you when the tool's first request gets through,
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and
 changes nothing.
 
-**What the agent costs:** about half a percent of one core and 25 MB. It sees a new model server within a few seconds, and
+**What the agent costs:** under half a percent of one core and about 25 MB. It sees a new model server within a few seconds, and
 a stopped one too. Programs that aren't model servers are asked once or twice, and then left alone.
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add

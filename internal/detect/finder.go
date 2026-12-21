@@ -37,7 +37,8 @@ type Options struct {
 }
 
 const (
-	lookAgain = 15 * time.Second // how often a server is asked again what it is and which models it has
+	lookAgain = time.Minute      // how often a server is asked again what it is and which models it has
+	lookSoon  = 15 * time.Second // and one that loads and drops models as it runs
 	seldom    = 5 * time.Minute  // how often, at last, a web server that isn't one
 	hardly    = time.Hour        // and a program that isn't even that
 )
@@ -125,6 +126,9 @@ func (f *Finder) ask(ctx context.Context, p *place, l Listener, key string) {
 		p.server, p.mute = &s, false
 		if s.State != Loading { // or at each look, so that it is offered as soon as it is ready
 			p.next = now.Add(lookAgain)
+			if s.Engine == "ollama" || s.Engine == "lmstudio" {
+				p.next = now.Add(lookSoon)
+			}
 		}
 	case s.mute && p.server != nil:
 		p.mute = true
@@ -154,9 +158,12 @@ func leave(s Server, age time.Duration) time.Duration {
 // refresh sees how busy a server is.
 func (f *Finder) refresh(ctx context.Context, p *place) {
 	s := *p.server
-	Refresh(ctx, &s)
+	answers := Refresh(ctx, &s)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p.asking = false
 	p.server = &s
+	if !answers {
+		p.next = time.Time{} // the next look finds out more
+	}
 }

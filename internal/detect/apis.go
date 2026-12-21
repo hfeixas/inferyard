@@ -35,9 +35,9 @@ func Speaks(ctx context.Context, s Server) []string {
 }
 
 // Refresh reads again how busy a server is.
-func Refresh(ctx context.Context, s *Server) {
+func Refresh(ctx context.Context, s *Server) (answers bool) {
 	if s.Load == nil {
-		return
+		return true
 	}
 	r, ok := get(ctx, s.Base, "/metrics", s.Key)
 	if l := loadOf(r); ok && l != nil {
@@ -46,4 +46,5 @@ func Refresh(ctx context.Context, s *Server) {
 		}
 		s.Load = l
 	}
+	return ok
 }
