@@ -243,9 +243,6 @@ func part(b obj) obj {
 	return nil
 }
 
-// Estimate guesses a request's tokens, four characters to one, for a model that can't count them.
-func Estimate(body []byte) int { return max(1, len(body)/4) }
-
 var stops = map[string]string{"stop": "end_turn", "length": "max_tokens", "tool_calls": "tool_use", "function_call": "tool_use", "content_filter": "refusal"}
 
 func usage(v any) obj {

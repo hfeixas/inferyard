@@ -1,0 +1,349 @@
+package gateway
+
+import (
+	"hash/fnv"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"switchyard/internal/agent"
+	"switchyard/internal/detect"
+	"switchyard/internal/tunnel"
+)
+
+// goneAfter is how long a machine may say nothing before its models are no longer offered.
+const goneAfter = 15 * time.Second
+
+type machine struct {
+	agent.Report
+	seen      time.Time
+	pool      *tunnel.Pool
+	transport *http.Transport
+}
+
+// fleet is every machine, what it serves, and what we have sent there.
+type fleet struct {
+	mu       sync.RWMutex
+	machines map[string]*machine
+	flying   map[string]int // requests of ours at each server now, by place
+	stuck    map[uint64]stay
+	store    *Store
+	speeds   func(place, model string) Speed
+	changed  func()
+}
+
+// stay remembers where a conversation went, so its next turn finds its prompt cache.
+type stay struct {
+	place string
+	at    time.Time
+}
+
+func newFleet(store *Store) *fleet {
+	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }}
+}
+
+func place(machine string, port int) string { return machine + ":" + strconv.Itoa(port) }
+
+func (f *fleet) report(r agent.Report) {
+	f.mu.Lock()
+	m := f.machines[r.ID]
+	if m == nil {
+		m = &machine{}
+		f.machines[r.ID] = m
+	}
+	back := time.Since(m.seen) > goneAfter
+	was := shape(m.Servers)
+	m.Report, m.seen = r, time.Now()
+	if m.pool == nil {
+		m.pool = tunnel.NewPool()
+		m.transport = m.pool.Transport()
+	}
+	f.mu.Unlock()
+	if back || was != shape(r.Servers) {
+		f.changed()
+	}
+}
+
+// shape is what matters of a machine's servers to someone choosing a model: not how busy they are.
+func shape(all []detect.Server) string {
+	var b strings.Builder
+	for _, s := range all {
+		b.WriteString(strconv.Itoa(s.Port) + s.Engine + string(s.State))
+		for _, m := range s.Models {
+			b.WriteString(" " + m.ID + strconv.FormatBool(m.Loaded))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (f *fleet) tunnel(id string) *tunnel.Pool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if m := f.machines[id]; m != nil {
+		return m.pool
+	}
+	return nil
+}
+
+// backend is one model at one server, as a request could be sent to it.
+type backend struct {
+	place     string
+	machine   string
+	name      string
+	port      int
+	server    detect.Server
+	model     detect.Model
+	busy      int
+	transport http.RoundTripper
+}
+
+func (b backend) full() bool {
+	return b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
+}
+
+// pressure compares how loaded two servers are: the share of its slots in use.
+func (b backend) pressure() float64 {
+	slots := 4 // when it doesn't say
+	if b.server.Load != nil && b.server.Load.Slots > 0 {
+		slots = b.server.Load.Slots
+	}
+	return float64(b.busy) / float64(slots)
+}
+
+// backends lists every model that can be asked now.
+func (f *fleet) backends() []backend {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	var out []backend
+	for id, m := range f.machines {
+		if time.Since(m.seen) > goneAfter {
+			continue
+		}
+		for _, s := range m.Servers {
+			at := place(id, s.Port)
+			if s.State != detect.Ready || s.Front != 0 || !f.store.shared(at, !s.Cloud) {
+				continue
+			}
+			busy := f.flying[at]
+			if s.Load != nil {
+				busy = max(busy, s.Load.Running+s.Load.Waiting)
+			}
+			for _, model := range s.Models {
+				out = append(out, backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.transport})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].place+out[i].model.ID < out[j].place+out[j].model.ID })
+	return out
+}
+
+// route lists where a request for name may go, best first, and the name's alias when it is one.
+func (f *fleet) route(name string, conversation uint64) (order []backend, alias string) {
+	all := f.backends()
+	tiers := [][]backend{serving(all, name)}
+	if a, ok := aliasFor(f.store.Aliases(), name); ok && (a.Name == name || len(tiers[0]) == 0) {
+		alias, tiers = a.Name, nil
+		for _, t := range a.Targets {
+			tiers = append(tiers, serving(all, t))
+		}
+		if a.Spill {
+			var free, full [][]backend
+			for _, t := range tiers {
+				var open, shut []backend
+				for _, b := range t {
+					if b.full() {
+						shut = append(shut, b)
+					} else {
+						open = append(open, b)
+					}
+				}
+				free, full = append(free, open), append(full, shut)
+			}
+			tiers = append(free, full...)
+		}
+	}
+	f.mu.RLock()
+	home := f.stuck[conversation]
+	f.mu.RUnlock()
+	for _, t := range tiers {
+		sort.SliceStable(t, func(i, j int) bool {
+			a, b := t[i], t[j]
+			// Where the conversation already is, its prompt needn't be read again: worth waiting for, unless it is full and
+			// another isn't.
+			if x, y := a.place == home.place && !a.full(), b.place == home.place && !b.full(); x != y {
+				return x
+			}
+			if a.model.Loaded != b.model.Loaded {
+				return a.model.Loaded
+			}
+			return a.pressure() < b.pressure()
+		})
+		order = append(order, t...)
+	}
+	return order, alias
+}
+
+func serving(all []backend, name string) []backend {
+	var out []backend
+	for _, b := range all {
+		if strings.EqualFold(b.model.ID, name) || strings.EqualFold(b.name+"/"+b.model.ID, name) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func aliasFor(all []Alias, name string) (Alias, bool) {
+	best, found := Alias{}, false
+	for _, a := range all {
+		if a.Name == name {
+			return a, true
+		}
+		if start, wild := strings.CutSuffix(a.Name, "*"); wild && strings.HasPrefix(name, start) && len(a.Name) > len(best.Name) {
+			best, found = a, true
+		}
+	}
+	return best, found
+}
+
+func (f *fleet) settle(conversation uint64, at string) {
+	if conversation == 0 {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stuck[conversation] = stay{at, time.Now()}
+	if len(f.stuck) > 5000 {
+		for k, s := range f.stuck {
+			if time.Since(s.at) > time.Hour {
+				delete(f.stuck, k)
+			}
+		}
+		for k := range f.stuck {
+			if len(f.stuck) <= 5000 {
+				break
+			}
+			delete(f.stuck, k)
+		}
+	}
+}
+
+func (f *fleet) fly(at string, by int) {
+	f.mu.Lock()
+	if f.flying[at] += by; f.flying[at] <= 0 {
+		delete(f.flying, at)
+	}
+	f.mu.Unlock()
+}
+
+// conversationOf tells conversations apart by who asks and how they open, which stays the same from turn to turn.
+func conversationOf(key string, opening ...[]byte) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(key))
+	some := false
+	for _, o := range opening {
+		h.Write(o)
+		some = some || len(o) > 0
+	}
+	if !some {
+		return 0
+	}
+	return h.Sum64()
+}
+
+// What the fleet looks like from outside --------------------------------------------------------------------------------
+
+// Speed is what requests through the gateway have measured, in tokens a second; 0 until there are some.
+type Speed struct {
+	Write   float64 `json:"write,omitempty"`
+	Read    float64 `json:"read,omitempty"`
+	FirstMs int     `json:"firstMs,omitempty"`
+	Samples int     `json:"samples"`
+}
+
+type ModelView struct {
+	detect.Model
+	Speed   Speed    `json:"speed"`
+	Aliases []string `json:"aliases"`
+}
+
+type ServerView struct {
+	Place   string       `json:"place"`
+	Port    int          `json:"port"`
+	Engine  string       `json:"engine"`
+	Version string       `json:"version,omitempty"`
+	State   string       `json:"state"` // ready, busy, loading, needs-key, failing
+	Why     string       `json:"why,omitempty"`
+	Shared  bool         `json:"shared"`
+	Cloud   bool         `json:"cloud,omitempty"`
+	Front   int          `json:"front,omitempty"`
+	Load    *detect.Load `json:"load,omitempty"`
+	Ours    int          `json:"ours"`
+	APIs    []string     `json:"apis"`
+	Models  []ModelView  `json:"models"`
+	Count   int          `json:"count"`
+}
+
+type MachineView struct {
+	ID       string       `json:"id"`
+	Name     string       `json:"name"`
+	OS       string       `json:"os"`
+	Arch     string       `json:"arch"`
+	MemoryGB int          `json:"memoryGB,omitempty"`
+	Version  string       `json:"version"`
+	Online   bool         `json:"online"`
+	Seen     time.Time    `json:"seen"`
+	Servers  []ServerView `json:"servers"`
+}
+
+func (f *fleet) view() []MachineView {
+	aliases := f.store.Aliases()
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	out := []MachineView{}
+	for id, m := range f.machines {
+		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.seen.UTC(), Servers: []ServerView{}}
+		for _, s := range m.Servers {
+			at := place(id, s.Port)
+			sv := ServerView{Place: at, Port: s.Port, Engine: s.Engine, Version: s.Version, State: string(s.State), Why: s.Why, Shared: s.Front == 0 && f.store.shared(at, !s.Cloud), Cloud: s.Cloud, Front: s.Front,
+				Load: s.Load, Ours: f.flying[at], APIs: s.APIs, Models: []ModelView{}, Count: len(s.Models)}
+			if s.State == detect.Ready && s.Load != nil && s.Load.Slots > 0 && max(s.Load.Running+s.Load.Waiting, f.flying[at]) >= s.Load.Slots {
+				sv.State = "busy"
+			}
+			for i, model := range s.Models {
+				if i == 40 {
+					break // a proxy to a cloud: Count says how many there are
+				}
+				mv := ModelView{Model: model, Speed: f.speeds(at, model.ID), Aliases: []string{}}
+				for _, a := range aliases {
+					for _, t := range a.Targets {
+						if strings.EqualFold(t, model.ID) || strings.EqualFold(t, m.Name+"/"+model.ID) {
+							mv.Aliases = append(mv.Aliases, a.Name)
+							break
+						}
+					}
+				}
+				sv.Models = append(sv.Models, mv)
+			}
+			v.Servers = append(v.Servers, sv)
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (f *fleet) forget(id string) {
+	f.mu.Lock()
+	if m := f.machines[id]; m != nil {
+		m.pool.Close()
+		m.transport.CloseIdleConnections()
+		delete(f.machines, id)
+	}
+	f.mu.Unlock()
+	f.changed()
+}

@@ -1,0 +1,200 @@
+package gateway
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Record is one request, without a word of what was said in it.
+type Record struct {
+	At      time.Time `json:"at"`
+	Client  string    `json:"client"`
+	Asked   string    `json:"asked"` // the name the client used
+	Model   string    `json:"model"`
+	Machine string    `json:"machine"`
+	Place   string    `json:"place"`
+	Run     string    `json:"run,omitempty"`
+	Task    string    `json:"task,omitempty"`
+	Agent   string    `json:"agent,omitempty"`
+	In      int       `json:"in"`
+	Cached  int       `json:"cached"`
+	Out     int       `json:"out"`
+	FirstMs int       `json:"firstMs"`
+	Ms      int       `json:"ms"`
+	Status  int       `json:"status"`
+	Tries   int       `json:"tries,omitempty"` // servers tried before this one
+	Queued  bool      `json:"queued,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+
+const kept = 20000
+
+// ledger keeps the latest requests in memory and all of them in a file.
+type ledger struct {
+	mu   sync.Mutex
+	all  []Record
+	file *os.File
+}
+
+func openLedger(dir string) (*ledger, error) {
+	path := filepath.Join(dir, "requests.jsonl")
+	l := &ledger{}
+	if f, err := os.Open(path); err == nil {
+		lines := bufio.NewScanner(f)
+		lines.Buffer(nil, 1<<20)
+		for lines.Scan() {
+			var r Record
+			if json.Unmarshal(lines.Bytes(), &r) == nil {
+				l.all = append(l.all, r)
+				if len(l.all) > 2*kept {
+					l.all = slices.Clone(l.all[len(l.all)-kept:])
+				}
+			}
+		}
+		f.Close()
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	l.file = f
+	return l, err
+}
+
+func (l *ledger) add(r Record) {
+	line, _ := json.Marshal(r)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.all = append(l.all, r)
+	if len(l.all) > 2*kept {
+		l.all = slices.Clone(l.all[len(l.all)-kept:])
+	}
+	l.file.Write(append(line, '\n'))
+}
+
+func (l *ledger) latest(n int, keep func(Record) bool) []Record {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := []Record{}
+	for i := len(l.all) - 1; i >= 0 && len(out) < n; i-- {
+		if keep(l.all[i]) {
+			out = append(out, l.all[i])
+		}
+	}
+	return out
+}
+
+// speed is the middle of a model's last requests, each counted only for what it can show.
+func (l *ledger) speed(at, model string) Speed {
+	var write, read, first []float64
+	for _, r := range l.latest(40, func(r Record) bool { return r.Place == at && r.Model == model && r.Status == 200 && r.Error == "" }) {
+		if after := r.Ms - r.FirstMs; r.Out >= 24 && r.FirstMs > 0 && after > 0 {
+			write = append(write, float64(r.Out-1)*1000/float64(after))
+		}
+		if fresh := r.In - r.Cached; fresh >= 1000 && r.FirstMs > 0 && !r.Queued {
+			read = append(read, float64(fresh)*1000/float64(r.FirstMs))
+		}
+		if r.FirstMs > 0 {
+			first = append(first, float64(r.FirstMs))
+		}
+	}
+	return Speed{Write: middle(write), Read: middle(read), FirstMs: int(middle(first)), Samples: len(first)}
+}
+
+func middle(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	sort.Float64s(v)
+	return v[len(v)/2]
+}
+
+// Total is what a group of requests used.
+type Total struct {
+	Name     string  `json:"name"`
+	Requests int     `json:"requests"`
+	Failed   int     `json:"failed"`
+	In       int     `json:"in"`
+	Cached   int     `json:"cached"`
+	Out      int     `json:"out"`
+	FirstMs  int     `json:"firstMs"`
+	Write    float64 `json:"write"`
+}
+
+func totals(all []Record, by func(Record) string) []Total {
+	groups := map[string][]Record{}
+	for _, r := range all {
+		if name := by(r); name != "" {
+			groups[name] = append(groups[name], r)
+		}
+	}
+	out := []Total{}
+	for name, rs := range groups {
+		t := Total{Name: name, Requests: len(rs)}
+		var first, write []float64
+		for _, r := range rs {
+			t.In, t.Cached, t.Out = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out
+			if r.Status != 200 || r.Error != "" {
+				t.Failed++
+				continue
+			}
+			if r.FirstMs > 0 {
+				first = append(first, float64(r.FirstMs))
+				if r.Out >= 24 && r.Ms > r.FirstMs {
+					write = append(write, float64(r.Out-1)*1000/float64(r.Ms-r.FirstMs))
+				}
+			}
+		}
+		t.FirstMs, t.Write = int(middle(first)), middle(write)
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Requests > out[j].Requests })
+	return out
+}
+
+// meter reads what an answer used from the answer itself, in whichever API it is.
+type meter struct{ in, cached, out int }
+
+var usageWord = []byte(`"usage"`)
+
+func (m *meter) read(data []byte) {
+	if !bytes.Contains(data, usageWord) {
+		return
+	}
+	type details struct {
+		Cached int `json:"cached_tokens"`
+	}
+	type usage struct {
+		Prompt        int     `json:"prompt_tokens"`
+		Completion    int     `json:"completion_tokens"`
+		Details       details `json:"prompt_tokens_details"`
+		Input         int     `json:"input_tokens"`
+		Output        int     `json:"output_tokens"`
+		CacheRead     int     `json:"cache_read_input_tokens"`
+		CacheWrite    int     `json:"cache_creation_input_tokens"`
+		ResponsesMore details `json:"input_tokens_details"`
+	}
+	var e struct {
+		Usage    *usage `json:"usage"`
+		Message  struct{ Usage *usage }
+		Response struct{ Usage *usage }
+	}
+	if json.Unmarshal(data, &e) != nil {
+		return
+	}
+	for _, u := range []*usage{e.Usage, e.Message.Usage, e.Response.Usage} {
+		if u == nil {
+			continue
+		}
+		if u.Prompt > 0 {
+			m.in, m.cached = u.Prompt, u.Details.Cached
+		} else if u.Input+u.CacheRead+u.CacheWrite > 0 {
+			m.in, m.cached = u.Input+u.CacheRead+u.CacheWrite, max(u.CacheRead, u.ResponsesMore.Cached)
+		}
+		m.out = max(m.out, u.Completion, u.Output)
+	}
+}

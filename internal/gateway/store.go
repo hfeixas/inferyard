@@ -1,0 +1,223 @@
+package gateway
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Alias is a name of yours for whichever model should answer to it.
+type Alias struct {
+	// Name is what clients ask for. It may end in * to answer for every name that starts so ("claude-*").
+	Name string `json:"name"`
+	// Targets are models, best first: the first one that can answer does.
+	Targets []string `json:"targets"`
+	// Spill sends a request to the next target when every slot of the first is taken, rather than wait.
+	Spill bool `json:"spill,omitempty"`
+}
+
+// Key lets a client in. Only its hash is kept.
+type Key struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Hash    string    `json:"hash,omitempty"`
+	Hint    string    `json:"hint"`
+	Created time.Time `json:"created"`
+	Used    time.Time `json:"used,omitzero"`
+}
+
+type state struct {
+	Admin   string          `json:"admin"` // hash of the admin's key
+	Join    string          `json:"join"`  // hash of the key machines join with
+	Keys    []Key           `json:"keys"`
+	Aliases []Alias         `json:"aliases"`
+	Shared  map[string]bool `json:"shared"` // machine:port, where it differs from the default
+}
+
+// Store keeps the gateway's settings in one file.
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	s    state
+}
+
+func hash(key string) string { h := sha256.Sum256([]byte(key)); return hex.EncodeToString(h[:]) }
+
+func newKey(prefix string) string {
+	b := make([]byte, 24)
+	rand.Read(b)
+	return prefix + base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Fresh is what a new gateway tells its owner, once.
+type Fresh struct{ Admin, Join string }
+
+// Open reads the settings in dir, or makes new ones.
+func Open(dir string) (*Store, *Fresh, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	st := &Store{path: filepath.Join(dir, "gateway.json")}
+	data, err := os.ReadFile(st.path)
+	if errors.Is(err, os.ErrNotExist) {
+		fresh := &Fresh{newKey("sy_admin_"), newKey("sy_join_")}
+		st.s = state{Admin: hash(fresh.Admin), Join: hash(fresh.Join), Shared: map[string]bool{}}
+		return st, fresh, st.save()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := json.Unmarshal(data, &st.s); err != nil {
+		return nil, nil, err
+	}
+	if st.s.Shared == nil {
+		st.s.Shared = map[string]bool{}
+	}
+	return st, nil, nil
+}
+
+func (st *Store) save() error {
+	data, err := json.MarshalIndent(st.s, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := st.path + ".new"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, st.path)
+}
+
+func matches(key, hashed string) bool {
+	return key != "" && hashed != "" && subtle.ConstantTimeCompare([]byte(hash(key)), []byte(hashed)) == 1
+}
+
+func (st *Store) IsAdmin(key string) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return matches(key, st.s.Admin)
+}
+func (st *Store) IsJoin(key string) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return matches(key, st.s.Join)
+}
+
+// NewJoin replaces the key machines join with. Machines that used the old one must be given the new one.
+func (st *Store) NewJoin() (string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	key := newKey("sy_join_")
+	st.s.Join = hash(key)
+	return key, st.save()
+}
+
+// Client is the key a request came with, if it is one of ours.
+func (st *Store) Client(key string) (Key, bool) {
+	if key == "" {
+		return Key{}, false
+	}
+	h := hash(key)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := range st.s.Keys {
+		if subtle.ConstantTimeCompare([]byte(h), []byte(st.s.Keys[i].Hash)) == 1 {
+			if now := time.Now(); now.Sub(st.s.Keys[i].Used) > time.Minute {
+				st.s.Keys[i].Used = now.UTC()
+				st.save()
+			}
+			return st.s.Keys[i], true
+		}
+	}
+	return Key{}, false
+}
+
+func (st *Store) AddKey(name string) (Key, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 60 {
+		return Key{}, "", errors.New("give the key a name of up to 60 characters")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	secret := newKey("sy_")
+	k := Key{ID: newKey("")[:10], Name: name, Hash: hash(secret), Hint: secret[len(secret)-4:], Created: time.Now().UTC()}
+	st.s.Keys = append(st.s.Keys, k)
+	return k, secret, st.save()
+}
+
+func (st *Store) DropKey(id string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.Keys = slices.DeleteFunc(st.s.Keys, func(k Key) bool { return k.ID == id })
+	return st.save()
+}
+
+func (st *Store) Keys() []Key {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	out := slices.Clone(st.s.Keys)
+	for i := range out {
+		out[i].Hash = ""
+	}
+	return out
+}
+
+func (st *Store) Aliases() []Alias {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return slices.Clone(st.s.Aliases)
+}
+
+var aliasName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}\*?$`)
+
+func (st *Store) SetAlias(a Alias) error {
+	if !aliasName.MatchString(a.Name) {
+		return errors.New("a name is letters, digits and . _ : / -, and may end in *")
+	}
+	a.Targets = slices.DeleteFunc(a.Targets, func(t string) bool { return strings.TrimSpace(t) == "" || t == a.Name })
+	if len(a.Targets) == 0 {
+		return errors.New("choose at least one model for it")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if i := slices.IndexFunc(st.s.Aliases, func(x Alias) bool { return x.Name == a.Name }); i >= 0 {
+		st.s.Aliases[i] = a
+	} else {
+		st.s.Aliases = append(st.s.Aliases, a)
+	}
+	return st.save()
+}
+
+func (st *Store) DropAlias(name string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.Aliases = slices.DeleteFunc(st.s.Aliases, func(a Alias) bool { return a.Name == name })
+	return st.save()
+}
+
+func (st *Store) shared(at string, byDefault bool) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if on, said := st.s.Shared[at]; said {
+		return on
+	}
+	return byDefault
+}
+
+func (st *Store) Share(at string, on bool) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.Shared[at] = on
+	return st.save()
+}

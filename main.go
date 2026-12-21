@@ -1,29 +1,244 @@
+// Switchyard gives every AI client one address for whatever models your machines are running.
 package main
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"flag"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
 
+	"switchyard/internal/agent"
 	"switchyard/internal/detect"
+	"switchyard/internal/gateway"
 )
 
+var version = "0.1.0-dev"
+
+const usage = `Switchyard: one address for every model your machines are running.
+
+  switchyard gateway [--listen 127.0.0.1:4141] [--data DIR]
+      The address your tools connect to, and its web page.
+
+  switchyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]...
+      On each machine that runs models: finds them and offers them to the gateway.
+
+  switchyard scan [--server-key PORT=FILE]...
+      Shows which model servers are running on this machine, and changes nothing.
+
+  switchyard version
+`
+
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "scan" {
-		found, err := detect.Find(context.Background(), detect.Options{})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		for i := range found {
-			if len(found[i].Models) > 3 {
-				found[i].Models = found[i].Models[:3]
-			}
-			line, _ := json.Marshal(found[i])
-			fmt.Println(string(line))
-		}
-		return
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
 	}
-	fmt.Println("usage: switchyard scan")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	switch os.Args[1] {
+	case "gateway":
+		err = runGateway(ctx, os.Args[2:])
+	case "agent":
+		err = runAgent(ctx, os.Args[2:])
+	case "scan":
+		err = runScan(ctx, os.Args[2:])
+	case "version", "--version", "-v":
+		fmt.Println("switchyard", version)
+	case "help", "--help", "-h":
+		fmt.Print(usage)
+	default:
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "switchyard:", err)
+		os.Exit(1)
+	}
+}
+
+func dataDir(kind string) string {
+	if d := os.Getenv("SWITCHYARD_DATA"); d != "" {
+		return filepath.Join(d, kind)
+	}
+	base, err := os.UserHomeDir()
+	if err != nil {
+		base = "."
+	}
+	return filepath.Join(base, ".switchyard", kind)
+}
+
+func runGateway(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("gateway", flag.ExitOnError)
+	listen := f.String("listen", "127.0.0.1:4141", "address to listen on; use 0.0.0.0:4141 for other machines to reach it")
+	dir := f.String("data", dataDir("gateway"), "where its settings are kept")
+	f.Parse(args)
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	g, fresh, err := gateway.New(*dir, version, log)
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	at := l.Addr().String()
+	if host, port, _ := net.SplitHostPort(at); host == "::" || host == "0.0.0.0" {
+		at = "127.0.0.1:" + port
+	}
+	fmt.Printf("Switchyard is at http://%s\n", at)
+	if fresh != nil {
+		fmt.Printf("\n  Admin key:  %s\n  Join key:   %s\n\nThese are shown once. The admin key signs you in; machines join with the join key.\n\n", fresh.Admin, fresh.Join)
+	}
+	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second}
+	go func() {
+		<-ctx.Done()
+		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if server.Shutdown(wait) != nil {
+			server.Close()
+		}
+	}()
+	if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// keyFiles are --server-key flags: a port, and the file that holds the key its server wants.
+type keyFiles map[int]string
+
+func (k keyFiles) String() string { return "" }
+func (k keyFiles) Set(v string) error {
+	port, path, ok := strings.Cut(v, "=")
+	n, err := strconv.Atoi(port)
+	if !ok || err != nil {
+		return errors.New("write it as PORT=FILE")
+	}
+	key, err := readKey(path)
+	k[n] = key
+	return err
+}
+
+func readKey(path string) (string, error) {
+	if rest, home := strings.CutPrefix(path, "~/"); home {
+		dir, _ := os.UserHomeDir()
+		path = filepath.Join(dir, rest)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	key := strings.TrimSpace(string(data))
+	if key == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return key, nil
+}
+
+func runAgent(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("agent", flag.ExitOnError)
+	to := f.String("gateway", os.Getenv("SWITCHYARD_GATEWAY"), "the gateway's address")
+	tokenFile := f.String("token-file", "", "file holding the gateway's join key (or set SWITCHYARD_JOIN)")
+	host, _ := os.Hostname()
+	host, _, _ = strings.Cut(host, ".")
+	name := f.String("name", host, "what this machine is called")
+	dir := f.String("data", dataDir("agent"), "where it keeps its identity")
+	debug := f.Bool("debug", false, "say more")
+	keys := keyFiles{}
+	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
+	f.Parse(args)
+	u, err := url.Parse(*to)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("--gateway needs the gateway's address, such as http://10.0.0.5:4141")
+	}
+	token := os.Getenv("SWITCHYARD_JOIN")
+	if *tokenFile != "" {
+		if token, err = readKey(*tokenFile); err != nil {
+			return err
+		}
+	}
+	if token == "" {
+		return errors.New("--token-file needs the file with the gateway's join key")
+	}
+	id, err := identity(*dir)
+	if err != nil {
+		return err
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	skip := map[int]bool{}
+	if port, err := strconv.Atoi(u.Port()); err == nil {
+		skip[port] = true
+	}
+	return agent.New(agent.Options{Gateway: u, Token: token, ID: id, Name: *name, Version: version, Keys: keys, Skip: skip,
+		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}).Run(ctx)
+}
+
+// identity is this machine's own, made once, so its name can change.
+func identity(dir string) (string, error) {
+	path := filepath.Join(dir, "id")
+	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		return strings.TrimSpace(string(data)), nil
+	}
+	b := make([]byte, 8)
+	rand.Read(b)
+	id := hex.EncodeToString(b)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return id, os.WriteFile(path, []byte(id+"\n"), 0o600)
+}
+
+func runScan(ctx context.Context, args []string) error {
+	f := flag.NewFlagSet("scan", flag.ExitOnError)
+	keys := keyFiles{}
+	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
+	f.Parse(args)
+	found, err := detect.Find(ctx, detect.Options{Keys: keys})
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		fmt.Println("No model servers are running here.")
+		return nil
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "PORT\tENGINE\tSTATE\tSLOTS\tMODELS")
+	for _, s := range found {
+		state, slots, models := string(s.State), "-", make([]string, 0, 3)
+		if s.Front != 0 {
+			state = fmt.Sprintf("in front of :%d", s.Front)
+		} else if s.Cloud {
+			state = "a cloud's"
+		}
+		if s.Load != nil && s.Load.Slots > 0 {
+			slots = fmt.Sprintf("%d of %d", s.Load.Running, s.Load.Slots)
+		}
+		for i, m := range s.Models {
+			if i == 3 {
+				models = append(models, fmt.Sprintf("and %d more", len(s.Models)-3))
+				break
+			}
+			models = append(models, m.ID)
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", s.Port, strings.TrimSpace(s.Engine+" "+s.Version), state, slots, strings.Join(models, ", "))
+	}
+	return w.Flush()
 }

@@ -1,0 +1,355 @@
+// Package agent runs on each machine: it finds the inference servers there, tells the gateway about them, and passes the
+// gateway's requests on to them. It reaches nothing but the servers it found, and their keys never leave the machine.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"switchyard/internal/detect"
+	"switchyard/internal/tunnel"
+)
+
+// Report is what a machine says of itself.
+type Report struct {
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	OS       string          `json:"os"`
+	Arch     string          `json:"arch"`
+	MemoryGB int             `json:"memoryGB,omitempty"`
+	Version  string          `json:"version"`
+	Servers  []detect.Server `json:"servers"`
+}
+
+type Options struct {
+	Gateway *url.URL
+	Token   string
+	ID      string
+	Name    string
+	Version string
+	// Keys by port, for servers that want one.
+	Keys map[int]string
+	// Skip these ports: the gateway's own, when it is on this machine.
+	Skip map[int]bool
+	Log  *slog.Logger
+	// Find looks for servers: detect.Find unless a test says otherwise.
+	Find func(context.Context, detect.Options) ([]detect.Server, error)
+}
+
+type Agent struct {
+	o       Options
+	mu      sync.Mutex
+	servers []detect.Server
+	checked map[string]*check
+	direct  http.RoundTripper
+}
+
+// check is what one test of a model showed.
+type check struct {
+	at      time.Time
+	apis    []string
+	err     error
+	running bool
+}
+
+const (
+	scanEvery   = 15 * time.Second
+	reportEvery = 4 * time.Second
+	againAfter  = time.Minute
+)
+
+func New(o Options) *Agent {
+	if o.Find == nil {
+		o.Find = detect.Find
+	}
+	return &Agent{o: o, checked: map[string]*check{}, direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
+		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
+}
+
+// Run looks, reports and serves until ctx ends.
+func (a *Agent) Run(ctx context.Context) error {
+	header := http.Header{"Authorization": {"Bearer " + a.o.Token}, "X-Machine": {a.o.ID}}
+	a.scan(ctx)
+	connected := true
+	var once sync.Mutex
+	lost := func(err error) {
+		once.Lock()
+		defer once.Unlock()
+		if err != nil && connected {
+			a.o.Log.Warn("can't reach the gateway, trying again", "gateway", a.o.Gateway.Redacted(), "err", err)
+		} else if err == nil && !connected {
+			a.o.Log.Info("connected to the gateway again")
+		}
+		connected = err == nil
+	}
+	if err := a.report(ctx); err != nil {
+		a.o.Log.Warn("the gateway didn't take the first report", "err", err)
+	}
+	go tunnel.Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
+		return tunnel.Dial(ctx, a.o.Gateway, "/agent/tunnel", header)
+	}, a, lost)
+	scan, report := time.NewTicker(scanEvery), time.NewTicker(reportEvery)
+	defer scan.Stop()
+	defer report.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-scan.C:
+			a.scan(ctx)
+		case <-report.C:
+			a.refresh(ctx)
+			if err := a.report(ctx); err != nil && ctx.Err() == nil {
+				a.o.Log.Debug("report not taken", "err", err)
+			}
+		}
+	}
+}
+
+func (a *Agent) scan(ctx context.Context) {
+	found, err := a.o.Find(ctx, detect.Options{Keys: a.o.Keys, Skip: a.o.Skip})
+	if err != nil {
+		a.o.Log.Warn("looking for servers", "err", err)
+		return
+	}
+	for i := range found {
+		a.verify(ctx, &found[i])
+	}
+	a.mu.Lock()
+	before := a.servers
+	a.servers = found
+	a.mu.Unlock()
+	if was, is := summary(before), summary(found); was != is {
+		a.o.Log.Info("serving", "found", is)
+	}
+}
+
+func summary(all []detect.Server) string {
+	var parts []string
+	for _, s := range all {
+		what := fmt.Sprintf("%d models", len(s.Models))
+		if len(s.Models) == 1 {
+			what = s.Models[0].ID
+		}
+		parts = append(parts, fmt.Sprintf(":%d %s %s (%s)", s.Port, s.Engine, what, s.State))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// verify sees that a server answers for what it lists: once for each model it has loaded, and again every minute while it
+// fails. A busy server is plainly answering, a proxy to a cloud costs money, and a model on disk would have to load: none
+// of those is asked. It happens beside the reports, so one slow server holds nothing up.
+func (a *Agent) verify(ctx context.Context, s *detect.Server) {
+	id, model := checkID(s)
+	if model == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.checked[id]
+	if c == nil {
+		c = &check{}
+		a.checked[id] = c
+	}
+	if !c.running && (c.at.IsZero() || (c.err != nil && time.Since(c.at) > againAfter)) {
+		c.running = true
+		go a.ask(ctx, *s, id, model)
+	}
+	c.tell(s)
+}
+
+func checkID(s *detect.Server) (id, model string) {
+	if (s.State != detect.Ready && s.State != detect.Failing) || s.Cloud || s.Front != 0 {
+		return "", ""
+	}
+	for _, m := range s.Models {
+		if m.Loaded && m.Kind == "chat" {
+			return fmt.Sprintf("%d %s %s %s", s.Port, s.Engine, s.Version, m.ID), m.ID
+		}
+	}
+	return "", ""
+}
+
+func (c *check) tell(s *detect.Server) {
+	switch {
+	case c.at.IsZero():
+		s.State, s.Why = detect.Loading, "Checking that it answers."
+	case c.err != nil:
+		s.State, s.Why = detect.Failing, c.err.Error()
+	default:
+		s.State, s.Why, s.APIs = detect.Ready, "", c.apis
+	}
+}
+
+func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
+	apis := detect.Speaks(ctx, s)
+	var err error
+	if s.Load == nil || s.Load.Running+s.Load.Waiting == 0 {
+		var api string
+		if api, err = detect.Answers(ctx, s, model); api == "messages" && !slices.Contains(apis, "messages") {
+			apis = []string{"messages"}
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	c := &check{at: time.Now(), apis: apis, err: err}
+	a.checked[id] = c
+	for i := range a.servers {
+		if a.servers[i].Port == s.Port {
+			c.tell(&a.servers[i])
+		}
+	}
+	a.mu.Unlock()
+	if err != nil {
+		a.o.Log.Warn("a server lists a model it doesn't answer for", "port", s.Port, "model", model, "err", err)
+	}
+	a.report(ctx)
+}
+
+func (a *Agent) refresh(ctx context.Context) {
+	a.mu.Lock()
+	now := append([]detect.Server(nil), a.servers...)
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for i := range now {
+		wg.Go(func() { detect.Refresh(ctx, &now[i]) })
+	}
+	wg.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.servers {
+		for j := range now {
+			if a.servers[i].Port == now[j].Port {
+				a.servers[i].Load = now[j].Load
+			}
+		}
+	}
+}
+
+func (a *Agent) report(ctx context.Context) error {
+	a.mu.Lock()
+	servers := append([]detect.Server{}, a.servers...)
+	r := Report{ID: a.o.ID, Name: a.o.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, MemoryGB: memoryGB(), Version: a.o.Version, Servers: servers}
+	a.mu.Unlock()
+	body, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", a.o.Gateway.JoinPath("/agent/report").String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.o.Token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		said, _ := io.ReadAll(io.LimitReader(res.Body, 300))
+		return fmt.Errorf("the gateway answered %s: %s", res.Status, strings.TrimSpace(string(said)))
+	}
+	return nil
+}
+
+// passed are the addresses the gateway may ask of a server here.
+var passed = map[string]bool{"/v1/chat/completions": true, "/v1/completions": true, "/v1/messages": true, "/v1/messages/count_tokens": true, "/v1/responses": true, "/v1/embeddings": true}
+
+// ServeHTTP answers the gateway: /s/<port>/v1/… goes to the server on that port, if it is one we found.
+func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/s/")
+	port, path, _ := strings.Cut(rest, "/")
+	n, err := strconv.Atoi(port)
+	path = "/" + path
+	if !ok || err != nil || r.Method != "POST" || !passed[path] {
+		http.Error(w, "no such address on this machine", http.StatusNotFound)
+		return
+	}
+	var to *detect.Server
+	a.mu.Lock()
+	for i := range a.servers {
+		if a.servers[i].Port == n {
+			s := a.servers[i]
+			to = &s
+		}
+	}
+	a.mu.Unlock()
+	if to == nil {
+		w.Header().Set("X-Switchyard-Down", "1")
+		http.Error(w, "that server is no longer running", http.StatusBadGateway)
+		return
+	}
+	base, _ := url.Parse(to.Base)
+	proxy := httputil.ReverseProxy{
+		Transport: a.direct, FlushInterval: -1, ErrorLog: slog.NewLogLogger(a.o.Log.Handler(), slog.LevelDebug),
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.URL.Path, p.Out.URL.RawPath, p.Out.Host = base.Scheme, base.Host, path, "", base.Host
+			for _, h := range []string{"Authorization", "X-Api-Key", "Cookie"} {
+				p.Out.Header.Del(h)
+			}
+			if to.Key != "" {
+				p.Out.Header.Set("Authorization", "Bearer "+to.Key)
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				a.forget(n) // look again before offering it once more
+			}
+			w.Header().Set("X-Switchyard-Down", "1")
+			http.Error(w, "the server on this machine didn't answer", http.StatusBadGateway)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+func (a *Agent) forget(port int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id := range a.checked {
+		if strings.HasPrefix(id, strconv.Itoa(port)+" ") {
+			delete(a.checked, id)
+		}
+	}
+	for i := range a.servers {
+		if a.servers[i].Port == port {
+			a.servers[i].State, a.servers[i].Why = detect.Failing, "It stopped answering."
+		}
+	}
+}
+
+var memoryGB = sync.OnceValue(func() int {
+	if runtime.GOOS == "darwin" {
+		out, _ := exec.Command("sysctl", "-n", "hw.memsize").Output()
+		n, _ := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+		return int((n + 1<<29) >> 30)
+	}
+	data, _ := os.ReadFile("/proc/meminfo")
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "MemTotal:" {
+			n, _ := strconv.ParseInt(f[1], 10, 64)
+			return int((n + 1<<19) >> 20)
+		}
+	}
+	return 0
+})

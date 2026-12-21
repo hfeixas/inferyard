@@ -1,0 +1,382 @@
+// Package gateway is the one address every client uses. It knows which models are running where, sends each request to a
+// server that can answer it, and keeps count of what was used.
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"switchyard/internal/agent"
+	"switchyard/web"
+)
+
+type Gateway struct {
+	store   *Store
+	fleet   *fleet
+	ledger  *ledger
+	events  *events
+	log     *slog.Logger
+	version string
+}
+
+// New opens the gateway kept in dir. fresh holds a new gateway's keys, to be shown once.
+func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err error) {
+	store, fresh, err := Open(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	l, err := openLedger(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, events: &events{to: map[chan message]bool{}}, log: log, version: version}
+	g.fleet.speeds = l.speed
+	g.fleet.changed = func() { g.events.say("fleet", nil) }
+	return g, fresh, nil
+}
+
+func (g *Gateway) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for api, path := range pathOf {
+		mux.HandleFunc("POST "+path, g.ask(api))
+	}
+	mux.HandleFunc("POST /v1/messages/count_tokens", g.count)
+	mux.HandleFunc("GET /v1/models", g.models)
+	mux.HandleFunc("GET /v1/models/{id...}", g.models)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]string{"status": "ok", "version": g.version})
+	})
+
+	mux.HandleFunc("POST /agent/report", g.joined(func(w http.ResponseWriter, r *http.Request) {
+		var report agent.Report
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&report) != nil || report.ID == "" {
+			http.Error(w, "that isn't a machine's report", 400)
+			return
+		}
+		g.fleet.report(report)
+		reply(w, map[string]bool{"ok": true})
+	}))
+	mux.HandleFunc("POST /agent/tunnel", g.joined(func(w http.ResponseWriter, r *http.Request) {
+		pool := g.fleet.tunnel(r.Header.Get("X-Machine"))
+		if pool == nil {
+			http.Error(w, "that machine hasn't reported yet", 409)
+			return
+		}
+		pool.Accept(w, r)
+	}))
+
+	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": g.store.Aliases()})
+	}))
+	mux.HandleFunc("GET /api/usage", g.reads(g.usage))
+	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
+	mux.HandleFunc("POST /api/session", g.signIn)
+	mux.HandleFunc("DELETE /api/session", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: cookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("GET /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) { reply(w, g.store.Keys()) }))
+	mux.HandleFunc("POST /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Name string }
+		json.NewDecoder(r.Body).Decode(&in)
+		key, secret, err := g.store.AddKey(in.Name)
+		if bad(w, err) {
+			return
+		}
+		key.Hash = ""
+		reply(w, map[string]any{"key": key, "secret": secret})
+	}))
+	mux.HandleFunc("DELETE /api/keys/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.DropKey(r.PathValue("id"))) }))
+	mux.HandleFunc("PUT /api/aliases", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		var a Alias
+		if json.NewDecoder(r.Body).Decode(&a) != nil {
+			http.Error(w, "that isn't a name", 400)
+			return
+		}
+		done(w, g.store.SetAlias(a))
+		g.events.say("fleet", nil)
+	}))
+	mux.HandleFunc("DELETE /api/aliases/{name...}", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		done(w, g.store.DropAlias(r.PathValue("name")))
+		g.events.say("fleet", nil)
+	}))
+	mux.HandleFunc("POST /api/share", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Place string
+			On    bool
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Place == "" {
+			http.Error(w, "say which server", 400)
+			return
+		}
+		done(w, g.store.Share(in.Place, in.On))
+		g.events.say("fleet", nil)
+	}))
+	mux.HandleFunc("POST /api/join", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		key, err := g.store.NewJoin()
+		if bad(w, err) {
+			return
+		}
+		reply(w, map[string]string{"key": key})
+	}))
+	mux.HandleFunc("DELETE /api/machines/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		g.fleet.forget(r.PathValue("id"))
+		w.WriteHeader(204)
+	}))
+
+	files, _ := fs.Sub(web.Files, "dist")
+	static := http.FileServerFS(files)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-cache")
+		static.ServeHTTP(w, r)
+	})
+	return mux
+}
+
+// Who may do what ------------------------------------------------------------------------------------------------------
+
+const cookie = "switchyard"
+
+func (g *Gateway) joined(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !g.store.IsJoin(keyOf(r)) {
+			http.Error(w, "that join key isn't this gateway's", 401)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (g *Gateway) isAdmin(r *http.Request) bool {
+	if g.store.IsAdmin(keyOf(r)) {
+		return true
+	}
+	c, err := r.Cookie(cookie)
+	return err == nil && sameSite(r) && g.store.IsAdmin(c.Value)
+}
+
+// sameSite refuses a request another site made with our cookie.
+func sameSite(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return r.Method == "GET" || r.Header.Get("Sec-Fetch-Site") == "same-origin"
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
+}
+
+func (g *Gateway) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !g.isAdmin(r) {
+			http.Error(w, "sign in with the admin key first", 401)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// reads lets the admin and any client's key see what is running and what it used.
+func (g *Gateway) reads(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !g.isAdmin(r) {
+			if _, ok := g.store.Client(keyOf(r)); !ok {
+				http.Error(w, "sign in, or send a key", 401)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (g *Gateway) signIn(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Key string }
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	if !g.store.IsAdmin(strings.TrimSpace(in.Key)) {
+		time.Sleep(400 * time.Millisecond)
+		http.Error(w, "That isn't this gateway's admin key.", 401)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: strings.TrimSpace(in.Key), Path: "/", MaxAge: 90 * 86400, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
+	w.WriteHeader(204)
+}
+
+// Answers --------------------------------------------------------------------------------------------------------------
+
+func reply(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func bad(w http.ResponseWriter, err error) bool {
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+	}
+	return err != nil
+}
+
+func done(w http.ResponseWriter, err error) {
+	if !bad(w, err) {
+		w.WriteHeader(204)
+	}
+}
+
+// models lists what can be asked for, in a shape both OpenAI's and Anthropic's clients read.
+func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
+	if _, ok := g.store.Client(keyOf(r)); !ok && !g.isAdmin(r) {
+		g.refuse(w, "chat", 401, "This gateway doesn't know that key. Make one on its Connect page.")
+		return
+	}
+	type model struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		Type    string `json:"type"`
+		Display string `json:"display_name"`
+		Created int    `json:"created"`
+		At      string `json:"created_at"`
+		Owner   string `json:"owned_by"`
+		Context int    `json:"context_length,omitempty"`
+		Max     int    `json:"max_model_len,omitempty"`
+	}
+	list, seen := []model{}, map[string]bool{}
+	add := func(id, owner string, context int) {
+		if !seen[id] {
+			seen[id] = true
+			list = append(list, model{id, "model", "model", id, 1700000000, "2023-11-14T22:13:20Z", owner, context, context})
+		}
+	}
+	for _, a := range g.store.Aliases() {
+		if strings.HasSuffix(a.Name, "*") {
+			continue
+		}
+		if order, _ := g.fleet.route(a.Name, 0); len(order) > 0 {
+			add(a.Name, "switchyard", order[0].model.Context)
+		}
+	}
+	for _, b := range g.fleet.backends() {
+		add(b.model.ID, b.server.Engine, b.model.Context)
+	}
+	if id := r.PathValue("id"); id != "" {
+		for _, m := range list {
+			if m.ID == id {
+				reply(w, m)
+				return
+			}
+		}
+		g.refuse(w, "chat", 404, g.notHere(id))
+		return
+	}
+	out := map[string]any{"object": "list", "data": list, "has_more": false}
+	if len(list) > 0 {
+		out["first_id"], out["last_id"] = list[0].ID, list[len(list)-1].ID
+	}
+	reply(w, out)
+}
+
+func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
+	if _, ok := g.store.Client(keyOf(r)); !ok {
+		g.refuse(w, "messages", 401, "This gateway doesn't know that key.")
+		return
+	}
+	n := int64(0)
+	buf := make([]byte, 64<<10)
+	body := http.MaxBytesReader(w, r.Body, mostBody)
+	for {
+		k, err := body.Read(buf)
+		n += int64(k)
+		if err != nil {
+			break
+		}
+	}
+	reply(w, map[string]int64{"input_tokens": max(1, n/4)}) // a guess, four characters to a token: clients only plan by it
+}
+
+func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	hours, err := strconv.Atoi(q.Get("hours"))
+	if err != nil || hours < 1 {
+		hours = 24
+	}
+	since := time.Now().Add(-time.Duration(hours) * time.Hour)
+	run, task := q.Get("run"), q.Get("task")
+	if run != "" || task != "" {
+		since = time.Time{}
+	}
+	all := g.ledger.latest(2*kept, func(x Record) bool {
+		return x.At.After(since) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
+	})
+	reply(w, map[string]any{"hours": hours, "requests": len(all),
+		"models":  totals(all, func(x Record) string { return x.Model }),
+		"clients": totals(all, func(x Record) string { return x.Client }),
+		"runs":    totals(all, func(x Record) string { return x.Run }),
+		"tasks":   totals(all, func(x Record) string { return x.Task }),
+		"agents":  totals(all, func(x Record) string { return x.Agent }),
+		"latest":  all[:min(60, len(all))]})
+}
+
+// Events ---------------------------------------------------------------------------------------------------------------
+
+type message struct {
+	kind string
+	data []byte
+}
+
+type events struct {
+	mu sync.Mutex
+	to map[chan message]bool
+}
+
+func (e *events) say(kind string, v any) {
+	data, _ := json.Marshal(v)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for c := range e.to {
+		select {
+		case c <- message{kind, data}:
+		default: // a reader too slow to follow asks again when it catches up
+		}
+	}
+}
+
+func (e *events) serve(w http.ResponseWriter, r *http.Request) {
+	c := make(chan message, 32)
+	e.mu.Lock()
+	e.to[c] = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.to, c)
+		e.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	out := http.NewResponseController(w)
+	fmt.Fprint(w, "event: hello\ndata: {}\n\n")
+	out.Flush()
+	beat := time.NewTicker(20 * time.Second)
+	defer beat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-beat.C:
+			fmt.Fprint(w, ": here\n\n")
+		case m := <-c:
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.kind, m.data)
+		}
+		if out.Flush() != nil {
+			return
+		}
+	}
+}
