@@ -28,6 +28,10 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Made for coding agents.** A conversation goes back to the server that has it cached. A request can sit in a queue or
   read a long prompt for as long as it needs, because the gateway keeps the connection alive.
 - **Counts, and doesn't listen.** Tokens, cache use and speed are kept for each request. What was said is not.
+- **Notices when a model stops answering.** One that fails, or takes a request and then says nothing for far longer than
+  its prompt should need, is left alone, and requests go to the next choice. It is tested, never while it is busy, and
+  used again by itself once it answers. A long prompt is never cut off: another server is asked beside it, and the first
+  to answer is used.
 
 It never starts, stops or changes a model server.
 

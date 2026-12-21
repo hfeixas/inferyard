@@ -1,5 +1,6 @@
 // Demo runs a gateway with pretend machines and pretend traffic, to work on its pages and to take pictures of them.
-// Nothing in it is a measurement. Run it with: go run ./dev/demo
+// Nothing in it is a measurement. Run it with: go run ./dev/demo [address] [trouble]
+// With trouble, one machine starts to fail after a few seconds.
 package main
 
 import (
@@ -32,8 +33,13 @@ type pretend struct {
 	apis                                []string
 }
 
+var trouble atomic.Bool
+
 func main() {
 	at := "127.0.0.1:4142"
+	if len(os.Args) > 2 && os.Args[2] == "trouble" {
+		time.AfterFunc(8*time.Second, func() { trouble.Store(true) })
+	}
 	if len(os.Args) > 1 {
 		at = os.Args[1]
 	}
@@ -123,7 +129,11 @@ func main() {
 		}
 	}
 	for i := 0; ; i++ {
-		go ask([]string{"coding", "coding", "fast", "review", "claude-opus"}[i%5], i)
+		name := []string{"coding", "coding", "fast", "review", "claude-opus"}[i%5]
+		if trouble.Load() && i%2 == 0 {
+			name = "review"
+		}
+		go ask(name, i)
 		time.Sleep(time.Duration(900+rand.IntN(1200)) * time.Millisecond)
 	}
 }
@@ -140,6 +150,10 @@ func engine(p pretend, busy *atomic.Int32) http.Handler {
 				}
 			}
 			w.WriteHeader(404)
+			return
+		}
+		if trouble.Load() && p.machine == "tower" {
+			w.WriteHeader(500)
 			return
 		}
 		if strings.Contains(string(body), `"max_tokens":1,`) {

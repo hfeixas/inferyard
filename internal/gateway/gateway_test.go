@@ -26,6 +26,8 @@ type yard struct {
 	url string
 	key string
 	own *Fresh
+	// strict makes the engines answer test requests like any other, once they have joined.
+	strict atomic.Bool
 }
 
 func newYard(t *testing.T) *yard {
@@ -40,19 +42,23 @@ func newYard(t *testing.T) *yard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &yard{t, g, srv.URL, key, fresh}
+	return &yard{t: t, g: g, url: srv.URL, key: key, own: fresh}
 }
 
 // engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel.
 func (y *yard) engine(name string, models []string, slots int, handle http.HandlerFunc) *httptest.Server {
 	y.t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" { // the agent asking how busy it is
+			w.WriteHeader(404)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		if string(body) == "{}" { // the agent asking which APIs it speaks
 			w.WriteHeader(map[bool]int{true: 400, false: 404}[r.URL.Path == "/v1/chat/completions"])
 			return
 		}
-		if strings.Contains(string(body), `"max_tokens":1,`) {
+		if strings.Contains(string(body), `"max_tokens":1,`) && !y.strict.Load() {
 			fmt.Fprint(w, `{"choices":[]}`)
 			return
 		}

@@ -29,7 +29,8 @@ type Record struct {
 	FirstMs int       `json:"firstMs"`
 	Ms      int       `json:"ms"`
 	Status  int       `json:"status"`
-	Tries   int       `json:"tries,omitempty"` // servers tried before this one
+	Tries   int       `json:"tries,omitempty"`  // servers tried before this one
+	Before  int       `json:"before,omitempty"` // of ms and firstMs, spent before this server was asked
 	Queued  bool      `json:"queued,omitempty"`
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Error   string    `json:"error,omitempty"`
@@ -41,7 +42,8 @@ const kept = 20000
 type ledger struct {
 	mu   sync.Mutex
 	all  []Record
-	used map[string]bool // models seen using a tool, by place and name
+	used map[string]bool     // models seen using a tool, by place and name
+	good map[string][]Record // each model's last answers, by place and name
 	file *os.File
 }
 
@@ -50,9 +52,28 @@ func (l *ledger) keep(r Record) {
 	if len(l.all) > 2*kept {
 		l.all = slices.Clone(l.all[len(l.all)-kept:])
 	}
+	at := r.Place + " " + r.Model
 	if r.Tools {
-		l.used[r.Place+" "+r.Model] = true
+		l.used[at] = true
 	}
+	if r.Status == 200 && r.Error == "" {
+		last := append(l.good[at], r)
+		if len(last) > 80 {
+			last = slices.Clone(last[40:])
+		}
+		l.good[at] = last
+	}
+}
+
+// answered is when a model at a place last finished an answer.
+func (l *ledger) answered(at, model string) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if last := l.good[at+" "+model]; len(last) > 0 {
+		r := last[len(last)-1]
+		return r.At.Add(time.Duration(r.Ms) * time.Millisecond)
+	}
+	return time.Time{}
 }
 
 func (l *ledger) usesTools(at, model string) bool {
@@ -63,7 +84,7 @@ func (l *ledger) usesTools(at, model string) bool {
 
 func openLedger(dir string) (*ledger, error) {
 	path := filepath.Join(dir, "requests.jsonl")
-	l := &ledger{used: map[string]bool{}}
+	l := &ledger{used: map[string]bool{}, good: map[string][]Record{}}
 	if f, err := os.Open(path); err == nil {
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, 1<<20)
@@ -103,15 +124,18 @@ func (l *ledger) latest(n int, keep func(Record) bool) []Record {
 // speed is the middle of a model's last requests, each counted only for what it can show.
 func (l *ledger) speed(at, model string) Speed {
 	var write, read, first []float64
-	for _, r := range l.latest(40, func(r Record) bool { return r.Place == at && r.Model == model && r.Status == 200 && r.Error == "" }) {
+	l.mu.Lock()
+	last := slices.Clone(l.good[at+" "+model])
+	l.mu.Unlock()
+	for _, r := range last[max(0, len(last)-40):] {
 		if after := r.Ms - r.FirstMs; r.Out >= 24 && r.FirstMs > 0 && after > 0 {
 			write = append(write, float64(r.Out-1)*1000/float64(after))
 		}
 		if fresh := r.In - r.Cached; fresh >= 1000 && r.FirstMs > 0 && !r.Queued {
-			read = append(read, float64(fresh)*1000/float64(r.FirstMs))
+			read = append(read, float64(fresh)*1000/float64(max(1, r.FirstMs-r.Before)))
 		}
 		if r.FirstMs > 0 {
-			first = append(first, float64(r.FirstMs))
+			first = append(first, float64(r.FirstMs-r.Before))
 		}
 	}
 	return Speed{Write: middle(write), Read: middle(read), FirstMs: int(middle(first)), Samples: len(first)}

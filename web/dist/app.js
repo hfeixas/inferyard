@@ -52,9 +52,9 @@ const engines = { tensorfold: 'TensorFold', vllm: 'vLLM', sglang: 'SGLang', olla
 const engine = (s) => (engines[s.engine] || s.engine) + (s.version ? ' ' + s.version : '')
 
 const marks = {
-  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 3v4l3 2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
+  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 3v4l3 2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', off: 'M3 7h8', away: 'M3 7h8',
 }
-const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', off: 'Not offered', away: 'Offline' }
+const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', off: 'Not offered', away: 'Offline' }
 function status(kind, word = words[kind]) {
   const s = h('span.state.' + kind)
   s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
@@ -73,18 +73,21 @@ function* live() {
 }
 const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
 
+/** Which of a name's targets answers now: the first that isn't resting, or else the first there is. */
+const goes = (a) => { const up = a.targets.findIndex((t) => answers(t).some(({ x }) => !x.resting)); return up < 0 ? a.targets.findIndex((t) => answers(t).length) : up }
+
 function models() {
   if (!state.machines.length) return welcome()
   const all = [...live()]
-  const slots = all.reduce((n, { s }) => n + (s.load?.slots || 0), 0)
-  const here = all.filter((a) => !a.s.cloud), clouds = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))
+  const slots = [...new Set(all.filter((a) => !a.x.resting).map((a) => a.s))].reduce((n, s) => n + (s.load?.slots || 0), 0)
+  const here = all.filter((a) => !a.s.cloud && !a.x.resting), clouds = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))
   const page = h('div',
-    h('.head', h('div', h('h1', all.length ? `${plural(new Set(here.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(here.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
+    h('.head', h('div', h('h1', here.length || clouds.length ? `${plural(new Set(here.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(here.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
       h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}${clouds.length ? ` Another ${clouds.reduce((n, s) => n + s.count, 0)} can be reached through a cloud.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
       h('button', { onclick: () => copy(location.origin + '/v1') }, 'Copy address')))
   const names = h('.names', h('p.lead', 'Names your tools ask for'))
   state.aliases.forEach((a, i) => {
-    const at = a.targets.findIndex((t) => answers(t).length)
+    const at = goes(a)
     names.append(h('button.name' + (at < 0 ? '.idle' : ''), { 'data-alias': i, style: { '--line': line(i) }, onclick: () => edit(a) }, a.name,
       h('span', at < 0 ? 'Nothing it points to is running' : at === 0 ? a.targets[0] : `${a.targets[at]} (choice ${at + 1})`)))
   })
@@ -110,6 +113,8 @@ function cloud(s) {
     h('.facts', h('span', `${engine(s)} on :${s.port}`), h('span', 'Requests may cost money'), named.length ? h('span', 'In use by your names: ', h('b', named.join(', '))) : h('span', 'Ask for one by its own name, or point a name at it')))
 }
 
+const ago = (t) => { const n = (Date.now() - new Date(t)) / 1000; return n < 60 ? 'just now' : n < 3600 ? `${Math.floor(n / 60)} min ago` : n < 86400 ? `${Math.floor(n / 3600)} h ago` : `${Math.floor(n / 86400)} d ago` }
+
 function model(s, x) {
   const busy = Math.max(s.load ? s.load.running : 0, Math.min(s.ours, s.load?.slots || s.ours)), waiting = s.load ? s.load.waiting : 0
   const f = [h('span', engine(s) + ' on :' + s.port)]
@@ -117,7 +122,8 @@ function model(s, x) {
   if (s.load?.slots) f.push(h('span', { title: `${busy} of ${s.load.slots} in use` }, s.load.slots <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: s.load.slots }, (_, i) => h('i' + (i < busy ? '.on' : '')))), h('b', `${busy} of ${s.load.slots}`), ' in use', waiting ? `, ${waiting} waiting` : ''))
   if (x.speed.write) f.push(h('span', 'writes ', h('b', rate(x.speed.write))))
   if (x.speed.read) f.push(h('span', 'reads ', h('b', rate(x.speed.read))))
-  return h('.model', { 'data-model': s.place + ' ' + x.id }, h('h3', x.id), !x.loaded && s.state !== 'loading' ? h('span.state.off', 'Loads when asked') : status(s.state), h('.facts', f))
+  if (x.answered && (x.resting || Date.now() - new Date(x.answered) > 12e4)) f.push(h('span', { title: new Date(x.answered).toLocaleString() }, 'last answered ', h('b', ago(x.answered))))
+  return h('.model', { 'data-model': s.place + ' ' + x.id }, h('h3', x.id), !x.loaded && s.state !== 'loading' ? h('span.state.off', 'Loads when asked') : status(x.resting ? 'resting' : s.state), h('.facts', f), x.resting && h('p.small.soft.why', `${x.resting} Requests go elsewhere if they can, until it answers again.`))
 }
 
 /** Draws each name's line to the models it points to: thick to its first choice, thin to the rest. */
@@ -130,15 +136,15 @@ function tracks(map) {
   const put = (tag, attrs, cls) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (cls) e.setAttribute('class', cls); svg.append(e) }
   const from = [...map.querySelectorAll('.name')], arrive = new Map(), plan = []
   from.forEach((el, i) => {
-    let first = true
-    for (const t of state.aliases[i].targets) {
+    const at = goes(state.aliases[i])
+    for (const [n, t] of state.aliases[i].targets.entries()) {
+      const first = n === at
       for (const a of answers(t)) {
         const to = [...map.querySelectorAll('[data-model]')].find((e) => e.dataset.model === a.id)
         if (!to || plan.some((p) => p.i === i && p.to === to)) continue
         plan.push({ i, el, to, first, moving: first && a.s.ours > 0 })
         arrive.set(to, (arrive.get(to) || 0) + 1)
       }
-      if (answers(t).length) first = false
     }
   })
   // Each line that turns has a lane of its own, ordered so that lines going the same way don't cross.

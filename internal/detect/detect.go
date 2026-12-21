@@ -3,7 +3,9 @@ package detect
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -45,6 +47,15 @@ type Load struct {
 	Slots   int `json:"slots,omitempty"`
 	Running int `json:"running"`
 	Waiting int `json:"waiting"`
+	// Work stands for the engine's own counts of tokens: when it changes, the engine is doing something. When it doesn't,
+	// that says nothing. Engines don't count a prompt until they have read it.
+	Work uint32 `json:"work,omitempty"`
+}
+
+// Test is the last test request a server answered.
+type Test struct {
+	Model string `json:"model"`
+	Ago   int    `json:"ago"` // seconds
 }
 
 // Server is an inference server found on this machine.
@@ -56,6 +67,7 @@ type Server struct {
 	Why     string  `json:"why,omitempty"`
 	Models  []Model `json:"models"`
 	Load    *Load   `json:"load,omitempty"`
+	Tested  *Test   `json:"tested,omitempty"`
 	// APIs it answers natively: "chat" (OpenAI's), "messages" (Anthropic's), "responses".
 	APIs []string `json:"apis"`
 	// Front is the port of the engine this server only passes requests on to, so its capacity isn't counted twice.
@@ -68,7 +80,12 @@ type Server struct {
 	// own: its process is the engine itself, not something answering in its words.
 	own bool
 	pid int
+	// mute: it listens and didn't answer in time.
+	mute bool
 }
+
+// Mute says that a server known from before listens and answers nothing: some do so for as long as they work.
+func (s Server) Mute() bool { return s.mute }
 
 // cloudAt is how many models make a server a proxy to a cloud, unless its engine keeps many on disk.
 const cloudAt = 25
@@ -79,6 +96,8 @@ type Options struct {
 	Keys map[int]string
 	// Skip these ports: our own.
 	Skip map[int]bool
+	// Known are the servers found last time. One that is too busy to say what it is stays what it was.
+	Known []Server
 }
 
 var client = &http.Client{
@@ -107,7 +126,11 @@ func Find(ctx context.Context, o Options) ([]Server, error) {
 		wg.Go(func() {
 			gate <- struct{}{}
 			defer func() { <-gate }()
-			if s, ok := Look(ctx, l, o.Keys[l.Port]); ok {
+			s, ok := Look(ctx, l, o.Keys[l.Port])
+			if !ok && s.mute {
+				s, ok = asBefore(l, o.Known)
+			}
+			if ok {
 				mu.Lock()
 				found = append(found, s)
 				mu.Unlock()
@@ -118,6 +141,21 @@ func Find(ctx context.Context, o Options) ([]Server, error) {
 	sort.Slice(found, func(i, j int) bool { return found[i].Port < found[j].Port })
 	markFronts(found)
 	return found, nil
+}
+
+// asBefore is a server that listens and answers nothing, as it was when it last did: with no room for more.
+func asBefore(l Listener, known []Server) (Server, bool) {
+	for _, s := range known {
+		if s.Port == l.Port && s.pid == l.PID {
+			slots := 1
+			if s.Load != nil {
+				slots = max(1, s.Load.Slots)
+			}
+			s.mute, s.Load = true, &Load{Slots: slots, Running: slots}
+			return s, true
+		}
+	}
+	return Server{}, false
 }
 
 // markFronts finds the proxies: a server whose process isn't an engine, offering just what an engine here offers.
@@ -144,6 +182,7 @@ type reply struct {
 	status int
 	header http.Header
 	body   []byte
+	late   bool // nothing came in time
 }
 
 func get(ctx context.Context, base, path, key string) (reply, bool) {
@@ -157,11 +196,12 @@ func get(ctx context.Context, base, path, key string) (reply, bool) {
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return reply{}, false
+		var slow net.Error
+		return reply{late: errors.As(err, &slow) && slow.Timeout()}, false
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	return reply{res.StatusCode, res.Header, body}, true
+	return reply{status: res.StatusCode, header: res.Header, body: body}, true
 }
 
 func (r reply) json(v any) bool { return r.status == 200 && json.Unmarshal(r.body, v) == nil }
@@ -187,7 +227,11 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	byProcess := engineOf(l.Exe, l.Args)
 	s.own, s.pid = byProcess != "", l.PID
 	r, ok := get(ctx, s.Base, "/v1/models", key)
-	if !ok || strings.HasPrefix(r.header.Get("Server"), "Inferyard") { // another gateway offers what is offered already
+	if !ok {
+		s.mute = r.late && ctx.Err() == nil
+		return s, false
+	}
+	if strings.HasPrefix(r.header.Get("Server"), "Inferyard") { // another gateway offers what is offered already
 		return s, false
 	}
 	switch {
@@ -420,6 +464,8 @@ func lmstudio(ctx context.Context, s *Server) {
 
 var gauge = regexp.MustCompile(`(?m)^(tensorfold:lanes|(?:tensorfold|vllm|sglang|llamacpp):(?:num_)?(?:requests?|running|queue)_?(?:running|waiting|processing|deferred|reqs)?)(?:\{[^}]*\})? ([0-9.e+]+)$`)
 
+var work = regexp.MustCompile(`(?m)^(?:tensorfold|vllm|sglang|llamacpp):[a-z_]*(?:token|cache_usage|decode)[a-z_]*(?:\{[^}]*\})? .*$`)
+
 // loadOf reads how busy a server is from its Prometheus metrics; nil when they don't say.
 func loadOf(r reply) *Load {
 	if r.status != 200 {
@@ -444,6 +490,11 @@ func loadOf(r reply) *Load {
 	if !said {
 		return nil
 	}
+	h := fnv.New32a()
+	for _, m := range work.FindAll(r.body, -1) {
+		h.Write(m)
+	}
+	l.Work = h.Sum32()
 	return l
 }
 

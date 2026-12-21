@@ -33,6 +33,8 @@ type fleet struct {
 	store    *Store
 	speeds   func(place, model string) Speed
 	tools    func(place, model string) bool
+	answered func(place, model string) time.Time
+	health   *health
 	changed  func()
 }
 
@@ -43,7 +45,7 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }}
+	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth()}
 }
 
 func place(machine string, port int) string { return machine + ":" + strconv.Itoa(port) }
@@ -57,6 +59,13 @@ func (f *fleet) report(r agent.Report) {
 	}
 	back := time.Since(m.seen) > goneAfter
 	was := shape(m.Servers)
+	for _, now := range r.Servers { // an engine whose own numbers move is alive
+		for _, s := range m.Servers {
+			if s.Port == now.Port && s.Load != nil && now.Load != nil && *s.Load != *now.Load {
+				f.health.hear(place(r.ID, now.Port))
+			}
+		}
+	}
 	m.Report, m.seen = r, time.Now()
 	if m.pool == nil {
 		m.pool = tunnel.NewPool()
@@ -185,7 +194,44 @@ func (f *fleet) route(name string, conversation uint64) (order []backend, alias 
 		})
 		order = append(order, t...)
 	}
+	// One that is resting is asked only when nothing else is left.
+	sort.SliceStable(order, func(i, j int) bool {
+		return f.health.resting(order[i].key()) == "" && f.health.resting(order[j].key()) != ""
+	})
 	return order, alias
+}
+
+// why says what keeps a name from being answered now, when a machine we know has the model; "" when none does.
+func (f *fleet) why(name string) string {
+	wanted := []string{name}
+	if a, ok := aliasFor(f.store.Aliases(), name); ok {
+		wanted = append(wanted, a.Targets...)
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	for _, w := range wanted {
+		for id, m := range f.machines {
+			for _, s := range m.Servers {
+				if s.Front != 0 || !f.store.shared(place(id, s.Port), !s.Cloud) {
+					continue
+				}
+				for _, model := range s.Models {
+					if !strings.EqualFold(model.ID, w) && !strings.EqualFold(m.Name+"/"+model.ID, w) {
+						continue
+					}
+					switch {
+					case time.Since(m.seen) > goneAfter:
+						return m.Name + ", which serves " + model.ID + ", can't be reached."
+					case s.State == detect.Loading:
+						return model.ID + " on " + m.Name + " is still starting."
+					case s.State == detect.Failing:
+						return model.ID + " on " + m.Name + " isn't answering. " + s.Why
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func serving(all []backend, name string) []backend {
@@ -271,9 +317,13 @@ type ModelView struct {
 	// Family is the same for one model under different names and quantisations, as far as its name tells.
 	Family string `json:"family"`
 	// Tools is true once the model has used a tool in an answer that came through here.
-	Tools   bool     `json:"tools"`
-	Speed   Speed    `json:"speed"`
-	Aliases []string `json:"aliases"`
+	Tools bool `json:"tools"`
+	// Resting says why requests go elsewhere for now, after it failed or fell silent.
+	Resting string `json:"resting,omitempty"`
+	// Answered is when it last answered, a request or a test.
+	Answered *time.Time `json:"answered,omitempty"`
+	Speed    Speed      `json:"speed"`
+	Aliases  []string   `json:"aliases"`
 }
 
 type ServerView struct {
@@ -328,7 +378,17 @@ func (f *fleet) view() []MachineView {
 				if i == 40 {
 					break // a proxy to a cloud: Count says how many there are
 				}
-				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Aliases: []string{}}
+				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Resting: f.health.resting(at + " " + model.ID), Aliases: []string{}}
+				last := f.answered(at, model.ID)
+				if s.Tested != nil && s.Tested.Model == model.ID { // its clock may differ from ours
+					if t := m.seen.Add(-time.Duration(s.Tested.Ago) * time.Second); t.After(last) {
+						last = t
+					}
+				}
+				if !last.IsZero() {
+					last = last.UTC().Truncate(time.Second)
+					mv.Answered = &last
+				}
 				for _, a := range aliases {
 					for _, t := range a.Targets {
 						if strings.EqualFold(t, model.ID) || strings.EqualFold(t, m.Name+"/"+model.ID) {

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/translate"
@@ -77,9 +78,9 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		rec := Record{At: time.Now().UTC(), Client: client.Name, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
-		nobody := func(short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
-			g.refuse(w, api, 404, message)
-			rec.Status, rec.Error = 404, short
+		nobody := func(status int, short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
+			g.refuse(w, api, status, message)
+			rec.Status, rec.Error = status, short
 			g.ledger.add(rec)
 			g.events.say("request", rec)
 		}
@@ -91,23 +92,21 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			order = slices.DeleteFunc(order, func(b backend) bool { return not[family(b.model.ID)] })
 			if len(order) == 0 {
 				said := fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Inferyard-Not).", name, only)
-				nobody(said, said)
+				nobody(404, said, said)
 				return
 			}
 		}
 		if len(order) == 0 {
-			nobody(fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name))
+			if why := g.fleet.why(name); why != "" { // it will be back: worth asking again
+				nobody(503, why, why)
+			} else {
+				nobody(404, fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name))
+			}
 			return
 		}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
-		for i, b := range order {
-			rec.Tries = i
-			if x.try(b, i == len(order)-1) {
-				if rec.Error == "" && rec.Status == 200 {
-					g.fleet.settle(conversation, b.place)
-				}
-				break
-			}
+		if at := x.run(order); at != "" {
+			g.fleet.settle(conversation, at)
 		}
 		rec.Ms = int(time.Since(x.started).Milliseconds())
 		g.ledger.add(rec)
@@ -194,12 +193,10 @@ type exchange struct {
 	top       map[string]json.RawMessage
 	body      []byte
 	mark      string // makes this answer's tool calls its own
-	tools     translate.Tools
 	stream    bool
 	rec       *Record
 	started   time.Time
 	committed bool // the client has been told 200
-	hideUsage bool // we asked for the usage; the client didn't
 }
 
 func (x *exchange) commit(contentType string) {
@@ -257,13 +254,14 @@ func (x *exchange) fail(status int, text []byte) {
 }
 
 // with is the request's body for one server: the model by its own name there, and usage asked for.
-func (x *exchange) with(b backend, native bool) ([]byte, error) {
-	if !native && x.api == "responses" {
+func (x *exchange) with(a *attempt) ([]byte, error) {
+	b := a.b
+	if !a.native && x.api == "responses" {
 		body, tools, err := translate.FromResponses(x.body, b.model.ID)
-		x.tools = tools
+		a.tools = tools
 		return body, err
 	}
-	if !native {
+	if !a.native {
 		return translate.Request(x.body, b.model.ID)
 	}
 	top := map[string]json.RawMessage{}
@@ -277,7 +275,7 @@ func (x *exchange) with(b backend, native bool) ([]byte, error) {
 		if o == nil {
 			o = map[string]any{}
 		}
-		x.hideUsage = o["include_usage"] != true
+		a.hideUsage = o["include_usage"] != true
 		o["include_usage"] = true
 		top["stream_options"], _ = json.Marshal(o)
 	}
@@ -301,101 +299,252 @@ func (x *exchange) native(b backend) bool {
 	return true
 }
 
-// try sends the request to one server. It returns false when nothing has reached the client and another may be asked.
-func (x *exchange) try(b backend, last bool) bool {
-	native := x.native(b)
-	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = b.model.ID, b.name, b.place, b.full()
-	body, err := x.with(b, native)
-	if errors.Is(err, translate.ErrKept) {
-		x.fail(400, []byte(err.Error()))
-		return true
-	} else if err != nil {
-		x.fail(400, []byte("The request could not be read."))
-		return true
+// attempt is the request at one server.
+type attempt struct {
+	b         backend
+	native    bool
+	tools     translate.Tools
+	hideUsage bool // we asked for the usage; the client didn't
+	nth       int
+	began     time.Time
+	patience  time.Duration
+	odd       bool // silent for longer than its prompt should take
+	stop      func()
+
+	status int
+	header http.Header
+	body   []byte    // a whole answer, or an error's text
+	stream io.Reader // an answer that comes in pieces, once the first is here
+	err    error
+}
+
+// open asks a server and hands the attempt to arrived once it has begun to answer, or failed to.
+func (x *exchange) open(b backend, nth int, arrived chan<- *attempt) (*attempt, error) {
+	a := &attempt{b: b, nth: nth, native: x.native(b), began: time.Now(), patience: x.g.patienceFor(b, len(x.body))}
+	body, err := x.with(a)
+	if err != nil {
+		return nil, err
 	}
 	path := pathOf[x.api]
-	if !native {
+	if !a.native {
 		path = pathOf["chat"]
 	}
 	ctx, cancel := context.WithCancel(x.r.Context())
-	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, path), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	for _, h := range []string{"Accept", "Anthropic-Version", "Anthropic-Beta"} {
-		if v := x.r.Header.Get(h); v != "" && (native || h == "Accept") {
+		if v := x.r.Header.Get(h); v != "" && (a.native || h == "Accept") {
 			req.Header.Set(h, v)
 		}
 	}
 	x.g.fleet.fly(b.place, 1)
-	defer x.g.fleet.fly(b.place, -1)
-
-	type answer struct {
-		res *http.Response
-		err error
-	}
-	got := make(chan answer, 1)
+	a.stop = sync.OnceFunc(func() { cancel(); x.g.fleet.fly(b.place, -1) })
 	go func() {
-		res, err := b.transport.RoundTrip(req)
-		got <- answer{res, err}
+		a.receive(b.transport.RoundTrip(req))
+		arrived <- a
 	}()
-	quiet := time.NewTicker(quietFor)
-	defer quiet.Stop()
-	var a answer
-	for waiting := true; waiting; {
-		select {
-		case a = <-got:
-			waiting = false
-		case <-quiet.C:
-			x.stillHere()
-		}
-	}
-	if x.r.Context().Err() != nil {
-		if a.res != nil {
-			a.res.Body.Close()
-		}
-		x.rec.Status, x.rec.Error = 499, "The client went away."
-		return true
-	}
-	if a.err != nil {
-		if !last {
-			return false
-		}
-		x.fail(503, []byte(b.name+" stopped answering, and nothing else serves "+x.name+"."))
-		return true
-	}
-	defer a.res.Body.Close()
-	if a.res.StatusCode != 200 {
-		text, _ := io.ReadAll(io.LimitReader(a.res.Body, 1<<20))
-		if again := a.res.StatusCode == 429 || a.res.StatusCode >= 500; again && !last {
-			return false
-		}
-		if a.res.Header.Get("X-Inferyard-Down") != "" {
-			text = []byte("The server for " + b.model.ID + " on " + b.name + " isn't answering.")
-		}
-		x.fail(a.res.StatusCode, text)
-		return true
-	}
-	x.rec.Status = 200
-	if strings.HasPrefix(a.res.Header.Get("Content-Type"), "text/event-stream") {
-		x.pour(a.res.Body, native, quiet)
-		return true
-	}
-	x.whole(a.res, native)
-	return true
+	return a, nil
 }
 
-func (x *exchange) whole(res *http.Response, native bool) {
-	data, err := io.ReadAll(res.Body)
+// receive reads an answer up to where it can be passed on: all of it, or the first event of a stream. A server that opens
+// a stream and says nothing hasn't answered yet.
+func (a *attempt) receive(res *http.Response, err error) {
 	if err != nil {
-		x.fail(502, []byte("The answer was cut off."))
+		a.err = err
 		return
 	}
+	a.status, a.header = res.StatusCode, res.Header
+	if a.status != 200 {
+		defer res.Body.Close()
+		a.body, _ = io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		return
+	}
+	if !strings.HasPrefix(a.header.Get("Content-Type"), "text/event-stream") {
+		defer res.Body.Close()
+		a.body, a.err = io.ReadAll(res.Body)
+		return
+	}
+	lines := bufio.NewReaderSize(res.Body, 64<<10)
+	var lead []byte
+	for {
+		line, err := lines.ReadBytes('\n')
+		if lead = append(lead, line...); err != nil {
+			a.err = err
+			res.Body.Close()
+			return
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			break
+		}
+	}
+	a.stream = io.MultiReader(bytes.NewReader(lead), lines)
+}
+
+// verdict is what an answer says of the server: whether another may be asked instead, and what to hold against this one.
+func (a *attempt) verdict() (again bool, fault string, sure bool) {
+	switch {
+	case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
+		return true, "It stopped answering.", true
+	case a.status == 200:
+		return false, "", false
+	case a.status == 401 || a.status == 403:
+		return true, "It no longer takes the key it was given.", true
+	case a.status == 404:
+		return true, "", false // it has let go of the model since it was last asked
+	case a.status >= 500:
+		return true, fmt.Sprintf("It answered with an error %d times in a row, the last one %d.", faultsToRest, a.status), false
+	}
+	return false, "", false
+}
+
+// run asks the servers in order until one answers, and returns the place of the one that did, if all went well. A server
+// that is silent for oddly long is not given up on: the next is asked beside it, and the first to answer is used.
+func (x *exchange) run(order []backend) string {
+	arrived := make(chan *attempt, len(order))
+	var open []*attempt
+	defer func() {
+		for _, a := range open {
+			a.stop()
+		}
+	}()
+	next := 0
+	ask := func() bool { // the next server; false when the exchange is over instead
+		b := order[next]
+		a, err := x.open(b, next, arrived)
+		if err != nil {
+			said := "The request could not be read."
+			if errors.Is(err, translate.ErrKept) {
+				said = err.Error()
+			}
+			x.fail(400, []byte(said))
+			return false
+		}
+		next++
+		open = append(open, a)
+		x.about(a)
+		return true
+	}
+	if !ask() {
+		return ""
+	}
+	quiet, look := time.NewTicker(quietFor), time.NewTicker(min(time.Second, x.g.health.patience/4))
+	defer quiet.Stop()
+	defer look.Stop()
+	for {
+		select {
+		case <-x.r.Context().Done():
+			x.rec.Status, x.rec.Error = 499, "The client went away."
+			return ""
+		case <-quiet.C:
+			x.stillHere()
+		case <-look.C:
+			a := open[len(open)-1]
+			if !a.odd && x.g.health.silence(a.b.place, a.began) > a.patience {
+				a.odd = true
+				x.g.rest(a.b, fmt.Sprintf("It took a request and has said nothing for %s.", plainly(time.Since(a.began))), true)
+			}
+			if a.odd && next < len(order) && !order[next].full() && x.g.health.resting(order[next].key()) == "" {
+				if !ask() {
+					return ""
+				}
+			}
+		case a := <-arrived:
+			if x.r.Context().Err() != nil {
+				x.rec.Status, x.rec.Error = 499, "The client went away."
+				return ""
+			}
+			x.about(a)
+			again, fault, sure := a.verdict()
+			if a.err == nil && !sure {
+				x.g.health.hear(a.b.place)
+			}
+			switch {
+			case a.status == 429 || a.status == 503:
+				again = true
+				x.g.health.pause(a.b.key(), "It said it is too busy.", asked(a.header))
+				x.g.fleet.changed()
+			case fault != "":
+				x.g.rest(a.b, fault, sure)
+			}
+			if !again {
+				for _, o := range open {
+					if o != a {
+						o.stop()
+					}
+				}
+				open = []*attempt{a}
+				return x.answer(a)
+			}
+			a.stop()
+			open = slices.DeleteFunc(open, func(o *attempt) bool { return o == a })
+			if len(open) > 0 {
+				continue
+			}
+			if next < len(order) {
+				if !ask() {
+					return ""
+				}
+				continue
+			}
+			switch {
+			case a.header.Get("X-Inferyard-Down") != "":
+				x.fail(502, []byte("The server for "+a.b.model.ID+" on "+a.b.name+" isn't answering."))
+			case a.err != nil:
+				x.fail(503, []byte(a.b.name+" stopped answering, and nothing else serves "+x.name+"."))
+			default:
+				x.fail(a.status, a.body)
+			}
+			return ""
+		}
+	}
+}
+
+// about records which server the request is with.
+func (x *exchange) about(a *attempt) {
+	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = a.b.model.ID, a.b.name, a.b.place, a.b.full()
+	x.rec.Tries, x.rec.Before = a.nth, int(a.began.Sub(x.started).Milliseconds())
+}
+
+// answer passes an answer on, and returns its place if all of it came.
+func (x *exchange) answer(a *attempt) string {
+	if a.status != 200 {
+		x.fail(a.status, a.body)
+		return ""
+	}
+	x.rec.Status = 200
+	if a.stream != nil {
+		x.pour(a)
+	} else {
+		x.whole(a)
+	}
+	switch {
+	case x.rec.Status == 200 && x.rec.Error == "":
+		if x.g.health.good(a.b.key()) {
+			x.g.fleet.changed()
+		}
+		return a.b.place
+	case x.rec.Status == 502:
+		x.g.rest(a.b, fmt.Sprintf("It stopped in the middle of an answer %d times in a row.", faultsToRest), false)
+	}
+	return ""
+}
+
+func plainly(d time.Duration) string {
+	if d < 2*time.Minute {
+		return fmt.Sprintf("%d seconds", int(d.Seconds()))
+	}
+	return fmt.Sprintf("%d minutes", int(d.Minutes()))
+}
+
+func (x *exchange) whole(a *attempt) {
+	data := a.body
+	var err error
 	var m meter
 	m.read(data)
 	x.rec.In, x.rec.Cached, x.rec.Out, x.rec.Tools = m.in, m.cached, m.out, calls.Match(data)
-	if !native {
+	if !a.native {
 		if x.api == "responses" {
-			data, err = translate.ToResponse(data, x.name, x.tools)
+			data, err = translate.ToResponse(data, x.name, a.tools)
 		} else {
 			data, err = translate.Answer(data, x.name)
 		}
@@ -405,7 +554,7 @@ func (x *exchange) whole(res *http.Response, native bool) {
 		}
 	}
 	data = translate.UniqueIDs(data, x.mark)
-	x.commit(first(res.Header.Get("Content-Type"), "application/json"))
+	x.commit(first(a.header.Get("Content-Type"), "application/json"))
 	x.w.Write(data)
 }
 
@@ -418,9 +567,15 @@ var calls = regexp.MustCompile(`"tool_calls"\s*:\s*\[\s*\{|"type"\s*:\s*"(?:tool
 // ended matches the last event of a response.
 var ended = regexp.MustCompile(`"type"\s*:\s*"response\.(?:completed|incomplete|failed)"`)
 
-func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
+func (x *exchange) pour(a *attempt) {
+	if x.committed { // the headers went out while we waited, and may name another server
+		fmt.Fprintf(x.w, ": from %s on %s\n\n", oneLine(x.rec.Model), oneLine(x.rec.Machine))
+	}
 	x.commit("text/event-stream")
 	x.flush()
+	quiet := time.NewTicker(quietFor)
+	defer quiet.Stop()
+	var heard time.Time
 	type piece struct {
 		line []byte
 		err  error
@@ -428,7 +583,7 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 	pieces := make(chan piece, 64)
 	gone := x.r.Context().Done()
 	go func() {
-		lines := bufio.NewReaderSize(from, 64<<10)
+		lines := bufio.NewReaderSize(a.stream, 64<<10)
 		for {
 			line, err := lines.ReadBytes('\n')
 			select {
@@ -446,9 +601,9 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 		Data([]byte) []byte
 		End() []byte
 	}
-	if !native && x.api == "responses" {
-		made = translate.NewResponseStream(x.name, x.tools)
-	} else if !native {
+	if !a.native && x.api == "responses" {
+		made = translate.NewResponseStream(x.name, a.tools)
+	} else if !a.native {
 		made = translate.NewStream(x.name)
 	}
 	finished, skipBlank := false, false
@@ -462,6 +617,10 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 			x.stillHere()
 		case p := <-pieces:
 			quiet.Reset(quietFor)
+			if now := time.Now(); now.Sub(heard) > time.Second {
+				heard = now
+				x.g.health.hear(a.b.place)
+			}
 			if data, is := bytes.CutPrefix(bytes.TrimRight(p.line, "\r\n"), []byte("data:")); is {
 				data = bytes.TrimSpace(data)
 				m.read(data)
@@ -472,7 +631,7 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 				finished = finished || string(data) == "[DONE]" || bytes.Contains(data, []byte(`"message_stop"`)) || ended.Match(data)
 				if made != nil {
 					x.w.Write(translate.UniqueIDs(made.Data(data), x.mark))
-				} else if x.hideUsage && usageOnly(data) {
+				} else if a.hideUsage && usageOnly(data) {
 					skipBlank = true
 				} else {
 					x.w.Write(translate.UniqueIDs(p.line, x.mark))
@@ -514,6 +673,8 @@ func usageOnly(data []byte) bool {
 	}
 	return json.Unmarshal(data, &c) == nil && c.Choices != nil && len(*c.Choices) == 0 && len(c.Usage) > 4
 }
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func first(values ...string) string {
 	for _, v := range values {

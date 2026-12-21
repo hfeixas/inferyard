@@ -22,6 +22,7 @@ type Gateway struct {
 	store   *Store
 	fleet   *fleet
 	ledger  *ledger
+	health  *health
 	events  *events
 	log     *slog.Logger
 	version string
@@ -37,8 +38,8 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, events: &events{to: map[chan message]bool{}}, log: log, version: version}
-	g.fleet.speeds, g.fleet.tools = l.speed, l.usesTools
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, health: newHealth(), events: &events{to: map[chan message]bool{}}, log: log, version: version}
+	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	return g, fresh, nil
 }

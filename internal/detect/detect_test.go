@@ -3,6 +3,7 @@ package detect
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,7 +46,7 @@ func TestLookNamesEachEngine(t *testing.T) {
 			answers: map[string]string{"/v1/models": `{"data":[{"id":"ds","owned_by":"tensorfold","max_model_len":1048576,"input_types":["text","image"]}]}`, "/api/version": `{"version":"1.4.2"}`,
 				"/metrics": "tensorfold:requests_running 1\ntensorfold:num_requests_running 1\ntensorfold:requests_waiting 2\ntensorfold:lanes 1\n"},
 			engine: "tensorfold", check: func(t *testing.T, s Server) {
-				if s.Version != "1.4.2" || s.Models[0].Context != 1048576 || !s.Models[0].Vision || *s.Load != (Load{Slots: 1, Running: 1, Waiting: 2}) {
+				if s.Version != "1.4.2" || s.Models[0].Context != 1048576 || !s.Models[0].Vision || s.Load.Slots != 1 || s.Load.Running != 1 || s.Load.Waiting != 2 {
 					t.Errorf("got %+v load %+v", s, s.Load)
 				}
 			}},
@@ -166,5 +167,41 @@ func TestWhoRefusesMatters(t *testing.T) {
 			t.Errorf("%s: %v %+v", name, ok, s)
 		}
 		srv.Close()
+	}
+}
+
+func TestWorkMovesWithTokensAndNothingElse(t *testing.T) {
+	read := func(tokens, bytes string) uint32 {
+		return loadOf(reply{status: 200, body: []byte("vllm:num_requests_running 1\nvllm:generation_tokens_total{engine=\"0\"} " + tokens + "\nvllm:process_footprint_bytes " + bytes + "\n")}).Work
+	}
+	if read("10", "1") != read("10", "2") {
+		t.Error("memory counted as work")
+	}
+	if read("10", "1") == read("11", "1") {
+		t.Error("a new token didn't count")
+	}
+}
+
+// Some servers answer nothing at all while they work. That must not make them disappear.
+func TestAServerTooBusyToSayWhatItIsStaysWhatItWas(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hold }))
+	defer srv.Close()
+	defer close(hold)
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	n, _ := strconv.Atoi(port)
+	l := Listener{Port: n, Host: "127.0.0.1", PID: 7}
+	s, ok := Look(t.Context(), l, "")
+	if ok || !s.Mute() {
+		t.Fatalf("%v %+v", ok, s)
+	}
+	was := Server{Port: n, Engine: "mlx-lm", State: Ready, Models: []Model{{ID: "m"}}, pid: 7}
+	if s, ok := asBefore(l, []Server{was}); !ok || s.Engine != "mlx-lm" || !s.Mute() || s.Load.Running != s.Load.Slots {
+		t.Errorf("%v %+v", ok, s)
+	}
+	l.PID = 8 // something else has the port now
+	if s, ok := asBefore(l, []Server{was}); ok {
+		t.Errorf("another program passed for it: %+v", s)
 	}
 }

@@ -59,6 +59,7 @@ type Agent struct {
 	mu      sync.Mutex
 	servers []detect.Server
 	checked map[string]*check
+	mute    map[int]time.Time // servers that stopped answering while they listen, and since when
 	direct  http.RoundTripper
 
 	sending sync.Mutex // one report at a time, or an older one could arrive last and stand
@@ -70,6 +71,7 @@ type check struct {
 	apis    []string
 	err     error
 	running bool
+	tested  bool   // it was asked, not only taken to be busy
 	front   int    // the engine that really answers, when this server only passes requests on
 	behind  string // and the model it runs
 }
@@ -78,13 +80,15 @@ const (
 	scanEvery   = 15 * time.Second
 	reportEvery = 4 * time.Second
 	againAfter  = time.Minute
+	// muteFor is how long a server may leave even simple questions unanswered. Some answer nothing while they work.
+	muteFor = 10 * time.Minute
 )
 
 func New(o Options) *Agent {
 	if o.Find == nil {
 		o.Find = detect.Find
 	}
-	return &Agent{o: o, checked: map[string]*check{}, direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
+	return &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
 }
 
@@ -129,7 +133,10 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 func (a *Agent) scan(ctx context.Context) {
-	found, err := a.o.Find(ctx, detect.Options{Keys: a.o.Keys, Skip: a.o.Skip})
+	a.mu.Lock()
+	known := append([]detect.Server(nil), a.servers...)
+	a.mu.Unlock()
+	found, err := a.o.Find(ctx, detect.Options{Keys: a.o.Keys, Skip: a.o.Skip, Known: known})
 	if err != nil {
 		a.o.Log.Warn("looking for servers", "err", err)
 		return
@@ -147,7 +154,20 @@ func (a *Agent) scan(ctx context.Context) {
 		}
 	}
 	for i := range a.servers {
-		a.verify(ctx, &a.servers[i], running)
+		s := &a.servers[i]
+		if !s.Mute() {
+			delete(a.mute, s.Port)
+			a.verify(ctx, s, running)
+			continue
+		}
+		since, ok := a.mute[s.Port]
+		if !ok {
+			since = time.Now()
+			a.mute[s.Port] = since
+		}
+		if quiet := time.Since(since); quiet > muteFor {
+			s.State, s.Why = detect.Failing, fmt.Sprintf("It has answered nothing for %d minutes, though it is still running.", int(quiet.Minutes()))
+		}
 	}
 	found = append([]detect.Server(nil), a.servers...)
 	a.mu.Unlock()
@@ -217,13 +237,16 @@ func (c *check) tell(s *detect.Server) {
 	default:
 		s.State, s.Why, s.APIs = detect.Ready, "", c.apis
 	}
+	if _, model := checkID(s); model != "" && c.err == nil && c.tested {
+		s.Tested = &detect.Test{Model: model, Ago: int(time.Since(c.at).Seconds())}
+	}
 }
 
 func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 	apis := detect.Speaks(ctx, s)
 	var err error
-	front := 0
-	if s.Load == nil || s.Load.Running+s.Load.Waiting == 0 {
+	front, idle := 0, s.Load == nil || s.Load.Running+s.Load.Waiting == 0
+	if idle {
 		var api string
 		tokens, watched, stop := 1, make(chan int, 1), context.CancelFunc(func() {})
 		if engines := a.engines(); !s.Own() && len(engines) > 0 {
@@ -245,7 +268,7 @@ func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 		return
 	}
 	a.mu.Lock()
-	c := &check{at: time.Now(), apis: apis, err: err, front: front}
+	c := &check{at: time.Now(), apis: apis, err: err, front: front, tested: idle}
 	for _, x := range a.servers {
 		if x.Port == front && len(x.Models) > 0 {
 			c.behind = x.Models[0].ID
