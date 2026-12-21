@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,7 +76,7 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 
 	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": g.store.Aliases()})
+		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": g.store.Aliases(), "auto": g.autos()})
 	}))
 	mux.HandleFunc("GET /api/usage", g.reads(g.usage))
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
@@ -103,6 +104,15 @@ func (g *Gateway) Handler() http.Handler {
 			return
 		}
 		done(w, g.store.SetAlias(a))
+		g.events.say("fleet", nil)
+	}))
+	mux.HandleFunc("PUT /api/auto", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Kind, Target string }
+		if json.NewDecoder(r.Body).Decode(&in) != nil {
+			http.Error(w, "say which kind of work, and which model", 400)
+			return
+		}
+		done(w, g.store.SetAuto(in.Kind, in.Target))
 		g.events.say("fleet", nil)
 	}))
 	mux.HandleFunc("DELETE /api/aliases/{name...}", g.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -260,11 +270,14 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 			list = append(list, model{id, "model", "model", id, 1700000000, "2023-11-14T22:13:20Z", owner, context, context})
 		}
 	}
+	if now := g.autos(); len(now) > 0 && now[0].Model != "" {
+		add(Auto, "inferyard", now[0].Context)
+	}
 	for _, a := range g.store.Aliases() {
 		if strings.HasSuffix(a.Name, "*") {
 			continue
 		}
-		if order, _ := g.fleet.route(a.Name, 0); len(order) > 0 {
+		if order, _ := g.fleet.route(a.Name, 0, func() need { return need{kind: "chat"} }); len(order) > 0 {
 			add(a.Name, "inferyard", order[0].model.Context)
 		}
 	}
@@ -286,6 +299,28 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		out["first_id"], out["last_id"] = list[0].ID, list[len(list)-1].ID
 	}
 	reply(w, out)
+}
+
+// AutoView is where one kind of work goes now.
+type AutoView struct {
+	Kind    string `json:"kind"`
+	Target  string `json:"target,omitempty"` // what the user chose
+	Model   string `json:"model,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	Context int    `json:"context,omitempty"`
+}
+
+func (g *Gateway) autos() []AutoView {
+	all, chosen, out := g.fleet.backends(), g.store.Auto(), []AutoView{}
+	for _, kind := range Kinds {
+		v := AutoView{Kind: kind, Target: chosen[kind]}
+		order := g.fleet.pick(all, need{kind: kind, images: kind == "vision", tools: kind == "code"}, v.Target)
+		if i := slices.IndexFunc(order, func(b backend) bool { return g.health.resting(b.key()) == "" }); i >= 0 {
+			v.Model, v.Machine, v.Context = order[i].model.ID, order[i].name, order[i].model.Context
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {

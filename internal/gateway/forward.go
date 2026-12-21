@@ -84,8 +84,24 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.ledger.add(rec)
 			g.events.say("request", rec)
 		}
-		conversation := conversationOf(client.ID, opening(top)...)
-		order, _ := g.fleet.route(name, conversation)
+		conversation := conversationOf(client.ID+" "+name, opening(top)...)
+		needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
+		order, alias := g.fleet.route(name, conversation, needs)
+		if g.goesByAuto(name, alias) {
+			n := needs()
+			if kind, _ := autoKind(name); kind != "" {
+				n.kind, n.why = kind, "that is what was asked for"
+			}
+			rec.Why = n.kind + ": " + n.why
+			if len(order) == 0 {
+				why, status := n.noneFor(g.fleet.backends()), 400
+				if len(g.fleet.backends()) == 0 {
+					status = 503
+				}
+				nobody(status, why, why)
+				return
+			}
+		}
 		order = slices.DeleteFunc(order, func(b backend) bool { return !canServe(api, b) })
 		if not := leftOut(r); len(not) > 0 && len(order) > 0 {
 			only := order[0].model.ID
@@ -105,13 +121,23 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
-		if at := x.run(order); at != "" {
-			g.fleet.settle(conversation, at)
+		if key := x.run(order); key != "" {
+			g.fleet.settle(conversation, key)
 		}
 		rec.Ms = int(time.Since(x.started).Milliseconds())
 		g.ledger.add(rec)
 		g.events.say("request", rec)
 	}
+}
+
+// goesByAuto says whether auto had a say in where a name goes.
+func (g *Gateway) goesByAuto(name, alias string) bool {
+	if alias == "" {
+		_, is := autoKind(name)
+		return is
+	}
+	a, _ := aliasFor(g.store.Aliases(), alias)
+	return slices.ContainsFunc(a.Targets, func(t string) bool { _, is := autoKind(t); return is })
 }
 
 // leftOut are the models a request wants none of: a second opinion shouldn't come from the model that had the first.
@@ -210,6 +236,9 @@ func (x *exchange) commit(contentType string) {
 	h.Set("X-Accel-Buffering", "no") // nginx would hold a stream back
 	h.Set("X-Inferyard-Model", x.rec.Model)
 	h.Set("X-Inferyard-Machine", x.rec.Machine)
+	if x.rec.Why != "" {
+		h.Set("X-Inferyard-Why", x.rec.Why)
+	}
 	x.w.WriteHeader(200)
 }
 
@@ -397,7 +426,7 @@ func (a *attempt) verdict() (again bool, fault string, sure bool) {
 	return false, "", false
 }
 
-// run asks the servers in order until one answers, and returns the place of the one that did, if all went well. A server
+// run asks the servers in order until one answers, and returns which one did, if all went well. A server
 // that is silent for oddly long is not given up on: the next is asked beside it, and the first to answer is used.
 func (x *exchange) run(order []backend) string {
 	arrived := make(chan *attempt, len(order))
@@ -505,7 +534,7 @@ func (x *exchange) about(a *attempt) {
 	x.rec.Tries, x.rec.Before = a.nth, int(a.began.Sub(x.started).Milliseconds())
 }
 
-// answer passes an answer on, and returns its place if all of it came.
+// answer passes an answer on, and returns the model and place it came from, if all of it came.
 func (x *exchange) answer(a *attempt) string {
 	if a.status != 200 {
 		x.fail(a.status, a.body)
@@ -522,7 +551,7 @@ func (x *exchange) answer(a *attempt) string {
 		if x.g.health.good(a.b.key()) {
 			x.g.fleet.changed()
 		}
-		return a.b.place
+		return a.b.key()
 	case x.rec.Status == 502:
 		x.g.rest(a.b, fmt.Sprintf("It stopped in the middle of an answer %d times in a row.", faultsToRest), false)
 	}

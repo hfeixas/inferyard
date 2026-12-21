@@ -21,6 +21,9 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   others. A proxy that goes by one model's name while another answers is shown for what it is.
 - **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place. When two
   machines run the same model under different names, it offers to put both behind yours.
+- **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
+  pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
+  You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
 - **Speaks each tool's format.** Claude Code's (Messages) and Codex's (Responses) work with any server that has OpenAI's chat
   format, streaming and tool calls included.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
@@ -111,6 +114,8 @@ Any key made on the Connect page can read these, so another program can plan its
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`
 and `X-Inferyard-Machine`.
+An answer to `auto` also has `X-Inferyard-Why`, such as `code: it brings a coding tool, Bash`. To say the kind of work yourself,
+ask for `auto:code`, `auto:reasoning`, `auto:vision`, `auto:quick` or `auto:chat`.
 
 ## Not yet
 

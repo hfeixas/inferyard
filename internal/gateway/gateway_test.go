@@ -295,7 +295,7 @@ func TestEventsAndModels(t *testing.T) {
 		}
 	}
 	json.NewDecoder(list.Body).Decode(&out)
-	if len(out.Data) != 2 || out.Data[0].ID != "fast" || out.Data[0].Context != 1000 || out.Data[1].ID != "m" {
+	if len(out.Data) != 3 || out.Data[0].ID != "auto" || out.Data[1].ID != "fast" || out.Data[1].Context != 1000 || out.Data[2].ID != "m" {
 		t.Errorf("got %+v", out.Data)
 	}
 }

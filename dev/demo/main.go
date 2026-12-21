@@ -118,7 +118,7 @@ func main() {
 	var made struct{ Secret string }
 	json.Unmarshal(admin("POST", "/api/keys", map[string]string{"name": "Claude Code"}), &made)
 	ask := func(name string, i int) {
-		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"conversation %d"}]}`, name, i)
+		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"%s, %d"}]}`, name, []string{"Fix the function in main.go", "Answer yes or no", "Prove it", "Tell me about the sea"}[i/6%4], i)
 		req, _ := http.NewRequest("POST", home+"/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+made.Secret)
 		req.Header.Set("X-Inferyard-Run", "directive-"+strconv.Itoa(41+i%3))
@@ -129,7 +129,7 @@ func main() {
 		}
 	}
 	for i := 0; ; i++ {
-		name := []string{"coding", "coding", "fast", "review", "claude-opus"}[i%5]
+		name := []string{"coding", "coding", "fast", "review", "claude-opus", "auto"}[i%6]
 		if trouble.Load() && i%2 == 0 {
 			name = "review"
 		}

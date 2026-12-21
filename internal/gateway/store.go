@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,6 +44,8 @@ type state struct {
 	Keys    []Key           `json:"keys"`
 	Aliases []Alias         `json:"aliases"`
 	Shared  map[string]bool `json:"shared"` // machine:port, where it differs from the default
+	// Auto is what the user chose for a kind of work, where the gateway shouldn't choose itself.
+	Auto map[string]string `json:"auto,omitempty"`
 }
 
 // Store keeps the gateway's settings in one file.
@@ -185,6 +188,9 @@ func (st *Store) SetAlias(a Alias) error {
 	if !aliasName.MatchString(a.Name) {
 		return errors.New("a name is letters, digits and . _ : / -, and may end in *")
 	}
+	if _, is := autoKind(a.Name); is {
+		return errors.New("auto is taken: it picks a model for each request")
+	}
 	a.Targets = slices.DeleteFunc(a.Targets, func(t string) bool { return strings.TrimSpace(t) == "" || t == a.Name })
 	if len(a.Targets) == 0 {
 		return errors.New("choose at least one model for it")
@@ -195,6 +201,31 @@ func (st *Store) SetAlias(a Alias) error {
 		st.s.Aliases[i] = a
 	} else {
 		st.s.Aliases = append(st.s.Aliases, a)
+	}
+	return st.save()
+}
+
+// Auto is what the user chose for each kind of work.
+func (st *Store) Auto() map[string]string {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return maps.Clone(st.s.Auto)
+}
+
+// SetAuto chooses the model for a kind of work; an empty target leaves it to the gateway.
+func (st *Store) SetAuto(kind, target string) error {
+	if !slices.Contains(Kinds, kind) {
+		return errors.New("there is no such kind of work")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if target = strings.TrimSpace(target); target == "" {
+		delete(st.s.Auto, kind)
+	} else {
+		if st.s.Auto == nil {
+			st.s.Auto = map[string]string{}
+		}
+		st.s.Auto[kind] = target
 	}
 	return st.save()
 }

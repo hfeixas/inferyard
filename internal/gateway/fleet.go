@@ -3,6 +3,7 @@ package gateway
 import (
 	"hash/fnv"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,8 +41,8 @@ type fleet struct {
 
 // stay remembers where a conversation went, so its next turn finds its prompt cache.
 type stay struct {
-	place string
-	at    time.Time
+	key string // the place and the model
+	at  time.Time
 }
 
 func newFleet(store *Store) *fleet {
@@ -151,14 +152,32 @@ func (f *fleet) backends() []backend {
 	return out
 }
 
-// route lists where a request for name may go, best first, and the name's alias when it is one.
-func (f *fleet) route(name string, conversation uint64) (order []backend, alias string) {
+// answering lists what answers to a name or to auto, best first. auto is said to be so, as its order is not to be changed.
+func (f *fleet) answering(all []backend, name string, needs func() need) (list []backend, auto bool) {
+	kind, auto := autoKind(name)
+	if !auto {
+		return serving(all, name), false
+	}
+	n := needs()
+	if kind != "" {
+		n.kind = kind
+	}
+	return f.pick(all, n, f.store.Auto()[n.kind]), true
+}
+
+// route lists where a request for name may go, best first, and the name's alias when it is one. needs reads what the
+// request needs, for when auto must choose.
+func (f *fleet) route(name string, conversation uint64, needs func() need) (order []backend, alias string) {
 	all := f.backends()
-	tiers := [][]backend{serving(all, name)}
+	picked := map[int]bool{} // the tiers auto put in order
+	list, auto := f.answering(all, name, needs)
+	tiers := [][]backend{list}
+	picked[0] = auto
 	if a, ok := aliasFor(f.store.Aliases(), name); ok && (a.Name == name || len(tiers[0]) == 0) {
 		alias, tiers = a.Name, nil
-		for _, t := range a.Targets {
-			tiers = append(tiers, serving(all, t))
+		for i, t := range a.Targets {
+			list, picked[i] = f.answering(all, t, needs)
+			tiers = append(tiers, list)
 		}
 		if a.Spill {
 			var free, full [][]backend
@@ -174,17 +193,24 @@ func (f *fleet) route(name string, conversation uint64) (order []backend, alias 
 				free, full = append(free, open), append(full, shut)
 			}
 			tiers = append(free, full...)
+			for i := range free {
+				picked[i+len(free)] = picked[i]
+			}
 		}
 	}
 	f.mu.RLock()
 	home := f.stuck[conversation]
 	f.mu.RUnlock()
-	for _, t := range tiers {
+	for i, t := range tiers {
+		if picked[i] {
+			order = append(order, atHome(t, home.key)...)
+			continue
+		}
 		sort.SliceStable(t, func(i, j int) bool {
 			a, b := t[i], t[j]
 			// Where the conversation already is, its prompt needn't be read again: worth waiting for, unless it is full and
 			// another isn't.
-			if x, y := a.place == home.place && !a.full(), b.place == home.place && !b.full(); x != y {
+			if x, y := a.key() == home.key && !a.full(), b.key() == home.key && !b.full(); x != y {
 				return x
 			}
 			if a.model.Loaded != b.model.Loaded {
@@ -199,6 +225,15 @@ func (f *fleet) route(name string, conversation uint64) (order []backend, alias 
 		return f.health.resting(order[i].key()) == "" && f.health.resting(order[j].key()) != ""
 	})
 	return order, alias
+}
+
+// atHome puts the model a conversation is already with first, unless it is full and one as good isn't.
+func atHome(t []backend, home string) []backend {
+	i := slices.IndexFunc(t, func(b backend) bool { return b.key() == home })
+	if i < 1 || (t[i].full() && !t[0].full() && sizeOf(t[0].model.ID) >= sizeOf(t[i].model.ID)) {
+		return t
+	}
+	return append([]backend{t[i]}, slices.Delete(slices.Clone(t), i, i+1)...)
 }
 
 // why says what keeps a name from being answered now, when a machine we know has the model; "" when none does.
@@ -257,13 +292,13 @@ func aliasFor(all []Alias, name string) (Alias, bool) {
 	return best, found
 }
 
-func (f *fleet) settle(conversation uint64, at string) {
+func (f *fleet) settle(conversation uint64, key string) {
 	if conversation == 0 {
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.stuck[conversation] = stay{at, time.Now()}
+	f.stuck[conversation] = stay{key, time.Now()}
 	if len(f.stuck) > 5000 {
 		for k, s := range f.stuck {
 			if time.Since(s.at) > time.Hour {

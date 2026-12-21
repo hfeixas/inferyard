@@ -33,6 +33,7 @@ type Record struct {
 	Before  int       `json:"before,omitempty"` // of ms and firstMs, spent before this server was asked
 	Queued  bool      `json:"queued,omitempty"`
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
+	Why     string    `json:"why,omitempty"`   // what auto took the request for
 	Error   string    `json:"error,omitempty"`
 }
 

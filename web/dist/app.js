@@ -1,7 +1,7 @@
 // Inferyard's pages. No framework and no build step: this file is what runs.
 const $ = (id) => document.getElementById(id)
 const main = $('main'), dialog = $('dialog')
-const state = { machines: null, every: [], aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+const state = { machines: null, every: [], aliases: [], auto: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 
 /** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
 function h(tag, props, ...kids) {
@@ -73,8 +73,11 @@ function* live() {
 }
 const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
 
+const isAuto = (t) => /^auto(:|$)/i.test(t), anyAuto = () => state.auto.some((a) => a.model)
+const runs = (t) => isAuto(t) ? anyAuto() : answers(t).length > 0
+
 /** Which of a name's targets answers now: the first that isn't resting, or else the first there is. */
-const goes = (a) => { const up = a.targets.findIndex((t) => answers(t).some(({ x }) => !x.resting)); return up < 0 ? a.targets.findIndex((t) => answers(t).length) : up }
+const goes = (a) => { const up = a.targets.findIndex((t) => isAuto(t) ? anyAuto() : answers(t).some(({ x }) => !x.resting)); return up < 0 ? a.targets.findIndex(runs) : up }
 
 function models() {
   if (!state.machines.length) return welcome()
@@ -85,7 +88,7 @@ function models() {
     h('.head', h('div', h('h1', here.length || clouds.length ? `${plural(new Set(here.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(here.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
       h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}${clouds.length ? ` Another ${clouds.reduce((n, s) => n + s.count, 0)} can be reached through a cloud.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
       h('button', { onclick: () => copy(location.origin + '/v1') }, 'Copy address')))
-  const names = h('.names', h('p.lead', 'Names your tools ask for'))
+  const names = h('.names', h('p.lead', 'Names your tools ask for'), all.length && h('button.name.auto', { onclick: autos }, 'auto', h('span', 'Picks a model for each request')))
   state.aliases.forEach((a, i) => {
     const at = goes(a)
     names.append(h('button.name' + (at < 0 ? '.idle' : ''), { 'data-alias': i, style: { '--line': line(i) }, onclick: () => edit(a) }, a.name,
@@ -134,7 +137,7 @@ function tracks(map) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg')
   svg.setAttribute('class', 'tracks'); svg.setAttribute('aria-hidden', 'true')
   const put = (tag, attrs, cls) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (cls) e.setAttribute('class', cls); svg.append(e) }
-  const from = [...map.querySelectorAll('.name')], arrive = new Map(), plan = []
+  const from = [...map.querySelectorAll('.name[data-alias]')], arrive = new Map(), plan = []
   from.forEach((el, i) => {
     const at = goes(state.aliases[i])
     for (const [n, t] of state.aliases[i].targets.entries()) {
@@ -179,12 +182,38 @@ function others() {
 
 const share = async (place, on) => { try { await api('POST', '/share', { place, on }); await load() } catch (e) { toast(e.message) } }
 
+const work = {
+  code: ['Code', 'Brings tools for files or a shell, or talks about code'], reasoning: ['Hard problems', 'Asks for a lot of thinking, or has something to work out'],
+  vision: ['Images', 'Has a picture in it'], quick: ['Small jobs', 'Titles, labels, yes or no, a line to translate'], chat: ['Everything else', 'Questions, advice, writing'],
+}
+
+/** The dialog for auto: where each kind of work goes, and a choice for each. */
+function autos() {
+  const err = h('p.err', { role: 'alert' })
+  const every = [...new Set([...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id))]
+  const draw = () => {
+    const rows = state.auto.map((a) => {
+      const [title, what] = work[a.kind], options = [...new Set([...every, ...(a.target ? [a.target] : [])])]
+      const other = a.target && a.model && ![a.model, `${a.machine}/${a.model}`].some((n) => n.toLowerCase() === a.target.toLowerCase())
+      const now = a.model ? h('span.to', other && h('span.busy', 'Your choice can’t take it now. '), 'Goes to ', h('b', a.model), ' on ' + a.machine) : h('span.to', a.kind === 'vision' ? 'No model running now can read images' : 'No model is running')
+      return h('label.pick', h('span', h('b', title), h('small.soft', what)),
+        h('select', { onchange: async (e) => { err.textContent = ''; try { await api('PUT', '/auto', { kind: a.kind, target: e.target.value }); await load(); draw() } catch (x) { err.textContent = x.message } } },
+          h('option', { value: '', selected: !a.target }, 'Pick for me'), options.map((id) => h('option', { value: id, selected: id === a.target }, id))), now)
+    })
+    dialog.replaceChildren(h('.stack', h('h2', 'auto'), h('p.soft', 'Set a tool’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.'),
+      h('.picks', rows), h('p.small.soft', 'A request only goes to a model it fits, and to a cloud only if you choose one. Ask for auto:code and the like to say the kind yourself.'), err,
+      h('.buttons', h('button.main', { type: 'button', onclick: () => dialog.close() }, 'Done'))))
+  }
+  draw()
+  dialog.showModal()
+}
+
 /** The dialog for one name: its models in order. */
 function edit(a) {
   const now = a ? { ...a, targets: [...a.targets] } : { name: '', targets: [], spill: false }
   const list = h('ul.targets'), options = h('datalist', { id: 'known' }), pick = h('input', { id: 'pick', list: 'known', 'aria-label': 'Add a model', autocomplete: 'off', spellcheck: 'false' }), err = h('p.err', { role: 'alert' })
   const local = state.machines.flatMap((m) => m.servers.filter((s) => !s.front && !s.cloud).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id)))
-  const known = () => [...new Set([...local, ...state.every])].filter((id) => !now.targets.includes(id) && !state.aliases.some((a) => a.name === id))
+  const known = () => [...new Set([...local, 'auto', ...state.every])].filter((id) => !now.targets.includes(id) && !state.aliases.some((a) => a.name === id))
   const add = () => { const id = pick.value.trim(); if (id && !now.targets.includes(id)) { now.targets.push(id); pick.value = ''; draw() } }
   // The same model under another name on another machine: worth having behind the same name of yours.
   const twins = () => {
@@ -195,7 +224,7 @@ function edit(a) {
   const also = h('div')
   const draw = () => {
     also.replaceChildren(...twins().map((a) => h('p.also', h('span', h('b', a.m.name), ' looks to have the same model, as ', h('b', a.x.id), '.'), h('button', { type: 'button', onclick: () => { now.targets.push(a.x.id); spill.checked = true; draw() } }, 'Use both'))))
-    list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !answers(t).length && h('small.soft', ' (not running)')),
+    list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !runs(t) && h('small.soft', ' (not running)')),
       h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { now.targets.splice(i - 1, 0, ...now.targets.splice(i, 1)); draw() } }, 'Up'),
       h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw() } }, 'Remove'))))
     pick.placeholder = now.targets.length ? 'Add another to fall back on' : 'Choose or type a model'
@@ -273,7 +302,7 @@ function usage() {
   for (const [title, key] of [['By run', 'runs'], ['By client', 'clients']]) if (u[key].length > (key === 'clients' ? 1 : 0)) page.append(h('section', h('h2', title), h('.scroll', table([title.slice(3).replace(/^./, (c) => c.toUpperCase()), '#Requests', '#Failed', '#Read', '#Written'], u[key].slice(0, 20).map((r) => [h('b', r.name), count(r.requests), count(r.failed), count(r.in), count(r.out)])))))
   page.append(h('section', h('h2', 'Latest requests'), h('.scroll', table(['When', 'Asked for', 'Answered by', '#Read', '#Written', '#First token', '#Took'], u.latest.slice(0, 30).map((r) => [
     new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    h('div', h('b', r.asked), h('span.small', [r.client, r.run && 'run ' + r.run, r.task && 'task ' + r.task].filter(Boolean).join(', '))),
+    h('div', h('b', r.asked), h('span.small', [r.client, r.run && 'run ' + r.run, r.task && 'task ' + r.task].filter(Boolean).join(', ')), r.why && h('span.small', 'Taken for ' + r.why)),
     h('div', r.model, h('span.small', r.error ? h('span.failing', r.error) : r.machine + (r.tries ? `, after ${plural(r.tries, 'other')} couldn’t` : ''))),
     r.cached ? h('div', count(r.in), h('span.small', `${Math.round(r.cached / r.in * 100)}% cached`)) : count(r.in), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)]), '.blocks'))))
   return page
@@ -295,7 +324,7 @@ const tools = {
 
 function connect() {
   if (!state.keys) { api('GET', '/keys').then((k) => { state.keys = k || []; render() }); return h('p.soft', 'One moment…') }
-  const names = [...new Set([...state.aliases.filter((a) => !a.name.endsWith('*')).map((a) => a.name), ...[...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id)])]
+  const names = [...new Set([...state.aliases.filter((a) => !a.name.endsWith('*')).map((a) => a.name), ...(anyAuto() ? ['auto'] : []), ...[...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id)])]
   if (!names.includes(state.name)) state.name = names[0] || ''
   const alias = state.aliases.find((a) => a.name === state.name), hit = (alias ? alias.targets : [state.name]).flatMap(answers)[0]
   const made = async (e) => {
@@ -364,7 +393,7 @@ async function load() {
   } else state.every = []
   // Drawn again only when something a person can see has changed.
   const now = JSON.stringify([f.aliases, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
-  state.machines = f.machines; state.aliases = f.aliases || []
+  state.machines = f.machines; state.aliases = f.aliases || []; state.auto = f.auto || []
   if (now !== last) { last = now; if (route() !== 'usage') render() }
 }
 
