@@ -105,8 +105,8 @@ function models() {
 
 /** A way to a cloud: one row, with only the models that names point to. */
 function cloud(s) {
-  const named = [...new Set(state.aliases.flatMap((a) => a.targets))].filter((t) => s.models.some((x) => x.id.toLowerCase() === t.toLowerCase()) || state.every.includes(t))
-  return h('.model', { 'data-cloud': s.place }, h('h3', `${s.count} models through a cloud`), h('button.plain', { onclick: () => share(s.place, false) }, 'Stop offering'),
+  const named = [...new Set(state.aliases.flatMap((a) => a.targets))].filter((t) => state.every.includes(t) && !answers(t).some((a) => !a.s.cloud))
+  return h('.model', { 'data-cloud': s.place }, h('h3', `${s.count} models through a cloud`), h('button.plain.small', { onclick: () => share(s.place, false) }, 'Stop offering'),
     h('.facts', h('span', `${engine(s)} on :${s.port}`), h('span', 'Requests may cost money'), named.length ? h('span', 'In use by your names: ', h('b', named.join(', '))) : h('span', 'Ask for one by its own name, or point a name at it')))
 }
 
