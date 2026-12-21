@@ -115,6 +115,10 @@ func newService(kind string, args []string) (service, error) {
 }
 
 func install(ctx context.Context, args []string) error {
+	show := len(args) > 0 && args[0] == "--print"
+	if show {
+		args = args[1:]
+	}
 	if len(args) == 0 {
 		return errors.New("say which: gateway or agent")
 	}
@@ -122,6 +126,14 @@ func install(ctx context.Context, args []string) error {
 	s, err := newService(kind, args[1:])
 	if err != nil {
 		return err
+	}
+	text := s.unit()
+	if runtime.GOOS == "darwin" {
+		text = s.plist()
+	}
+	if show {
+		fmt.Print(text)
+		return nil
 	}
 	// A service that can't start would only fail out of sight, so what would stop it is said here.
 	if kind == "agent" {
@@ -139,10 +151,6 @@ func install(ctx context.Context, args []string) error {
 	os.MkdirAll(filepath.Dir(s.log()), 0o700)
 	if err := os.MkdirAll(filepath.Dir(s.path()), 0o755); err != nil {
 		return err
-	}
-	text := s.unit()
-	if runtime.GOOS == "darwin" {
-		text = s.plist()
 	}
 	if err := os.WriteFile(s.path(), []byte(text), 0o600); err != nil {
 		return err

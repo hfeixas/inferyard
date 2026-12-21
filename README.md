@@ -19,7 +19,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   name; anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
-- **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place.
+- **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place. When two
+  machines run the same model under different names, it offers to put both behind yours.
 - **Speaks each tool's format.** Claude Code's (Messages) and Codex's (Responses) work with any server that has OpenAI's chat
   format, streaming and tool calls included.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
@@ -55,7 +56,7 @@ Then open the gateway's page. **Connect** makes a key for each tool and shows th
 Codex, Python and curl.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
-the terminal. `switchyard scan` shows what is running on a machine and changes nothing.
+the terminal, or `install --print` to see the service file first. `switchyard scan` shows what is running on a machine and changes nothing.
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.

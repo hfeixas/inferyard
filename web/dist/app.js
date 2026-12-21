@@ -180,7 +180,15 @@ function edit(a) {
   const local = state.machines.flatMap((m) => m.servers.filter((s) => !s.front && !s.cloud).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id)))
   const known = () => [...new Set([...local, ...state.every])].filter((id) => !now.targets.includes(id) && !state.aliases.some((a) => a.name === id))
   const add = () => { const id = pick.value.trim(); if (id && !now.targets.includes(id)) { now.targets.push(id); pick.value = ''; draw() } }
+  // The same model under another name on another machine: worth having behind the same name of yours.
+  const twins = () => {
+    const mine = new Set([...live()].filter((a) => now.targets.some((t) => t.toLowerCase() === a.x.id.toLowerCase())).map((a) => a.x.family))
+    const seen = new Set(now.targets.map((t) => t.toLowerCase()))
+    return [...live()].filter((a) => !a.s.cloud && a.x.kind === 'chat' && mine.has(a.x.family) && !seen.has(a.x.id.toLowerCase()) && seen.add(a.x.id.toLowerCase()))
+  }
+  const also = h('div')
   const draw = () => {
+    also.replaceChildren(...twins().map((a) => h('p.also', h('span', h('b', a.m.name), ' looks to have the same model, as ', h('b', a.x.id), '.'), h('button', { type: 'button', onclick: () => { now.targets.push(a.x.id); spill.checked = true; draw() } }, 'Use both'))))
     list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !answers(t).length && h('small.soft', ' (not running)')),
       h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { now.targets.splice(i - 1, 0, ...now.targets.splice(i, 1)); draw() } }, 'Up'),
       h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw() } }, 'Remove'))))
@@ -190,9 +198,9 @@ function edit(a) {
   pick.addEventListener('input', () => { if (known().includes(pick.value)) add() })
   pick.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add() } })
   pick.addEventListener('change', add)
+  const spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
   draw()
   const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, disabled: !!a })
-  const spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
   dialog.replaceChildren(h('form', { onsubmit: async (e) => {
     e.preventDefault()
     add()
@@ -200,7 +208,7 @@ function edit(a) {
   } },
   h('h2', a ? a.name : 'Add a name'),
   !a && h('label', 'Name', name, h('small.soft', { style: { 'font-weight': 500 } }, 'What your tools will ask for. End it in * to answer for every name that starts that way, such as claude-*.')),
-  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, pick, options),
+  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, also, pick, options),
   h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting')),
   err,
   h('.buttons', h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),

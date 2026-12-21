@@ -41,6 +41,7 @@ const usage = `Switchyard: one address for every model your machines are running
 
   switchyard install gateway|agent [the same options]
       Runs it in the background, now and whenever the machine starts. "uninstall" undoes it.
+      "install --print" shows the service file and changes nothing.
 
   switchyard version
 `
