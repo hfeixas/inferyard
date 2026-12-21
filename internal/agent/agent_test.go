@@ -19,8 +19,8 @@ import (
 )
 
 // a model server that counts the real requests it gets, and answers as told.
-func model(t *testing.T, status int) (s detect.Server, asked *atomic.Int32, last *http.Request) {
-	asked, last = new(atomic.Int32), new(http.Request)
+func model(t *testing.T, status int) (s detect.Server, asked *atomic.Int32, last *atomic.Pointer[http.Request]) {
+	asked, last = new(atomic.Int32), new(atomic.Pointer[http.Request])
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if string(body) == "{}" {
@@ -29,7 +29,7 @@ func model(t *testing.T, status int) (s detect.Server, asked *atomic.Int32, last
 		}
 		if r.Method == "POST" {
 			asked.Add(1)
-			*last = *r
+			last.Store(r)
 		}
 		w.WriteHeader(status)
 		io.WriteString(w, `{"choices":[]}`)
@@ -157,8 +157,8 @@ func TestOnlyFoundServersCanBeReached(t *testing.T) {
 	if w := ask("POST", at+"/v1/chat/completions"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if last.Header.Get("Authorization") != "Bearer the server's own" || last.Header.Get("X-Api-Key") != "" || last.Header.Get("Cookie") != "" {
-		t.Errorf("sent on %v", last.Header)
+	if h := last.Load().Header; h.Get("Authorization") != "Bearer the server's own" || h.Get("X-Api-Key") != "" || h.Get("Cookie") != "" {
+		t.Errorf("sent on %v", h)
 	}
 	for _, bad := range []struct{ method, path string }{{"GET", at + "/v1/chat/completions"}, {"POST", at + "/admin/unload"}, {"POST", at + "/v1/../admin"}, {"POST", "/s/22/v1/chat/completions"}, {"POST", "/s/x/v1/chat/completions"}, {"POST", "/v1/chat/completions"}} {
 		if w := ask(bad.method, bad.path); w.Code == 200 {
