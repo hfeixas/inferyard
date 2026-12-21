@@ -15,8 +15,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 
 ## What it does
 
-- **Finds what is running.** TensorFold, vLLM, llama.cpp, Ollama, LM Studio, MLX, SGLang, inferd and others are known by
-  name; anything else that serves an OpenAI-style model list is found too. There is nothing to register.
+- **Finds what is running.** It knows [33 engines](#engines) by name, vLLM, llama.cpp, Ollama, LM Studio, MLX and SGLang
+  among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
 - **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place. When two
@@ -73,6 +73,53 @@ a stopped one too. Programs that aren't model servers are asked once or twice, a
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
+
+## Engines
+
+What the agent reads from each, besides its list of models. "Busy" is how many requests are running and waiting, and
+"slots" how many it takes at once. Every row has a test built from the answers the engine's own documentation or source
+shows. Beyond reading, the agent sends short test requests to see that a model answers. It never loads, unloads or changes one.
+
+<details>
+<summary>All 33 engines, and what is read from each</summary>
+
+| Engine | Read from it |
+| --- | --- |
+| TensorFold | version, busy, slots, context, images, Messages format |
+| inferd | known by its process or its list of models |
+| llama-swap | version, which models are loaded, context, images |
+| llama.cpp | version, busy (from its slots when its metrics are off), slots, context, images, which models are loaded in router mode; llamafile and RamaLama's default too |
+| KoboldCpp | version, busy, context, images |
+| vllm-mlx | busy, embedding models |
+| Aphrodite | version, busy, context |
+| vLLM | version, busy, context, Responses format |
+| SGLang | version, busy, context |
+| MLX | which model it was started with; the others in its list load when asked for |
+| mlx-vlm | which models are loaded |
+| mlx-serve | known by its process |
+| oMLX | version, busy, which models are loaded, context, images, embedding and ranking models |
+| Splash | known by its process |
+| Ollama | version, which models are loaded and with what context |
+| LM Studio | which models are loaded, context, images, embedding models |
+| Jan | known by its process, on a Mac |
+| LMDeploy | busy |
+| TabbyAPI | busy, slots, which model is loaded, context, images |
+| TensorRT-LLM | version. Its metrics are left alone: reading them takes them from whoever collects them |
+| TGI | version, busy, context |
+| TEI | version, how many are waiting, context, whether it embeds or ranks |
+| Infinity | busy, whether it embeds or ranks |
+| LocalAI | version |
+| Docker Model Runner | which models are loaded, busy |
+| Lemonade | version, busy, slots, which models are loaded, context, what each is for |
+| exo | which models are on its disks, and which are placed |
+| Xinference | context, what each model is for |
+| GPT4All | known by its list of models |
+| MAX | version, context |
+| Triton | known by its list of models |
+| Speaches | which models write down speech and which speak |
+| Kokoro | known by its list of models |
+
+</details>
 
 ## Who can do what
 

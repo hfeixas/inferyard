@@ -46,32 +46,48 @@ func (f *Finder) sees(t *testing.T, o Options, port int) (Server, bool) {
 	return Server{}, false
 }
 
+// ours says whether a request comes from this test: an agent running on the same machine finds its servers too.
+func ours(r *http.Request) bool { return r.Header.Get("X-Api-Key") == "this test" }
+
 func TestOtherProgramsAreLeftInPeace(t *testing.T) {
 	o := Options{Skip: others(t)}
-	var web, listed, loads atomic.Int32
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { web.Add(1); http.NotFound(w, r) }))
+	var web, more, listed, loads atomic.Int32
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ours(r) {
+			return
+		}
+		if web.Add(1); r.URL.Path != "/v1/models" {
+			more.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
 	defer site.Close()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
-			listed.Add(1)
+			if ours(r) {
+				listed.Add(1)
+			}
 			io.WriteString(w, `{"data":[{"id":"m","owned_by":"vllm"}]}`)
 		case "/metrics":
-			loads.Add(1)
+			if ours(r) {
+				loads.Add(1)
+			}
 			io.WriteString(w, "vllm:num_requests_running "+strconv.Itoa(int(loads.Load()))+"\nvllm:num_requests_waiting 0\n")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer model.Close()
+	o.Keys = map[int]string{portOf(site): "this test", portOf(model): "this test"}
 	var f Finder
 	for range 5 {
 		if _, ok := f.sees(t, o, portOf(site)); ok {
 			t.Fatal("a web site isn't an inference server")
 		}
 	}
-	if n := web.Load(); n > 2 {
-		t.Errorf("a web site was asked %d times in 5 looks", n)
+	if usual, others := web.Load()-more.Load(), more.Load(); usual > 2 || others != 3 {
+		t.Errorf("a web site was asked %d times in 5 looks, and %d times at the addresses few engines use", usual, others)
 	}
 	s, ok := f.sees(t, o, portOf(model))
 	if !ok || s.Engine != "vllm" || s.Load == nil || s.Load.Running != int(loads.Load()) {

@@ -20,6 +20,12 @@ const axe = from(['axe-core']).source
 const [base, log] = process.argv.slice(2)
 const admin = readFileSync(log, 'utf8').match(/iy_admin_[\w-]+/)[0]
 const browser = await chromium.launch(process.env.BROWSER ? { executablePath: process.env.BROWSER } : {})
+for (let i = 0; ; i++) { // the demo makes its names a few seconds after it starts
+  const f = await fetch(base + '/api/fleet', { headers: { Authorization: 'Bearer ' + admin } }).then((r) => r.json()).catch(() => null)
+  if (f?.aliases?.length >= 5 && f.machines.length >= 3) break
+  if (i > 60) throw new Error('the demo never got ready')
+  await new Promise((r) => setTimeout(r, 500))
+}
 let bad = 0
 const say = (ok, what, more = '') => { if (!ok) bad++; console.log(`${ok ? 'ok' : 'FAILED'}: ${what}${ok || !more ? '' : '\n    ' + more}`) }
 
@@ -65,6 +71,12 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     const small = await page.evaluate(() => [...document.querySelectorAll('main button, nav a, main select, main input')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 24 }).map((e) => e.textContent || e.id))
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
   }
+})(), (async () => { // many models on one server's disk
+  const page = await open(1280, 'light'); await page.goto(base); await page.waitForSelector('.more')
+  say(/6 more models on disk in Ollama/.test(await page.locator('.more summary').innerText()), 'models on disk are folded away', await page.locator('.more summary').innerText())
+  await page.locator('.more summary').click(); await page.waitForTimeout(5000)
+  say(await page.locator('.more .model').first().isVisible(), 'and stay open while the page changes')
+  say(/Writes down speech/.test(await page.locator('.more').innerText()), 'each says what it is for')
 })(), (async () => { // the keyboard alone
   const page = await open(1280, 'light', false), press = (k) => page.keyboard.press(k)
   const focused = () => page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'nothing' : (e.getAttribute('aria-label') || e.textContent || e.id || e.tagName).trim().slice(0, 60) })

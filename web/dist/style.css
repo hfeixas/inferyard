@@ -69,6 +69,11 @@ main:focus,h1:focus{outline:0}
 .model .facts{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 18px;font-size:14px;color:var(--soft)}
 .model .why{grid-column:1/-1;margin:2px 0 0}
 .model .facts b{color:var(--ink);font-weight:650}
+.more{border-bottom:1px solid var(--rule)}
+.more summary{padding:12px 0 12px 18px;min-height:44px;box-sizing:border-box;font-size:14px;color:var(--soft);cursor:pointer}
+.more summary b{color:var(--ink);font-weight:650}
+.more .model{padding-left:36px}
+.more .model:last-child{border-bottom:0}
 .state{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:650;white-space:nowrap}
 .state svg{position:static;width:14px;height:14px;flex:none}
 .ready{color:var(--good)}.busy,.loading,.resting{color:var(--warn)}.failing,.needs-key{color:var(--bad)}.away,.off{color:var(--soft)}

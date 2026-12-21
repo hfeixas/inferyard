@@ -31,6 +31,8 @@ type Listener struct {
 	// Exe and Args are the owning process's, when this user may see them. They stay on this machine.
 	Exe  string
 	Args []string
+	// briefly: look only where most engines have their models.
+	briefly bool
 }
 
 // notModels are ports that are never a model server's.

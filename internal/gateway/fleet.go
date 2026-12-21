@@ -399,6 +399,7 @@ type ServerView struct {
 	Place   string       `json:"place"`
 	Port    int          `json:"port"`
 	Engine  string       `json:"engine"`
+	Name    string       `json:"name"` // of the engine, as it calls itself
 	Version string       `json:"version,omitempty"`
 	State   string       `json:"state"` // ready, busy, loading, needs-key, failing
 	Why     string       `json:"why,omitempty"`
@@ -434,7 +435,7 @@ func (f *fleet) view() []MachineView {
 		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.seen.UTC(), Servers: []ServerView{}}
 		for _, s := range m.Servers {
 			at := place(id, s.Port)
-			sv := ServerView{Place: at, Port: s.Port, Engine: s.Engine, Version: s.Version, State: string(s.State), Why: s.Why, Shared: s.Front == 0 && f.store.shared(at, !s.Cloud), Cloud: s.Cloud, Front: s.Front,
+			sv := ServerView{Place: at, Port: s.Port, Engine: s.Engine, Name: detect.EngineName(s.Engine), Version: s.Version, State: string(s.State), Why: s.Why, Shared: s.Front == 0 && f.store.shared(at, !s.Cloud), Cloud: s.Cloud, Front: s.Front,
 				Load: s.Load, Ours: f.flying[at], APIs: s.APIs, Models: []ModelView{}, Count: len(s.Models)}
 			if s.State == detect.Ready && s.Load != nil && s.Load.Slots > 0 && max(s.Load.Running+s.Load.Waiting, f.flying[at]) >= s.Load.Slots {
 				sv.State = "busy"

@@ -21,6 +21,7 @@ type place struct {
 	Listener
 	since  time.Time // when it was first seen
 	next   time.Time // when to ask it again what it is
+	wide   time.Time // when to try the addresses that few engines use
 	asking bool
 	server *Server // nil when it isn't an inference server, as far as is known. Never changed, only replaced.
 	mute   bool    // it was one, and it listens but doesn't answer
@@ -67,6 +68,9 @@ func (f *Finder) Find(ctx context.Context, o Options) ([]Server, error) {
 		}
 		p.asking = true
 		whole := !now.Before(p.next)
+		if l.briefly = p.server == nil && now.Before(p.wide); whole && !l.briefly {
+			p.wide = now.Add(seldom)
+		}
 		wg.Go(func() {
 			gate <- struct{}{}
 			defer func() { <-gate }()
@@ -126,7 +130,7 @@ func (f *Finder) ask(ctx context.Context, p *place, l Listener, key string) {
 		p.server, p.mute = &s, false
 		if s.State != Loading { // or at each look, so that it is offered as soon as it is ready
 			p.next = now.Add(lookAgain)
-			if s.Engine == "ollama" || s.Engine == "lmstudio" {
+			if e := known(s.Engine); e != nil && e.shelf {
 				p.next = now.Add(lookSoon)
 			}
 		}

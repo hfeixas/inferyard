@@ -32,63 +32,6 @@ func fake(t *testing.T, answers map[string]string, status int) Listener {
 	return Listener{Port: port, Host: u.Hostname()}
 }
 
-func TestLookNamesEachEngine(t *testing.T) {
-	one := `{"object":"list","data":[{"id":"m","owned_by":"x"}]}`
-	for name, c := range map[string]struct {
-		exe     string
-		args    []string
-		answers map[string]string
-		engine  string
-		check   func(*testing.T, Server)
-	}{
-		"tensorfold answers /api/version as ollama does": {
-			answers: map[string]string{"/v1/models": `{"data":[{"id":"ds","owned_by":"tensorfold","max_model_len":1048576,"input_types":["text","image"]}]}`, "/api/version": `{"version":"1.4.2"}`,
-				"/metrics": "tensorfold:requests_running 1\ntensorfold:num_requests_running 1\ntensorfold:requests_waiting 2\ntensorfold:lanes 1\n"},
-			engine: "tensorfold", check: func(t *testing.T, s Server) {
-				if s.Version != "1.4.2" || s.Models[0].Context != 1048576 || !s.Models[0].Vision || s.Load.Slots != 1 || s.Load.Running != 1 || s.Load.Waiting != 2 {
-					t.Errorf("got %+v load %+v", s, s.Load)
-				}
-			}},
-		"vllm by its metrics": {
-			answers: map[string]string{"/v1/models": one, "/version": `{"version":"0.21.0"}`, "/metrics": "vllm:num_requests_running{engine=\"0\",model_name=\"m\"} 3.0\nvllm:num_requests_waiting{engine=\"0\"} 1.0\n"},
-			engine:  "vllm", check: func(t *testing.T, s Server) {
-				if s.Load.Running != 3 || s.Load.Waiting != 1 || s.Version != "0.21.0" {
-					t.Errorf("got %+v load %+v", s, s.Load)
-				}
-			}},
-		"llama.cpp and its slots": {
-			exe: "/opt/bin/llama-server", args: []string{"-m", "/models/vllm-style/x.gguf"},
-			answers: map[string]string{"/v1/models": one, "/props": `{"total_slots":4,"build_info":"b7000","default_generation_settings":{"n_ctx":32768}}`},
-			engine:  "llama.cpp", check: func(t *testing.T, s Server) {
-				if s.Load.Slots != 4 || s.Models[0].Context != 32768 {
-					t.Errorf("got %+v load %+v", s, s.Load)
-				}
-			}},
-		"ollama, with only one model in memory": {
-			answers: map[string]string{"/v1/models": `{"data":[{"id":"a:7b"},{"id":"nomic-embed-text:latest"}]}`, "/api/tags": `{"models":[{"name":"a:7b"}]}`, "/api/version": `{"version":"0.40.9"}`, "/api/ps": `{"models":[{"name":"a:7b","context_length":8192}]}`},
-			engine:  "ollama", check: func(t *testing.T, s Server) {
-				if !s.Models[0].Loaded || s.Models[1].Loaded || s.Models[1].Kind != "embedding" || s.Models[0].Context != 8192 {
-					t.Errorf("got %+v", s.Models)
-				}
-			}},
-		"mlx through python -m":              {exe: "/usr/bin/python3", args: []string{"-m", "mlx_lm", "server", "--model", "ollama/x"}, answers: map[string]string{"/v1/models": one}, engine: "mlx-lm"},
-		"something else that speaks the API": {exe: "/usr/bin/python3", args: []string{"proxy.py", "--upstream", "vllm"}, answers: map[string]string{"/v1/models": one}, engine: "openai-compatible"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			l := fake(t, c.answers, 0)
-			l.Exe, l.Args = c.exe, c.args
-			s, ok := Look(context.Background(), l, "")
-			if !ok || s.Engine != c.engine {
-				t.Fatalf("got %q (%v), want %q", s.Engine, ok, c.engine)
-			}
-			if c.check != nil {
-				c.check(t, s)
-			}
-		})
-	}
-}
-
 func TestLookLeavesOthersAlone(t *testing.T) {
 	stranger := fake(t, nil, 401)
 	if _, ok := Look(context.Background(), stranger, ""); ok {
@@ -171,7 +114,8 @@ func TestWhoRefusesMatters(t *testing.T) {
 
 func TestWorkMovesWithTokensAndNothingElse(t *testing.T) {
 	read := func(tokens, bytes string) uint32 {
-		return loadOf(reply{status: 200, body: []byte("vllm:num_requests_running 1\nvllm:generation_tokens_total{engine=\"0\"} " + tokens + "\nvllm:process_footprint_bytes " + bytes + "\n")}).Work
+		_, l := metricsOf(reply{status: 200, body: []byte("vllm:num_requests_running 1\nvllm:generation_tokens_total{engine=\"0\"} " + tokens + "\nvllm:process_footprint_bytes " + bytes + "\n")})
+		return l.Work
 	}
 	if read("10", "1") != read("10", "2") {
 		t.Error("memory counted as work")

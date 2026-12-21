@@ -330,7 +330,7 @@ func runScan(ctx context.Context, args []string) error {
 			}
 			models = append(models, m.ID)
 		}
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", s.Port, strings.TrimSpace(s.Engine+" "+s.Version), state, slots, strings.Join(models, ", "))
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", s.Port, strings.TrimSpace(detect.EngineName(s.Engine)+" "+s.Version), state, slots, strings.Join(models, ", "))
 	}
 	return w.Flush()
 }

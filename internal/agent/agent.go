@@ -367,11 +367,11 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	again := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
-	base, _ := url.Parse(to.Base)
+	base, _ := url.Parse(to.URL(path))
 	proxy := httputil.ReverseProxy{
 		Transport: a.direct, FlushInterval: -1, ErrorLog: slog.NewLogLogger(a.o.Log.Handler(), slog.LevelDebug),
 		Rewrite: func(p *httputil.ProxyRequest) {
-			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.URL.Path, p.Out.URL.RawPath, p.Out.Host = base.Scheme, base.Host, path, "", base.Host
+			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.URL.Path, p.Out.URL.RawPath, p.Out.Host = base.Scheme, base.Host, base.Path, "", base.Host
 			for _, h := range []string{"Authorization", "X-Api-Key", "Cookie"} {
 				p.Out.Header.Del(h)
 			}

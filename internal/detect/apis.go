@@ -13,7 +13,7 @@ func Speaks(ctx context.Context, s Server) []string {
 	apis := []string{}
 	for _, a := range [][2]string{{"chat", "/v1/chat/completions"}, {"messages", "/v1/messages"}, {"responses", "/v1/responses"}, {"embeddings", "/v1/embeddings"}} {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		req, _ := http.NewRequestWithContext(ctx, "POST", s.Base+a[1], strings.NewReader("{}"))
+		req, _ := http.NewRequestWithContext(ctx, "POST", s.URL(a[1]), strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Anthropic-Version", "2023-06-01")
 		if s.Key != "" {
@@ -39,12 +39,18 @@ func Refresh(ctx context.Context, s *Server) (answers bool) {
 	if s.Load == nil {
 		return true
 	}
-	r, ok := get(ctx, s.Base, "/metrics", s.Key)
-	if l := loadOf(r); ok && l != nil {
-		if l.Slots == 0 {
-			l.Slots = s.Load.Slots
-		}
+	var l *Load
+	if s.asked {
+		l = known(s.Engine).load(ctx, s)
+		answers = l != nil
+	} else {
+		var r reply
+		r, answers = get(ctx, s.URL("/metrics"), s.Key)
+		_, l = metricsOf(r)
+	}
+	if l != nil {
+		l.Slots = first(l.Slots, s.Load.Slots)
 		s.Load = l
 	}
-	return ok
+	return answers
 }

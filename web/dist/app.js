@@ -23,7 +23,7 @@ function h(tag, props, ...kids) {
 function settle(old, fresh) {
   if (old.nodeType !== fresh.nodeType || old.nodeName !== fresh.nodeName || key(old) !== key(fresh)) return old.replaceWith(fresh)
   if (old.nodeType === 3) { if (old.data !== fresh.data) old.data = fresh.data; return }
-  for (const { name } of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name)
+  for (const { name } of [...old.attributes]) if (!fresh.hasAttribute(name) && !(name === 'open' && old.nodeName === 'DETAILS')) old.removeAttribute(name) // what you unfolded stays so
   for (const { name, value } of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value)
   for (const k of new Set([...(old.does || []), ...(fresh.does || [])])) old[k] = fresh[k]
   old.does = fresh.does
@@ -72,8 +72,7 @@ const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms
 const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
 const window_ = (n) => n >= 1048576 ? (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + 'M' : Math.round(n / 1024) + 'K'
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
-const engines = { tensorfold: 'TensorFold', vllm: 'vLLM', sglang: 'SGLang', ollama: 'Ollama', lmstudio: 'LM Studio', 'mlx-lm': 'MLX', 'openai-compatible': 'Unknown engine' }
-const engine = (s) => (engines[s.engine] || s.engine) + (s.version ? ' ' + s.version : '')
+const engine = (s) => s.name + (s.version ? ' ' + s.version : '')
 
 const marks = {
   ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 3v4l3 2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', off: 'M3 7h8', away: 'M3 7h8',
@@ -107,10 +106,10 @@ function models() {
   if (!state.machines.length) return welcome()
   const all = [...live()]
   const slots = [...new Set(all.filter((a) => !a.x.resting).map((a) => a.s))].reduce((n, s) => n + (s.load?.slots || 0), 0)
-  const here = all.filter((a) => !a.s.cloud && !a.x.resting), clouds = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))
+  const here = all.filter((a) => !a.s.cloud && !a.x.resting), loaded = here.filter((a) => a.x.loaded), ready = loaded.length ? loaded : here, asleep = here.length - ready.length, clouds = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))
   const page = h('div',
-    h('.head', h('div', h('h1', here.length || clouds.length ? `${plural(new Set(here.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(here.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
-      h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}${clouds.length ? ` Another ${clouds.reduce((n, s) => n + s.count, 0)} can be reached through a cloud.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
+    h('.head', h('div', h('h1', here.length || clouds.length ? `${plural(new Set(ready.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(ready.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
+      h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}${asleep ? ` ${asleep} more load${asleep === 1 ? 's' : ''} when asked for.` : ''}${clouds.length ? ` Another ${clouds.reduce((n, s) => n + s.count, 0)} can be reached through a cloud.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
       h('button', { onclick: () => copy(location.origin + '/v1') }, 'Copy address')))
   const names = h('.names', h('p.lead', 'Names your tools ask for'), all.length && h('button.name.auto', { onclick: autos }, 'auto', h('span', 'Picks a model for each request')))
   state.aliases.forEach((a, i) => {
@@ -124,7 +123,7 @@ function models() {
     const rows = m.servers.filter((s) => offered(m, s) || (m.online && s.shared && s.state === 'loading'))
     if (m.online && !rows.length) continue
     yard.append(h('section.machine' + (m.online ? '' : '.away'), { 'data-key': m.id }, h('header', h('h2', m.name), h('span.small', [m.os === 'darwin' ? 'Mac' : m.os === 'linux' ? 'Linux' : m.os, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', ')), !m.online && status('away')),
-      m.online ? rows.flatMap((s) => s.cloud ? [cloud(s)] : s.models.map((x) => model(s, x))) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
+      m.online ? rows.flatMap((s) => s.cloud ? [cloud(s)] : shelf(s)) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
   }
   if (yard.children.length === 1) yard.append(h('p.soft', { style: { 'padding-left': '18px' } }, 'Nothing yet.'))
   const map = h('.map', names, yard)
@@ -141,9 +140,22 @@ function cloud(s) {
 
 const ago = (t) => { const n = (Date.now() - new Date(t)) / 1000; return n < 60 ? 'just now' : n < 3600 ? `${Math.floor(n / 60)} min ago` : n < 86400 ? `${Math.floor(n / 3600)} h ago` : `${Math.floor(n / 86400)} d ago` }
 
+/** What a model is for, when it isn't chat. */
+const sorts = { embedding: 'Embeddings', rerank: 'Ranks results', image: 'Makes images', speech: 'Speaks', transcription: 'Writes down speech', other: 'Not for chat' }
+
+/** A server's models. The ones only on its disk are folded away when there are many, unless a name points to them. */
+function shelf(s) {
+  const named = new Set(state.aliases.flatMap((a) => a.targets.map((t) => t.toLowerCase().split('/').pop())))
+  const away = s.models.filter((x) => !x.loaded && !named.has(x.id.toLowerCase().split('/').pop())), n = away.length + s.count - s.models.length
+  if (n < 4) return s.models.map((x) => model(s, x))
+  return [...s.models.filter((x) => !away.includes(x)).map((x) => model(s, x)),
+    h('details.more', { 'data-key': 'shelf ' + s.place }, h('summary', h('b', plural(n, 'more model')), ` on disk in ${s.name} on :${s.port}. Each loads when asked for.`), away.map((x) => model(s, x)))]
+}
+
 function model(s, x) {
   const busy = Math.max(s.load ? s.load.running : 0, Math.min(s.ours, s.load?.slots || s.ours)), waiting = s.load ? s.load.waiting : 0
   const f = [h('span', engine(s) + ' on :' + s.port)]
+  if (sorts[x.kind]) f.push(h('span', h('b', sorts[x.kind])))
   if (x.context) f.push(h('span', h('b', window_(x.context)), ' context'))
   if (s.load?.slots) f.push(h('span', { title: `${busy} of ${s.load.slots} in use` }, s.load.slots <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: s.load.slots }, (_, i) => h('i' + (i < busy ? '.on' : '')))), h('b', `${busy} of ${s.load.slots}`), ' in use', waiting ? `, ${waiting} waiting` : ''))
   if (x.speed.write) f.push(h('span', 'writes ', h('b', rate(x.speed.write))))

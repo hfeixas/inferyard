@@ -75,11 +75,12 @@ func main() {
 			srv := httptest.NewServer(engine(p, n))
 			su, _ := url.Parse(srv.URL)
 			port, _ := strconv.Atoi(su.Port())
-			kind := "chat"
-			if strings.Contains(p.model, "embed") {
-				kind = "embedding"
+			s := detect.Server{Port: port, Engine: p.engine, Version: p.version, State: detect.Ready, Base: srv.URL, APIs: p.apis, Models: []detect.Model{{ID: p.model, Context: p.context, Loaded: true, Kind: detect.KindOf(p.model)}}}
+			if p.engine == "ollama" {
+				for _, id := range []string{"gemma4:12b", "mistral-small:24b", "phi5:14b", "qwen3-coder:30b", "whisper-large-v3:latest", "bge-reranker-v2-m3:latest"} {
+					s.Models = append(s.Models, detect.Model{ID: id, Context: 131072, Kind: detect.KindOf(id)})
+				}
 			}
-			s := detect.Server{Port: port, Engine: p.engine, Version: p.version, State: detect.Ready, Base: srv.URL, APIs: p.apis, Models: []detect.Model{{ID: p.model, Context: p.context, Loaded: true, Kind: kind}}}
 			if p.slots > 0 {
 				s.Load = &detect.Load{Slots: p.slots}
 			}

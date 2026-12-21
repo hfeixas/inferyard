@@ -22,7 +22,7 @@ func Answers(ctx context.Context, s Server, model string, tokens int) (api strin
 	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": tokens, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}})
 	why := ""
 	for _, a := range [][2]string{{"chat", "/v1/chat/completions"}, {"messages", "/v1/messages"}} { // a proxy may speak Anthropic's alone
-		req, err := http.NewRequestWithContext(ctx, "POST", s.Base+a[1], bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, "POST", s.URL(a[1]), bytes.NewReader(body))
 		if err != nil {
 			return "", err
 		}
