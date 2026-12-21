@@ -121,6 +121,9 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
+		if alias != "" {
+			rec.Path = g.fleet.passed(alias, order[0])
+		}
 		if key := x.run(order); key != "" {
 			g.fleet.settle(conversation, key)
 		}
@@ -473,6 +476,7 @@ func (x *exchange) run(order []backend) string {
 				x.g.rest(a.b, fmt.Sprintf("It took a request and has said nothing for %s.", plainly(time.Since(a.began))), true)
 			}
 			if a.odd && next < len(order) && !order[next].full() && x.g.health.resting(order[next].key()) == "" {
+				x.step(a, "said nothing for "+plainly(time.Since(a.began))+", so another was asked beside it")
 				if !ask() {
 					return ""
 				}
@@ -504,6 +508,14 @@ func (x *exchange) run(order []backend) string {
 				open = []*attempt{a}
 				return x.answer(a)
 			}
+			switch {
+			case a.status == 429 || a.status == 503:
+				x.step(a, "said it is too busy")
+			case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
+				x.step(a, "stopped answering")
+			default:
+				x.step(a, fmt.Sprintf("answered with an error, %d", a.status))
+			}
 			a.stop()
 			open = slices.DeleteFunc(open, func(o *attempt) bool { return o == a })
 			if len(open) > 0 {
@@ -526,6 +538,11 @@ func (x *exchange) run(order []backend) string {
 			return ""
 		}
 	}
+}
+
+// step records what one server did instead of answering.
+func (x *exchange) step(a *attempt, what string) {
+	x.rec.Path = append(x.rec.Path, Step{Model: a.b.model.ID, Machine: a.b.name, What: what, Ms: int(time.Since(a.began).Milliseconds())})
 }
 
 // about records which server the request is with.

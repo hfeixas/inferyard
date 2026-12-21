@@ -35,6 +35,16 @@ type Record struct {
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Why     string    `json:"why,omitempty"`   // what auto took the request for
 	Error   string    `json:"error,omitempty"`
+	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
+	Path []Step `json:"path,omitempty"`
+}
+
+// Step is one thing that happened on a request's way to its answer.
+type Step struct {
+	Model   string `json:"model,omitempty"`
+	Machine string `json:"machine,omitempty"`
+	What    string `json:"what"`
+	Ms      int    `json:"ms,omitempty"` // how long that took
 }
 
 const kept = 20000

@@ -227,6 +227,40 @@ func (f *fleet) route(name string, conversation uint64, needs func() need) (orde
 	return order, alias
 }
 
+// passed says what was in the way of the choices of a name that come before the one a request goes to.
+func (f *fleet) passed(alias string, to backend) []Step {
+	a, ok := aliasFor(f.store.Aliases(), alias)
+	if !ok {
+		return nil
+	}
+	var steps []Step
+	all := f.backends()
+	for _, t := range a.Targets {
+		if _, auto := autoKind(t); auto {
+			return steps
+		}
+		there := serving(all, t)
+		if slices.ContainsFunc(there, func(b backend) bool { return b.key() == to.key() }) {
+			return steps
+		}
+		if len(there) == 0 {
+			steps = append(steps, Step{Model: t, What: "wasn't running"})
+		}
+		for _, b := range there {
+			s := Step{Model: b.model.ID, Machine: b.name}
+			if why := f.health.resting(b.key()); why != "" {
+				s.What = "was being left alone. " + why
+			} else if b.full() {
+				s.What = "was full"
+			} else {
+				continue // left out by the request, or asked in vain, which is recorded where it happens
+			}
+			steps = append(steps, s)
+		}
+	}
+	return steps
+}
+
 // atHome puts the model a conversation is already with first, unless it is full and one as good isn't.
 func atHome(t []backend, home string) []backend {
 	i := slices.IndexFunc(t, func(b backend) bool { return b.key() == home })

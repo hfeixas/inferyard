@@ -1,4 +1,9 @@
-/inferyard
-/dist/
-*.log
 .DS_Store
+*.log
+/demo
+/dist/
+/inferyard
+demo.log
+node_modules/
+package-lock.json
+package.json

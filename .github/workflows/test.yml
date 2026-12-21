@@ -30,3 +30,17 @@ jobs:
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - run: scripts/service-test.sh
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: npm install --no-save --no-audit --no-fund playwright@1 axe-core@4 && npx playwright install --with-deps --only-shell chromium
+      - run: |
+          go build -o demo ./dev/demo
+          ./demo 127.0.0.1:4153 > demo.log &
+          sleep 9
+          node dev/page/test.mjs http://127.0.0.1:4153 demo.log

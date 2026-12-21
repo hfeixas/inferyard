@@ -80,6 +80,13 @@ func TestASilentServerIsLeftAloneUntilItAnswers(t *testing.T) {
 	if n := asked.Load(); n != 1 {
 		t.Errorf("the silent server was sent %d requests", n)
 	}
+	last := y.g.ledger.latest(4, func(Record) bool { return true })
+	if p := last[3].Path; len(p) != 1 || p[0].Machine != "a" || !strings.HasPrefix(p[0].What, "said nothing for") {
+		t.Errorf("the first request's path: %+v", p)
+	}
+	if p := last[0].Path; len(p) != 1 || !strings.HasPrefix(p[0].What, "was being left alone") {
+		t.Errorf("the last request's path: %+v", p)
+	}
 	seen := false
 	for _, m := range y.g.fleet.view() {
 		seen = seen || strings.Contains(m.Servers[0].Models[0].Resting, "has said nothing for")
