@@ -155,7 +155,7 @@ function others() {
   const rows = []
   for (const m of state.machines) for (const s of m.servers) {
     if (!m.online || offered(m, s) || (s.shared && s.state === 'loading')) continue
-    const what = s.models.length === 1 ? s.models[0].id : s.count > 1 ? plural(s.count, 'model') : engine(s)
+    const what = s.models.length === 1 ? s.models[0].id : s.count > 1 ? plural(s.count, 'model') : s.engine === 'openai-compatible' ? 'A model server' : engine(s)
     const why = s.why || (s.front ? `Only passes requests on to :${s.front}, which is offered already.` : '') || (s.cloud ? 'Looks like a way to a cloud, where requests may cost money.' : 'You chose not to offer it.')
     rows.push(h('.row', h('div', h('b', what), h('span.small.soft', { style: { display: 'block' } }, `${m.name} :${s.port}, ${engine(s)}`)), h('p.small.soft', why),
       s.front || s.state === 'needs-key' || s.state === 'failing' ? status(s.front ? 'off' : s.state) : h('button', { onclick: () => share(s.place, true) }, 'Offer it')))

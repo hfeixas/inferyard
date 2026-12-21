@@ -1,0 +1,99 @@
+# Switchyard
+
+One address for every model your machines are running.
+
+You start a model on one machine, stop it on another, and then every tool that used it has to be told. Switchyard ends
+that. A small agent on each machine finds the model servers already running there. Your tools connect to one gateway, ask
+for a name like `coding`, and get whichever model you have pointed that name at.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/models-dark.png">
+  <img src="docs/models-light.png" alt="The Models page: names such as coding and fast on the left, with a line from each to the model that answers for it on one of three machines">
+</picture>
+
+*A demo with pretend machines and figures: `go run ./dev/demo`.*
+
+## What it does
+
+- **Finds what is running.** TensorFold, vLLM, llama.cpp, Ollama, LM Studio, MLX, SGLang, inferd and others are known by
+  name; anything else that serves an OpenAI-style model list is found too. There is nothing to register.
+- **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
+  others. A proxy that goes by one model's name while another answers is shown for what it is.
+- **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place.
+- **Speaks both formats.** A tool that uses Claude's API works with a server that only has OpenAI's, and the other way
+  round, streaming and tool calls included.
+- **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
+  no port is opened on its machine. A server's own API key stays on its machine as well.
+- **Made for coding agents.** A conversation goes back to the server that has it cached. A request can sit in a queue or
+  read a long prompt for as long as it needs, because the gateway keeps the connection alive.
+- **Counts, and doesn't listen.** Tokens, cache use and speed are kept for each request. What was said is not.
+
+It never starts, stops or changes a model server.
+
+## Start
+
+Build it with Go 1.26. There is nothing else to install: no database, and no other packages.
+
+```sh
+go build -o switchyard .
+```
+
+On the machine your tools will connect to:
+
+```sh
+switchyard install gateway --listen 0.0.0.0:4141
+```
+
+It prints an admin key, for the web page, and a join key, for machines. On each machine that runs models, including the
+gateway's own if it does, save the join key in a file and start the agent:
+
+```sh
+switchyard install agent --gateway http://GATEWAY:4141 --token-file ~/.switchyard-join
+```
+
+Then open the gateway's page. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
+Codex, Python and curl.
+
+`install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
+the terminal. `switchyard scan` shows what is running on a machine and changes nothing.
+
+**A server with an API key** is shown as needing it. Save the key in a file on that machine and add
+`--server-key PORT=FILE` to the agent.
+
+**Keep it on a network you trust.** The gateway speaks plain HTTP. Put it on a private network or VPN, or behind a proxy
+that adds HTTPS.
+
+## Asking for a model
+
+| Ask for | You get |
+|---|---|
+| `coding` | The name you made, and the first model in its list that can answer |
+| `claude-*`, made as a name | Any model that starts that way, so a tool with fixed model names works too |
+| `DeepSeek-V4.1-Flash` | That model, on the least busy machine that has it |
+| `spark-01/DeepSeek-V4.1-Flash` | That model on that machine |
+
+If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
+
+## For other programs
+
+Any key made on the Connect page can read these, so another program can plan its work around what is running:
+
+| Address | What it gives |
+|---|---|
+| `GET /api/fleet` | Machines, servers, models, slots in use, requests waiting and measured speeds |
+| `GET /api/events` | A stream that says when any of that changes, and when each request ends |
+| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent |
+
+Send `X-Switchyard-Run`, `X-Switchyard-Task` or `X-Switchyard-Agent` with a request to have it counted under them, and add
+`run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Switchyard-Model`
+and `X-Switchyard-Machine`.
+
+## Not yet
+
+- OpenAI's Responses format is passed on to servers that have it, but not translated. Codex needs a model whose server
+  has it.
+- Windows.
+
+## Licence
+
+Apache 2.0. The typeface is [Overpass](https://github.com/RedHatOfficial/Overpass), under the SIL Open Font License.
