@@ -167,6 +167,9 @@ func TestStrangersAndStrangeNames(t *testing.T) {
 	if res, got := y.post("/v1/chat/completions", `{"model":"nope"}`); res.StatusCode != 404 || !strings.Contains(got, "There is: m") {
 		t.Errorf("%d %s", res.StatusCode, got)
 	}
+	if rs := y.g.ledger.latest(9, func(Record) bool { return true }); len(rs) != 1 || rs[0].Asked != "nope" || rs[0].Status != 404 || rs[0].Client == "" {
+		t.Errorf("a known tool's wrong name should be counted, and nothing of a stranger's: %+v", rs)
+	}
 	res, err := http.Post(y.url+"/agent/report", "application/json", strings.NewReader(`{"id":"evil"}`))
 	if err != nil || res.StatusCode != 401 {
 		t.Error("a stranger joined")

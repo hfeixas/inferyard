@@ -53,7 +53,7 @@ inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-
 ```
 
 Then open the gateway's page. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
-Codex, Python and curl.
+Codex, Python and curl. It tells you when the tool's first request gets through, or what is wrong if it doesn't.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and

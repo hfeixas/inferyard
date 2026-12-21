@@ -1,7 +1,7 @@
 // Inferyard's pages. No framework and no build step: this file is what runs.
 const $ = (id) => document.getElementById(id)
 const main = $('main'), dialog = $('dialog')
-const state = { machines: null, every: [], aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '' }
+const state = { machines: null, every: [], aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 
 /** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
 function h(tag, props, ...kids) {
@@ -221,8 +221,9 @@ function edit(a) {
 function joining() {
   const token = state.join || 'YOUR_JOIN_KEY'
   return h('ol.steps',
-    h('li', h('b', 'Put inferyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
-    h('li', h('b', 'Save the join key there, then start the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\ninferyard agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
+    h('li', h('b', 'Put Inferyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
+    h('li', h('b', 'Save the join key there, then install the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\ninferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
+      h('p.small.soft', 'It runs in the background, starts with the machine, and shows up here within a few seconds.'),
       !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'The key was shown when the gateway first started. A new one replaces it, and machines using the old one must be given the new one.'))),
     /^(127\.|localhost)/.test(location.hostname) && h('li.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.'))
 }
@@ -240,7 +241,7 @@ const welcome = () => h('.empty', h('h1', 'Add the first machine that runs model
 
 function machines() {
   if (!state.machines.length) return welcome()
-  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the inferyard agent, which finds its model servers and passes requests to them.'))),
+  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.'))),
     state.machines.map((m) => h('.row', h('div', h('b', m.name), h('span.small.soft', { style: { display: 'block' } }, [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB', 'agent ' + m.version].filter(Boolean).join(', '))),
       h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : 'No model servers are running.'),
       m.online ? status('ready', 'Online') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
@@ -252,7 +253,7 @@ function machines() {
 function usage() {
   const u = state.usage
   if (!u) { loadUsage(); return h('p.soft', 'Reading the log…') }
-  const sum = (k) => u.models.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
+  const sum = (k) => u.clients.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
   const pick = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; loadUsage() } }, t)))
   const page = h('div', h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), pick))
   if (!u.requests) { page.append(h('p.soft', 'No requests in this period.')); return page }
@@ -275,7 +276,8 @@ async function loadUsage() { state.usage = await api('GET', '/usage?hours=' + st
 // Connect -----------------------------------------------------------------------------------------------------------------
 
 const tools = {
-  'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} ANTHROPIC_AUTH_TOKEN=${k} \\\n  ANTHROPIC_MODEL=${m} ANTHROPIC_DEFAULT_HAIKU_MODEL=${m} claude`]],
+  'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} \\\nANTHROPIC_AUTH_TOKEN=${k} \\\nANTHROPIC_MODEL=${m} \\\nANTHROPIC_DEFAULT_HAIKU_MODEL=${m} \\\nclaude`],
+    ['Or add this to ~/.claude/settings.json, to use it every time', JSON.stringify({ env: { ANTHROPIC_BASE_URL: u, ANTHROPIC_AUTH_TOKEN: k, ANTHROPIC_MODEL: m, ANTHROPIC_DEFAULT_HAIKU_MODEL: m } }, null, 2)]],
   opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { inferyard: { npm: '@ai-sdk/openai-compatible', name: 'Inferyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
   Codex: (u, k, m, ctx) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "inferyard"${ctx ? `\nmodel_context_window = ${ctx}` : ''}\n\n[model_providers.inferyard]\nname = "Inferyard"\nbase_url = "${u}/v1"\nenv_key = "INFERYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `INFERYARD_KEY=${k} codex`]],
   Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
@@ -291,7 +293,7 @@ function connect() {
   const made = async (e) => {
     e.preventDefault()
     const input = $('keyname')
-    try { const r = await api('POST', '/keys', { name: input.value.trim() || state.tool }); state.secret = r.secret; state.keys = await api('GET', '/keys'); render() } catch (x) { toast(x.message) }
+    try { const r = await api('POST', '/keys', { name: input.value.trim() || state.tool }); state.secret = r.secret; state.made = r.key.name; state.heard = null; state.keys = await api('GET', '/keys'); render() } catch (x) { toast(x.message) }
   }
   return h('div', h('.head', h('div', h('h1', 'Connect a tool'), h('p', 'Point it here once. After that you change models on the Models page, and the tool never knows.'))),
     h('.two', h('.form', h('.tools', { role: 'group', 'aria-label': 'Tool' }, Object.keys(tools).map((t) => h('button', { 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; render() } }, t))),
@@ -299,9 +301,17 @@ function connect() {
       alias ? null : h('p.small.soft', 'This is a model’s own name. Add a name of yours on the Models page to be free to change it later.')),
     h('.out',
       state.secret ? h('p', h('b', 'The new key is filled in below.'), ' It is shown only now.') : h('form.form', { onsubmit: made }, h('label', 'Make a key for it', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })), h('div', h('button.main', { type: 'submit' }, 'Make the key'))),
-      tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))))),
-    state.keys.length ? h('section.others', h('h2', 'Keys'), state.keys.map((k) => h('.row', h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)), h('p.small.soft', k.used ? 'Last used ' + new Date(k.used).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never used'),
+      tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))), state.made && heard())),
+    state.keys.length ? h('section.others', h('h2', 'Keys'), state.keys.toReversed().map((k) => h('.row', h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)), h('p.small.soft', k.used ? 'Last used ' + new Date(k.used).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never used'),
       h('button', { onclick: () => dropKey(k) }, 'Remove')))) : null)
+}
+
+/** Whether the tool that was just given a key has got through, and what it got. */
+function heard() {
+  const r = state.heard
+  if (!r) return h('.heard', { role: 'status' }, status('loading', 'Waiting'), h('p', `Start ${state.made} and ask it anything. Its first request will show up here once it is answered.`))
+  if (r.error) return h('.heard', { role: 'status' }, status('failing', 'It got here, but failed'), h('p', r.error, r.status === 404 && state.name ? [' Set its model to ', h('b', state.name), '.'] : ''))
+  return h('.heard', { role: 'status' }, status('ready', 'It works'), h('p', 'It asked for ', h('b', r.asked), ', and ', h('b', r.model), ` on ${r.machine} answered in ${span(r.ms)}.`))
 }
 
 function dropKey(k) {
@@ -358,12 +368,15 @@ function start() {
     source = new EventSource('/api/events')
     source.addEventListener('hello', () => { $('live').textContent = ''; load() })
     source.addEventListener('fleet', load)
-    source.addEventListener('request', () => { clearTimeout(soon); soon = setTimeout(() => { load(); if (route() === 'usage') loadUsage() }, 300) })
+    source.addEventListener('request', (e) => {
+      const r = JSON.parse(e.data)
+      if (state.made && r.client === state.made) { state.heard = r; api('GET', '/keys').then((k) => { state.keys = k; if (route() === 'connect') render() }) }
+      clearTimeout(soon); soon = setTimeout(() => { load(); if (route() === 'usage') loadUsage() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting to the gateway…' }
   }).catch(() => {})
 }
 setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) load().catch(() => {}) }, 2000)
-addEventListener('hashchange', () => { state.secret = route() === 'connect' ? state.secret : ''; state.join = ''; if (route() === 'usage') state.usage = null; render(); scrollTo(0, 0) })
+addEventListener('hashchange', () => { if (route() !== 'connect') { state.secret = state.made = ''; state.heard = null } state.join = ''; if (route() === 'usage') state.usage = null; render(); scrollTo(0, 0) })
 new ResizeObserver(() => { const m = document.querySelector('.map'); if (m) tracks(m) }).observe(document.body)
 document.fonts?.ready.then(() => { const m = document.querySelector('.map'); if (m) tracks(m) })
 start()

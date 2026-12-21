@@ -128,12 +128,16 @@ dialog form{display:grid;gap:20px}
 #toast.on{opacity:1}
 .door{max-width:400px;margin:14vh auto 0;display:grid;gap:22px}
 
+.heard{display:grid;gap:4px;border:1px solid var(--rule);border-radius:10px;padding:14px 16px}
+.heard .state{justify-self:start}
 @media(max-width:920px){
  .map{display:block}.map svg.tracks{display:none}
  .names{margin-bottom:36px}.yard{display:grid}
  .model{padding-left:0}.yard .lead{margin-left:0!important}.two{grid-template-columns:minmax(0,1fr)}.tools{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 }
 @media(max-width:620px){
+  .code{padding:14px 14px 58px}
+  .code button{top:auto;bottom:9px;right:9px}
  .blocks thead{display:none}.blocks tr{display:grid;grid-template-columns:repeat(4,auto);gap:4px 14px;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--rule)}
  .blocks td{border:0;padding:0;text-align:left}.blocks td:nth-child(-n+3){grid-column:1/-1}.blocks td:first-child{order:3;font-size:14px;color:var(--soft)}.blocks td:nth-child(n+4){order:2}
  .blocks td.n::before{content:attr(data-of);display:block;font-size:13px;color:var(--soft)}

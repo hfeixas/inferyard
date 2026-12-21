@@ -76,6 +76,13 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.refuse(w, api, 400, "The request names no model.")
 			return
 		}
+		rec := Record{At: time.Now().UTC(), Client: client.Name, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
+		nobody := func(short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
+			g.refuse(w, api, 404, message)
+			rec.Status, rec.Error = 404, short
+			g.ledger.add(rec)
+			g.events.say("request", rec)
+		}
 		conversation := conversationOf(client.ID, opening(top)...)
 		order, _ := g.fleet.route(name, conversation)
 		order = slices.DeleteFunc(order, func(b backend) bool { return !canServe(api, b) })
@@ -83,15 +90,15 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			only := order[0].model.ID
 			order = slices.DeleteFunc(order, func(b backend) bool { return not[family(b.model.ID)] })
 			if len(order) == 0 {
-				g.refuse(w, api, 404, fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Inferyard-Not).", name, only))
+				said := fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Inferyard-Not).", name, only)
+				nobody(said, said)
 				return
 			}
 		}
 		if len(order) == 0 {
-			g.refuse(w, api, 404, g.notHere(name))
+			nobody(fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name))
 			return
 		}
-		rec := Record{At: time.Now().UTC(), Client: client.Name, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
 		for i, b := range order {
 			rec.Tries = i
