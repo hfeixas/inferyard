@@ -1,7 +1,7 @@
 // Switchyard's pages. No framework and no build step: this file is what runs.
 const $ = (id) => document.getElementById(id)
 const main = $('main'), dialog = $('dialog')
-const state = { machines: null, aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '' }
+const state = { machines: null, every: [], aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '' }
 
 /** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
 function h(tag, props, ...kids) {
@@ -77,9 +77,10 @@ function models() {
   if (!state.machines.length) return welcome()
   const all = [...live()]
   const slots = all.reduce((n, { s }) => n + (s.load?.slots || 0), 0)
+  const here = all.filter((a) => !a.s.cloud), clouds = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))
   const page = h('div',
-    h('.head', h('div', h('h1', all.length ? `${plural(new Set(all.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(all.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
-      h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
+    h('.head', h('div', h('h1', all.length ? `${plural(new Set(here.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(here.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
+      h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}${clouds.length ? ` Another ${clouds.reduce((n, s) => n + s.count, 0)} can be reached through a cloud.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
       h('button', { onclick: () => copy(location.origin + '/v1') }, 'Copy address')))
   const names = h('.names', h('p.lead', 'Names your tools ask for'))
   state.aliases.forEach((a, i) => {
@@ -93,13 +94,20 @@ function models() {
     const rows = m.servers.filter((s) => offered(m, s) || (m.online && s.shared && s.state === 'loading'))
     if (m.online && !rows.length) continue
     yard.append(h('section.machine' + (m.online ? '' : '.away'), h('header', h('h2', m.name), h('span.small', [m.os === 'darwin' ? 'Mac' : m.os === 'linux' ? 'Linux' : m.os, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', ')), !m.online && status('away')),
-      m.online ? rows.flatMap((s) => s.models.map((x) => model(s, x))) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
+      m.online ? rows.flatMap((s) => s.cloud ? [cloud(s)] : s.models.map((x) => model(s, x))) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
   }
   if (yard.children.length === 1) yard.append(h('p.soft', { style: { 'padding-left': '18px' } }, 'Nothing yet.'))
   const map = h('.map', names, yard)
   page.append(map, others())
   requestAnimationFrame(() => tracks(map))
   return page
+}
+
+/** A way to a cloud: one row, with only the models that names point to. */
+function cloud(s) {
+  const named = [...new Set(state.aliases.flatMap((a) => a.targets))].filter((t) => s.models.some((x) => x.id.toLowerCase() === t.toLowerCase()) || state.every.includes(t))
+  return h('.model', { 'data-cloud': s.place }, h('h3', `${s.count} models through a cloud`), h('button.plain', { onclick: () => share(s.place, false) }, 'Stop offering'),
+    h('.facts', h('span', `${engine(s)} on :${s.port}`), h('span', 'Requests may cost money'), named.length ? h('span', 'In use by your names: ', h('b', named.join(', '))) : h('span', 'Ask for one by its own name, or point a name at it')))
 }
 
 function model(s, x) {
@@ -168,25 +176,31 @@ const share = async (place, on) => { try { await api('POST', '/share', { place, 
 /** The dialog for one name: its models in order. */
 function edit(a) {
   const now = a ? { ...a, targets: [...a.targets] } : { name: '', targets: [], spill: false }
-  const list = h('ul.targets'), pick = h('select', { id: 'pick', 'aria-label': 'Add a model' }), err = h('p.err', { role: 'alert' })
-  const known = () => [...new Set(state.machines.flatMap((m) => m.servers.filter((s) => !s.front).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id))))].filter((id) => !now.targets.includes(id))
+  const list = h('ul.targets'), options = h('datalist', { id: 'known' }), pick = h('input', { id: 'pick', list: 'known', 'aria-label': 'Add a model', autocomplete: 'off', spellcheck: 'false' }), err = h('p.err', { role: 'alert' })
+  const local = state.machines.flatMap((m) => m.servers.filter((s) => !s.front && !s.cloud).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id)))
+  const known = () => [...new Set([...local, ...state.every])].filter((id) => !now.targets.includes(id) && !state.aliases.some((a) => a.name === id))
+  const add = () => { const id = pick.value.trim(); if (id && !now.targets.includes(id)) { now.targets.push(id); pick.value = ''; draw() } }
   const draw = () => {
     list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !answers(t).length && h('small.soft', ' (not running)')),
       h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { now.targets.splice(i - 1, 0, ...now.targets.splice(i, 1)); draw() } }, 'Up'),
       h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw() } }, 'Remove'))))
-    pick.replaceChildren(h('option', { value: '' }, now.targets.length ? 'Add another to fall back on…' : 'Choose a model…'), ...known().map((id) => h('option', { value: id }, id)))
+    pick.placeholder = now.targets.length ? 'Add another to fall back on' : 'Choose or type a model'
+    options.replaceChildren(...known().map((id) => h('option', { value: id })))
   }
-  pick.addEventListener('change', () => { if (pick.value) { now.targets.push(pick.value); draw() } })
+  pick.addEventListener('input', () => { if (known().includes(pick.value)) add() })
+  pick.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add() } })
+  pick.addEventListener('change', add)
   draw()
   const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, disabled: !!a })
   const spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
   dialog.replaceChildren(h('form', { onsubmit: async (e) => {
     e.preventDefault()
+    add()
     try { await api('PUT', '/aliases', { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }); dialog.close(); await load(); toast('Saved') } catch (x) { err.textContent = x.message }
   } },
   h('h2', a ? a.name : 'Add a name'),
   !a && h('label', 'Name', name, h('small.soft', { style: { 'font-weight': 500 } }, 'What your tools will ask for. End it in * to answer for every name that starts that way, such as claude-*.')),
-  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, pick),
+  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, pick, options),
   h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting')),
   err,
   h('.buttons', h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
@@ -244,10 +258,10 @@ function usage() {
     new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     h('div', h('b', r.asked), h('span.small', [r.client, r.run && 'run ' + r.run, r.task && 'task ' + r.task].filter(Boolean).join(', '))),
     h('div', r.model, h('span.small', r.error ? h('span.failing', r.error) : r.machine + (r.tries ? `, after ${plural(r.tries, 'other')} couldn’t` : ''))),
-    r.cached ? h('div', count(r.in), h('span.small', `${Math.round(r.cached / r.in * 100)}% cached`)) : count(r.in), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)])))))
+    r.cached ? h('div', count(r.in), h('span.small', `${Math.round(r.cached / r.in * 100)}% cached`)) : count(r.in), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)]), '.blocks'))))
   return page
 }
-const table = (heads, rows) => h('table', h('thead', h('tr', heads.map((t) => h('th' + (t[0] === '#' ? '.n' : ''), t.replace('#', ''))))), h('tbody', rows.map((r) => h('tr', r.map((c, i) => h('td' + (heads[i][0] === '#' ? '.n' : ''), c))))))
+const table = (heads, rows, kind = '') => h('table' + kind, h('thead', h('tr', heads.map((t) => h('th' + (t[0] === '#' ? '.n' : ''), t.replace('#', ''))))), h('tbody', rows.map((r) => h('tr', r.map((c, i) => h('td' + (heads[i][0] === '#' ? '.n' : ''), { 'data-of': heads[i].replace('#', '') }, c))))))
 async function loadUsage() { state.usage = await api('GET', '/usage?hours=' + state.hours); if (route() === 'usage') render() }
 
 // Connect -----------------------------------------------------------------------------------------------------------------
@@ -255,7 +269,7 @@ async function loadUsage() { state.usage = await api('GET', '/usage?hours=' + st
 const tools = {
   'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} ANTHROPIC_AUTH_TOKEN=${k} \\\n  ANTHROPIC_MODEL=${m} ANTHROPIC_DEFAULT_HAIKU_MODEL=${m} claude`]],
   opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { switchyard: { npm: '@ai-sdk/openai-compatible', name: 'Switchyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
-  Codex: (u, k, m) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "switchyard"\n\n[model_providers.switchyard]\nname = "Switchyard"\nbase_url = "${u}/v1"\nenv_key = "SWITCHYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `SWITCHYARD_KEY=${k} codex`]],
+  Codex: (u, k, m, ctx) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "switchyard"${ctx ? `\nmodel_context_window = ${ctx}` : ''}\n\n[model_providers.switchyard]\nname = "Switchyard"\nbase_url = "${u}/v1"\nenv_key = "SWITCHYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `SWITCHYARD_KEY=${k} codex`]],
   Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
   curl: (u, k, m) => [['OpenAI’s format', `curl ${u}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -d '{"model": "${m}", "messages": [{"role": "user", "content": "Hello"}]}'`], ['Claude’s format', `curl ${u}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -d '{"model": "${m}", "max_tokens": 200, "messages": [{"role": "user", "content": "Hello"}]}'`]],
   'Anything else': (u, k, m) => [['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Key', k], ['Model', m]],
@@ -263,10 +277,9 @@ const tools = {
 
 function connect() {
   if (!state.keys) { api('GET', '/keys').then((k) => { state.keys = k || []; render() }); return h('p.soft', 'One moment…') }
-  const names = [...new Set([...state.aliases.filter((a) => !a.name.endsWith('*')).map((a) => a.name), ...[...live()].filter((a) => a.x.kind === 'chat').map((a) => a.x.id)])]
+  const names = [...new Set([...state.aliases.filter((a) => !a.name.endsWith('*')).map((a) => a.name), ...[...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id)])]
   if (!names.includes(state.name)) state.name = names[0] || ''
   const alias = state.aliases.find((a) => a.name === state.name), hit = (alias ? alias.targets : [state.name]).flatMap(answers)[0]
-  const responses = hit && hit.s.apis.includes('responses')
   const made = async (e) => {
     e.preventDefault()
     const input = $('keyname')
@@ -278,7 +291,6 @@ function connect() {
       alias ? null : h('p.small.soft', 'This is a model’s own name. Add a name of yours on the Models page to be free to change it later.')),
     h('.out',
       state.secret ? h('p', h('b', 'The new key is filled in below.'), ' It is shown only now.') : h('form.form', { onsubmit: made }, h('label', 'Make a key for it', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })), h('div', h('button.main', { type: 'submit' }, 'Make the key'))),
-      state.tool === 'Codex' && !responses && h('p.note', `Codex needs OpenAI’s Responses format, and ${hit ? hit.x.id + ' isn’t served in it' : 'nothing running here serves it'}. Switchyard doesn’t translate to it yet.`),
       tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))))),
     state.keys.length ? h('section.others', h('h2', 'Keys'), state.keys.map((k) => h('.row', h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)), h('p.small.soft', k.used ? 'Last used ' + new Date(k.used).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never used'),
       h('button', { onclick: () => dropKey(k) }, 'Remove')))) : null)
@@ -321,6 +333,9 @@ function render() {
 let last = ''
 async function load() {
   const f = await api('GET', '/fleet')
+  if (f.machines.some((m) => m.servers.some((s) => s.cloud && s.shared))) { // too many to send with the fleet
+    if (!state.every.length) state.every = ((await (await fetch('/v1/models')).json()).data || []).map((m) => m.id)
+  } else state.every = []
   // Drawn again only when something a person can see has changed.
   const now = JSON.stringify([f.aliases, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   state.machines = f.machines; state.aliases = f.aliases || []

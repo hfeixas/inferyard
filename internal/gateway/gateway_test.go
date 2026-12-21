@@ -290,3 +290,66 @@ func TestEventsAndModels(t *testing.T) {
 		t.Errorf("got %+v", out.Data)
 	}
 }
+
+func TestResponsesForAChatServer(t *testing.T) {
+	y := newYard(t)
+	turn := 0
+	var second string
+	y.engine("box", []string{"m"}, 2, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(404)
+			return
+		}
+		if turn++; turn == 2 {
+			second = string(body)
+		}
+		sse(w, `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"look","arguments":"{}"}}]}}]}`, `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`, `{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":5}}`, "[DONE]")
+	})
+	res, text := y.post("/v1/responses", `{"model":"m","stream":true,"input":"hi","tools":[{"type":"function","name":"look","parameters":{"type":"object"}}]}`)
+	if res.StatusCode != 200 || !strings.Contains(text, "event: response.completed") {
+		t.Fatal(res.StatusCode, text)
+	}
+	ids := map[string]bool{}
+	for _, part := range strings.Split(text, `"call_id":"`)[1:] {
+		id, _, _ := strings.Cut(part, `"`)
+		ids[id] = true
+	}
+	if len(ids) != 1 || ids["call_1"] {
+		t.Fatalf("one call should have one id of its own, got %v", ids)
+	}
+	for id := range ids {
+		y.post("/v1/responses", `{"model":"m","stream":true,"input":[{"type":"message","role":"user","content":"hi"},{"type":"function_call","call_id":"`+id+`","name":"look","arguments":"{}"},{"type":"function_call_output","call_id":"`+id+`","output":"seen"}]}`)
+	}
+	if !strings.Contains(second, `"tool_call_id":"call_1"`) || !strings.Contains(second, `"id":"call_1"`) {
+		t.Errorf("the engine should see its own id: %s", second)
+	}
+	v := y.g.fleet.view()[0].Servers[0]
+	if !v.Models[0].Tools || v.Free == nil || *v.Free != 2 {
+		t.Errorf("tools %v, free %v", v.Models[0].Tools, v.Free)
+	}
+	if res, text := y.post("/v1/responses", `{"model":"m","previous_response_id":"resp_1","input":"hi"}`); res.StatusCode != 400 || !strings.Contains(text, "whole input") {
+		t.Error(res.StatusCode, text)
+	}
+}
+
+func TestNotTheseModels(t *testing.T) {
+	y := newYard(t)
+	answer := func(w http.ResponseWriter, r *http.Request) { sse(w, hello, stop, "[DONE]") }
+	y.engine("a", []string{"Big-1-4bit"}, 1, answer)
+	y.engine("b", []string{"Small-2"}, 1, answer)
+	if err := y.g.store.SetAlias(Alias{Name: "coding", Targets: []string{"Big-1-4bit", "Small-2"}}); err != nil {
+		t.Fatal(err)
+	}
+	const ask = `{"model":"coding","stream":true,"messages":[{"role":"user","content":"check it"}]}`
+	if res, _ := y.post("/v1/chat/completions", ask); res.Header.Get("X-Switchyard-Model") != "Big-1-4bit" {
+		t.Error("first choice:", res.Header.Get("X-Switchyard-Model"))
+	}
+	if res, _ := y.post("/v1/chat/completions", ask, "X-Switchyard-Not", "org/big-1"); res.Header.Get("X-Switchyard-Model") != "Small-2" {
+		t.Error("without Big-1:", res.Header.Get("X-Switchyard-Model"))
+	}
+	res, text := y.post("/v1/chat/completions", ask, "X-Switchyard-Not", "Big-1, Small-2")
+	if res.StatusCode != 404 || !strings.Contains(text, "X-Switchyard-Not") {
+		t.Error("nothing is left, and it should say so:", res.StatusCode, text)
+	}
+}

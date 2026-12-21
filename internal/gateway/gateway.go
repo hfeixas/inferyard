@@ -38,7 +38,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 		return nil, nil, err
 	}
 	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, events: &events{to: map[chan message]bool{}}, log: log, version: version}
-	g.fleet.speeds = l.speed
+	g.fleet.speeds, g.fleet.tools = l.speed, l.usesTools
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	return g, fresh, nil
 }

@@ -79,12 +79,20 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 		conversation := conversationOf(client.ID, opening(top)...)
 		order, _ := g.fleet.route(name, conversation)
 		order = slices.DeleteFunc(order, func(b backend) bool { return !canServe(api, b) })
+		if not := leftOut(r); len(not) > 0 && len(order) > 0 {
+			only := order[0].model.ID
+			order = slices.DeleteFunc(order, func(b backend) bool { return not[family(b.model.ID)] })
+			if len(order) == 0 {
+				g.refuse(w, api, 404, fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Switchyard-Not).", name, only))
+				return
+			}
+		}
 		if len(order) == 0 {
 			g.refuse(w, api, 404, g.notHere(name))
 			return
 		}
 		rec := Record{At: time.Now().UTC(), Client: client.Name, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), stream: stream, rec: &rec, started: time.Now()}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
 		for i, b := range order {
 			rec.Tries = i
 			if x.try(b, i == len(order)-1) {
@@ -100,8 +108,25 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 	}
 }
 
-// opening is how a conversation starts: its system prompt and first two messages, which later turns repeat.
+// leftOut are the models a request wants none of: a second opinion shouldn't come from the model that had the first.
+func leftOut(r *http.Request) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range r.Header.Values("X-Switchyard-Not") {
+		for _, id := range strings.Split(line, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				out[family(id)] = true
+			}
+		}
+	}
+	return out
+}
+
+// opening is how a conversation starts: its system prompt and first two messages, which later turns repeat. A client that
+// names the conversation itself, as Codex does, is taken at its word.
 func opening(top map[string]json.RawMessage) [][]byte {
+	if key := top["prompt_cache_key"]; len(key) > 4 {
+		return [][]byte{key}
+	}
 	out := [][]byte{top["system"]}
 	var messages []json.RawMessage
 	raw := top["messages"]
@@ -123,8 +148,8 @@ func canServe(api string, b backend) bool {
 	case "embeddings":
 		return b.model.Kind == "embedding" // engines answer the address for chat models too, and then refuse
 
-	case "messages":
-		return slices.Contains(b.server.APIs, "messages") || slices.Contains(b.server.APIs, "chat")
+	case "messages", "responses":
+		return slices.Contains(b.server.APIs, api) || (slices.Contains(b.server.APIs, "chat") && b.model.Kind == "chat")
 	case "completions":
 		return slices.Contains(b.server.APIs, "chat")
 	}
@@ -161,6 +186,8 @@ type exchange struct {
 	name      string
 	top       map[string]json.RawMessage
 	body      []byte
+	mark      string // makes this answer's tool calls its own
+	tools     translate.Tools
 	stream    bool
 	rec       *Record
 	started   time.Time
@@ -211,9 +238,12 @@ func (x *exchange) fail(status int, text []byte) {
 		x.w.Write(said)
 		return
 	}
-	if x.api == "messages" {
+	switch x.api {
+	case "messages":
 		fmt.Fprintf(x.w, "event: error\ndata: %s\n\n", said)
-	} else {
+	case "responses":
+		x.w.Write(translate.ResponseFailed(x.rec.Error))
+	default:
 		fmt.Fprintf(x.w, "data: %s\n\ndata: [DONE]\n\n", said)
 	}
 	x.flush()
@@ -221,6 +251,11 @@ func (x *exchange) fail(status int, text []byte) {
 
 // with is the request's body for one server: the model by its own name there, and usage asked for.
 func (x *exchange) with(b backend, native bool) ([]byte, error) {
+	if !native && x.api == "responses" {
+		body, tools, err := translate.FromResponses(x.body, b.model.ID)
+		x.tools = tools
+		return body, err
+	}
 	if !native {
 		return translate.Request(x.body, b.model.ID)
 	}
@@ -246,12 +281,28 @@ func (x *exchange) with(b backend, native bool) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// native says whether a server is asked in the client's own API. For Responses that is only when it must be: what engines
+// make of it differs (some refuse a request for merely listing a tool of OpenAI's), and the chat API they agree on. A
+// request that continues a conversation the server kept can go no other way.
+func (x *exchange) native(b backend) bool {
+	switch x.api {
+	case "messages":
+		return slices.Contains(b.server.APIs, "messages")
+	case "responses":
+		return !slices.Contains(b.server.APIs, "chat") || (slices.Contains(b.server.APIs, "responses") && len(x.top["previous_response_id"]) > 4)
+	}
+	return true
+}
+
 // try sends the request to one server. It returns false when nothing has reached the client and another may be asked.
 func (x *exchange) try(b backend, last bool) bool {
-	native := x.api != "messages" || slices.Contains(b.server.APIs, "messages")
+	native := x.native(b)
 	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = b.model.ID, b.name, b.place, b.full()
 	body, err := x.with(b, native)
-	if err != nil {
+	if errors.Is(err, translate.ErrKept) {
+		x.fail(400, []byte(err.Error()))
+		return true
+	} else if err != nil {
 		x.fail(400, []byte("The request could not be read."))
 		return true
 	}
@@ -334,20 +385,31 @@ func (x *exchange) whole(res *http.Response, native bool) {
 	}
 	var m meter
 	m.read(data)
-	x.rec.In, x.rec.Cached, x.rec.Out = m.in, m.cached, m.out
+	x.rec.In, x.rec.Cached, x.rec.Out, x.rec.Tools = m.in, m.cached, m.out, calls.Match(data)
 	if !native {
-		if data, err = translate.Answer(data, x.name); err != nil {
+		if x.api == "responses" {
+			data, err = translate.ToResponse(data, x.name, x.tools)
+		} else {
+			data, err = translate.Answer(data, x.name)
+		}
+		if err != nil {
 			x.fail(502, []byte("The model's answer could not be read."))
 			return
 		}
 	}
-	data = translate.UniqueIDs(data)
+	data = translate.UniqueIDs(data, x.mark)
 	x.commit(first(res.Header.Get("Content-Type"), "application/json"))
 	x.w.Write(data)
 }
 
 // says matches a piece of an answer that carries something the model wrote or thought.
 var says = regexp.MustCompile(`"(?:content|reasoning_content|reasoning|text|thinking|arguments|partial_json|delta)"\s*:\s*"[^"]`)
+
+// calls matches a piece of an answer in which the model uses a tool.
+var calls = regexp.MustCompile(`"tool_calls"\s*:\s*\[\s*\{|"type"\s*:\s*"(?:tool_use|function_call|custom_tool_call)"`)
+
+// ended matches the last event of a response.
+var ended = regexp.MustCompile(`"type"\s*:\s*"response\.(?:completed|incomplete|failed)"`)
 
 func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 	x.commit("text/event-stream")
@@ -373,8 +435,13 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 		}
 	}()
 	var m meter
-	var made *translate.Stream
-	if !native {
+	var made interface { // the other API's events, when the server doesn't speak the client's
+		Data([]byte) []byte
+		End() []byte
+	}
+	if !native && x.api == "responses" {
+		made = translate.NewResponseStream(x.name, x.tools)
+	} else if !native {
 		made = translate.NewStream(x.name)
 	}
 	finished, skipBlank := false, false
@@ -394,13 +461,14 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 				if x.rec.FirstMs == 0 && says.Match(data) {
 					x.rec.FirstMs = max(1, int(time.Since(x.started).Milliseconds()))
 				}
-				finished = finished || string(data) == "[DONE]" || bytes.Contains(data, []byte(`"message_stop"`)) || bytes.Contains(data, []byte(`"response.completed"`))
+				x.rec.Tools = x.rec.Tools || calls.Match(data)
+				finished = finished || string(data) == "[DONE]" || bytes.Contains(data, []byte(`"message_stop"`)) || ended.Match(data)
 				if made != nil {
-					x.w.Write(translate.UniqueIDs(made.Data(data)))
+					x.w.Write(translate.UniqueIDs(made.Data(data), x.mark))
 				} else if x.hideUsage && usageOnly(data) {
 					skipBlank = true
 				} else {
-					x.w.Write(translate.UniqueIDs(p.line))
+					x.w.Write(translate.UniqueIDs(p.line, x.mark))
 				}
 			} else if made == nil {
 				if blank := len(bytes.TrimSpace(p.line)) == 0; !blank || !skipBlank {
@@ -420,7 +488,7 @@ func (x *exchange) pour(from io.Reader, native bool, quiet *time.Ticker) {
 				return
 			}
 			if made != nil {
-				x.w.Write(translate.UniqueIDs(made.End()))
+				x.w.Write(translate.UniqueIDs(made.End(), x.mark))
 			}
 			x.flush()
 			return

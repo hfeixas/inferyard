@@ -20,8 +20,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
 - **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place.
-- **Speaks both formats.** A tool that uses Claude's API works with a server that only has OpenAI's, and the other way
-  round, streaming and tool calls included.
+- **Speaks each tool's format.** Claude Code's (Messages) and Codex's (Responses) work with any server that has OpenAI's chat
+  format, streaming and tool calls included.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
   no port is opened on its machine. A server's own API key stays on its machine as well.
 - **Made for coding agents.** A conversation goes back to the server that has it cached. A request can sit in a queue or
@@ -72,6 +72,10 @@ that adds HTTPS.
 | `DeepSeek-V4.1-Flash` | That model, on the least busy machine that has it |
 | `spark-01/DeepSeek-V4.1-Flash` | That model on that machine |
 
+Send `X-Switchyard-Not: MODEL, MODEL` to have any model but those, for a second opinion that isn't the first one again. The
+same model under another name or quantisation counts as the same, as far as its name tells. When nothing else can answer,
+the request is refused and says so.
+
 If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
 
 ## For other programs
@@ -80,7 +84,7 @@ Any key made on the Connect page can read these, so another program can plan its
 
 | Address | What it gives |
 |---|---|
-| `GET /api/fleet` | Machines, servers, models, slots in use, requests waiting and measured speeds |
+| `GET /api/fleet` | Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent |
 
@@ -90,8 +94,8 @@ and `X-Switchyard-Machine`.
 
 ## Not yet
 
-- OpenAI's Responses format is passed on to servers that have it, but not translated. Codex needs a model whose server
-  has it.
+- A tool that speaks OpenAI's chat format can't use a server that only has Claude's.
+- Tools that run at OpenAI or Anthropic, such as their web search, are left out of requests to your own models.
 - Windows.
 
 ## Licence

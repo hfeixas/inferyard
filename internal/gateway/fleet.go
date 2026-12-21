@@ -32,6 +32,7 @@ type fleet struct {
 	stuck    map[uint64]stay
 	store    *Store
 	speeds   func(place, model string) Speed
+	tools    func(place, model string) bool
 	changed  func()
 }
 
@@ -42,7 +43,7 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }}
+	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }}
 }
 
 func place(machine string, port int) string { return machine + ":" + strconv.Itoa(port) }
@@ -267,6 +268,10 @@ type Speed struct {
 
 type ModelView struct {
 	detect.Model
+	// Family is the same for one model under different names and quantisations, as far as its name tells.
+	Family string `json:"family"`
+	// Tools is true once the model has used a tool in an answer that came through here.
+	Tools   bool     `json:"tools"`
 	Speed   Speed    `json:"speed"`
 	Aliases []string `json:"aliases"`
 }
@@ -282,6 +287,7 @@ type ServerView struct {
 	Cloud   bool         `json:"cloud,omitempty"`
 	Front   int          `json:"front,omitempty"`
 	Load    *detect.Load `json:"load,omitempty"`
+	Free    *int         `json:"free,omitempty"` // slots open now, when the server says how many it has
 	Ours    int          `json:"ours"`
 	APIs    []string     `json:"apis"`
 	Models  []ModelView  `json:"models"`
@@ -314,11 +320,15 @@ func (f *fleet) view() []MachineView {
 			if s.State == detect.Ready && s.Load != nil && s.Load.Slots > 0 && max(s.Load.Running+s.Load.Waiting, f.flying[at]) >= s.Load.Slots {
 				sv.State = "busy"
 			}
+			if s.Load != nil && s.Load.Slots > 0 {
+				free := max(0, s.Load.Slots-max(s.Load.Running+s.Load.Waiting, f.flying[at]))
+				sv.Free = &free
+			}
 			for i, model := range s.Models {
 				if i == 40 {
 					break // a proxy to a cloud: Count says how many there are
 				}
-				mv := ModelView{Model: model, Speed: f.speeds(at, model.ID), Aliases: []string{}}
+				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Aliases: []string{}}
 				for _, a := range aliases {
 					for _, t := range a.Targets {
 						if strings.EqualFold(t, model.ID) || strings.EqualFold(t, m.Name+"/"+model.ID) {

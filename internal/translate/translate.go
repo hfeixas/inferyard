@@ -1,5 +1,5 @@
-// Package translate lets a tool that speaks Anthropic's Messages API (Claude Code) use a model served in OpenAI's chat
-// API. What one API has and the other doesn't is left out, never guessed. A streamed answer is passed on as it comes;
+// Package translate lets a tool that speaks Anthropic's Messages API (Claude Code) or OpenAI's Responses API (Codex) use a
+// model served in OpenAI's chat API. What one API has and the other doesn't is left out, never guessed. A streamed answer is passed on as it comes;
 // tool calls, whose arguments may arrive for several calls at once, are kept and passed on whole at the end.
 //
 // The rules here were first written and proven for Binders Hub, by the same author.
@@ -384,6 +384,21 @@ func (s *Stream) into(out *bytes.Buffer, kind string) {
 	event(out, "content_block_start", obj{"index": s.index, "content_block": block})
 }
 
+// keep gathers the pieces of tool calls, which may come for several calls at once.
+func keep(calls map[int]*call, delta obj) {
+	for _, c := range asList(delta["tool_calls"]) {
+		at := num(c["index"])
+		kept := calls[at]
+		if kept == nil {
+			kept = &call{}
+			calls[at] = kept
+		}
+		fn := asObj(c["function"])
+		kept.id, kept.name = first(str(c["id"]), kept.id), first(str(fn["name"]), kept.name)
+		kept.args.WriteString(str(fn["arguments"]))
+	}
+}
+
 // Data takes one event's data and returns the events it makes, if any.
 func (s *Stream) Data(data []byte) []byte {
 	if s.ended {
@@ -421,17 +436,7 @@ func (s *Stream) Data(data []byte) []byte {
 		s.into(&out, "text")
 		event(&out, "content_block_delta", obj{"index": s.index, "delta": obj{"type": "text_delta", "text": t}})
 	}
-	for _, c := range asList(delta["tool_calls"]) {
-		at := num(c["index"])
-		kept := s.calls[at]
-		if kept == nil {
-			kept = &call{}
-			s.calls[at] = kept
-		}
-		fn := asObj(c["function"])
-		kept.id, kept.name = first(str(c["id"]), kept.id), first(str(fn["name"]), kept.name)
-		kept.args.WriteString(str(fn["arguments"]))
-	}
+	keep(s.calls, delta)
 	if f := str(choices[0]["finish_reason"]); f != "" {
 		s.finish = f
 	}

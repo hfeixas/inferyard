@@ -31,6 +31,7 @@ type Record struct {
 	Status  int       `json:"status"`
 	Tries   int       `json:"tries,omitempty"` // servers tried before this one
 	Queued  bool      `json:"queued,omitempty"`
+	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Error   string    `json:"error,omitempty"`
 }
 
@@ -40,22 +41,36 @@ const kept = 20000
 type ledger struct {
 	mu   sync.Mutex
 	all  []Record
+	used map[string]bool // models seen using a tool, by place and name
 	file *os.File
+}
+
+func (l *ledger) keep(r Record) {
+	l.all = append(l.all, r)
+	if len(l.all) > 2*kept {
+		l.all = slices.Clone(l.all[len(l.all)-kept:])
+	}
+	if r.Tools {
+		l.used[r.Place+" "+r.Model] = true
+	}
+}
+
+func (l *ledger) usesTools(at, model string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.used[at+" "+model]
 }
 
 func openLedger(dir string) (*ledger, error) {
 	path := filepath.Join(dir, "requests.jsonl")
-	l := &ledger{}
+	l := &ledger{used: map[string]bool{}}
 	if f, err := os.Open(path); err == nil {
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, 1<<20)
 		for lines.Scan() {
 			var r Record
 			if json.Unmarshal(lines.Bytes(), &r) == nil {
-				l.all = append(l.all, r)
-				if len(l.all) > 2*kept {
-					l.all = slices.Clone(l.all[len(l.all)-kept:])
-				}
+				l.keep(r)
 			}
 		}
 		f.Close()
@@ -69,10 +84,7 @@ func (l *ledger) add(r Record) {
 	line, _ := json.Marshal(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.all = append(l.all, r)
-	if len(l.all) > 2*kept {
-		l.all = slices.Clone(l.all[len(l.all)-kept:])
-	}
+	l.keep(r)
 	l.file.Write(append(line, '\n'))
 }
 

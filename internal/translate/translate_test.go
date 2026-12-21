@@ -83,9 +83,13 @@ func TestStream(t *testing.T) {
 
 func TestIDs(t *testing.T) {
 	line := []byte(`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"Read","arguments":"{\"id\": \"call_1\"}"}}]}}]}`)
-	one, two := UniqueIDs(line), UniqueIDs(line)
+	mark := NewMark()
+	one, two := UniqueIDs(line, mark), UniqueIDs(line, NewMark())
 	if bytes.Equal(one, line) || bytes.Equal(one, two) {
 		t.Fatal("the same id came out twice")
+	}
+	if !bytes.Equal(one, UniqueIDs(line, mark)) {
+		t.Error("an id changed between two pieces of one answer")
 	}
 	if !bytes.Contains(one, []byte(`{\"id\": \"call_1\"}`)) {
 		t.Error("a tool's own arguments were changed")
@@ -94,11 +98,11 @@ func TestIDs(t *testing.T) {
 		t.Errorf("not turned back: %s", OwnIDs(one))
 	}
 	good := []byte(`{"tool_calls":[{"id":"call_abcDEF123456"}]}`)
-	if !bytes.Equal(UniqueIDs(good), good) {
+	if !bytes.Equal(UniqueIDs(good, mark), good) {
 		t.Error("an id that was already unique was changed")
 	}
 	kimi := []byte(`{"tool_calls":[{"id":"functions.read_file:0"}]}`)
-	if got := UniqueIDs(kimi); bytes.Equal(got, kimi) || !bytes.Equal(OwnIDs(got), kimi) {
+	if got := UniqueIDs(kimi, mark); bytes.Equal(got, kimi) || !bytes.Equal(OwnIDs(got), kimi) {
 		t.Errorf("Kimi's ids: %s", got)
 	}
 }
