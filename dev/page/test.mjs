@@ -45,7 +45,7 @@ async function check(page, where) {
 }
 
 const pages = { Models: '#/', Usage: '#/usage', Connect: '#/connect', Machines: '#/machines' }
-const dialogs = [['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'Add a name'], ['#/usage', '.link', 'one request']]
+const dialogs = [['#/connect', '.key-row button', 'a key’s limits'], ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'Add a name'], ['#/usage', '.link', 'one request']]
 
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(1280, scheme)
@@ -104,6 +104,18 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(true, 'keyboard: removed it')
   await page.goto(base + '/#/connect'); await page.waitForSelector('#keyname'); await page.locator('#keyname').focus(); await page.keyboard.type('keyboard test'); await press('Enter')
   await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_')); say(true, 'keyboard: made a key')
+  // Its limits, and what they stop.
+  const secret = (await page.locator('.code pre').first().innerText()).match(/iy_[\w-]+/)[0]
+  const ask = (model) => fetch(base + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + secret }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }] }) })
+  await page.getByRole('button', { name: 'Limits for keyboard test' }).focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
+  await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('dialog .err').textContent)
+  say(/Tokens a day: write a number/.test(await page.locator('dialog .err').innerText()), 'a limit that is no number is explained')
+  await page.locator('#tokens').fill('1.5M'); await page.locator('#cloud').fill('0'); await page.locator('#pick').focus(); await page.keyboard.type('fast'); await press('Enter')
+  await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  const row = page.locator('.key-row', { hasText: 'keyboard test' })
+  say(/Never a cloud, only fast/.test(await row.innerText()), 'keyboard: gave it limits', await row.innerText())
+  const no = await ask('coding'); say(no.status === 403 && /It may ask for fast/.test(await no.text()), 'a model it may not ask for is refused', String(no.status))
+  await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')
   await page.locator('nav a').nth(1).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())

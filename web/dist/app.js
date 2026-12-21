@@ -67,7 +67,7 @@ async function copy(text) {
 }
 const code = (text) => h('.code', h('pre', text), h('button', { type: 'button', onclick: () => copy(text) }, 'Copy'))
 
-const count = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
+const count = (n) => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
 const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
 const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
 const window_ = (n) => n >= 1048576 ? (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + 'M' : Math.round(n / 1024) + 'K'
@@ -244,41 +244,50 @@ function autos() {
 }
 
 /** The dialog for one name: its models in order. */
+/** A list of models to add to and take from. chosen is changed in place. */
+function picker(chosen, known, { empty, more, ranked = false, note = () => '', drawn = () => {} }) {
+  const list = h('ul.targets'), options = h('datalist', { id: 'known' }), input = h('input', { id: 'pick', list: 'known', 'aria-label': 'Add a model', autocomplete: 'off', spellcheck: 'false' })
+  const left = () => known().filter((id) => !chosen.includes(id))
+  const add = (id = input.value.trim()) => { if (id && !chosen.includes(id)) { chosen.push(id); input.value = ''; draw() } }
+  const draw = () => {
+    list.replaceChildren(...chosen.map((t, i) => h('li' + (ranked ? '.ranked' : ''), h('span', t, note(t) && h('small.soft', ` (${note(t)})`)),
+      ranked && h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { chosen.splice(i - 1, 0, ...chosen.splice(i, 1)); draw() } }, 'Up'),
+      h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { chosen.splice(i, 1); draw() } }, 'Remove'))))
+    list.hidden = !chosen.length
+    input.placeholder = chosen.length ? more : empty
+    options.replaceChildren(...left().map((id) => h('option', { value: id })))
+    drawn()
+  }
+  input.addEventListener('input', () => { if (left().includes(input.value)) add() })
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add() } })
+  input.addEventListener('change', () => add())
+  draw()
+  return { parts: [list, input, options], add }
+}
+
 function edit(a) {
   const now = a ? { ...a, targets: [...a.targets] } : { name: '', targets: [], spill: false }
-  const list = h('ul.targets'), options = h('datalist', { id: 'known' }), pick = h('input', { id: 'pick', list: 'known', 'aria-label': 'Add a model', autocomplete: 'off', spellcheck: 'false' }), err = h('p.err', { role: 'alert' })
+  const err = h('p.err', { role: 'alert' })
   const local = state.machines.flatMap((m) => m.servers.filter((s) => !s.front && !s.cloud).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id)))
-  const known = () => [...new Set([...local, 'auto', ...state.every])].filter((id) => !now.targets.includes(id) && !state.aliases.some((a) => a.name === id))
-  const add = () => { const id = pick.value.trim(); if (id && !now.targets.includes(id)) { now.targets.push(id); pick.value = ''; draw() } }
+  const known = () => [...new Set([...local, 'auto', ...state.every])].filter((id) => !state.aliases.some((a) => a.name === id))
   // The same model under another name on another machine: worth having behind the same name of yours.
   const twins = () => {
     const mine = new Set([...live()].filter((a) => now.targets.some((t) => t.toLowerCase() === a.x.id.toLowerCase())).map((a) => a.x.family))
     const seen = new Set(now.targets.map((t) => t.toLowerCase()))
     return [...live()].filter((a) => !a.s.cloud && a.x.kind === 'chat' && mine.has(a.x.family) && !seen.has(a.x.id.toLowerCase()) && seen.add(a.x.id.toLowerCase()))
   }
-  const also = h('div')
-  const draw = () => {
-    also.replaceChildren(...twins().map((a) => h('p.also', h('span', h('b', a.m.name), ' looks to have the same model, as ', h('b', a.x.id), '.'), h('button', { type: 'button', onclick: () => { now.targets.push(a.x.id); spill.checked = true; draw() } }, 'Use both'))))
-    list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !runs(t) && h('small.soft', ' (not running)')),
-      h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { now.targets.splice(i - 1, 0, ...now.targets.splice(i, 1)); draw() } }, 'Up'),
-      h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw() } }, 'Remove'))))
-    pick.placeholder = now.targets.length ? 'Add another to fall back on' : 'Choose or type a model'
-    options.replaceChildren(...known().map((id) => h('option', { value: id })))
-  }
-  pick.addEventListener('input', () => { if (known().includes(pick.value)) add() })
-  pick.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add() } })
-  pick.addEventListener('change', add)
-  const spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
-  draw()
+  const also = h('div'), spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
+  const models = picker(now.targets, known, { empty: 'Choose or type a model', more: 'Add another to fall back on', ranked: true, note: (t) => runs(t) ? '' : 'not running', drawn: () =>
+    also.replaceChildren(...twins().map((a) => h('p.also', h('span', h('b', a.m.name), ' looks to have the same model, as ', h('b', a.x.id), '.'), h('button', { type: 'button', onclick: () => { spill.checked = true; models.add(a.x.id) } }, 'Use both')))) })
   const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, disabled: !!a })
   dialog.replaceChildren(h('form', { onsubmit: async (e) => {
     e.preventDefault()
-    add()
+    models.add()
     try { await api('PUT', '/aliases', { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }); dialog.close(); await load(); toast('Saved') } catch (x) { err.textContent = x.message }
   } },
   h('h2', { id: 'says' }, a ? a.name : 'Add a name'),
   !a && h('label', 'Name', name, h('small.soft', { style: { 'font-weight': 500 } }, 'What your tools will ask for. End it in * to answer for every name that starts that way, such as claude-*.')),
-  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, also, pick, options),
+  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), models.parts[0], also, models.parts.slice(1)),
   h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting')),
   err,
   h('.buttons', h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
@@ -379,7 +388,7 @@ function connect() {
   const made = async (e) => {
     e.preventDefault()
     const input = $('keyname')
-    try { const r = await api('POST', '/keys', { name: input.value.trim() || state.tool }); state.secret = r.secret; state.made = r.key.name; state.heard = null; state.keys = await api('GET', '/keys'); render() } catch (x) { toast(x.message) }
+    try { const r = await api('POST', '/keys', { name: input.value.trim() || state.tool }); state.secret = r.secret; state.made = r.key; state.heard = null; state.keys = await api('GET', '/keys'); render() } catch (x) { toast(x.message) }
   }
   return h('div', h('.head', h('div', h('h1', 'Connect a tool'), h('p', 'Point it here once. After that you change models on the Models page, and the tool never knows.'))),
     h('.two', h('.form', h('.tools', { role: 'group', 'aria-label': 'Tool' }, Object.keys(tools).map((t) => h('button', { 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; render() } }, t))),
@@ -388,14 +397,59 @@ function connect() {
     h('.out',
       state.secret ? h('p', h('b', 'The new key is filled in below.'), ' It is shown only now.') : h('form.form', { onsubmit: made }, h('label', 'Make a key for it', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })), h('div', h('button.main', { type: 'submit' }, 'Make the key'))),
       tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))), state.made && heard())),
-    state.keys.length ? h('section.others', h('h2', 'Keys'), state.keys.toReversed().map((k) => h('.row', h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)), h('p.small.soft', k.used ? 'Last used ' + new Date(k.used).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never used'),
-      h('button', { onclick: () => dropKey(k) }, 'Remove')))) : null)
+    state.keys.length ? h('section.others', h('h2', 'Keys'), h('p.soft.small', { style: { margin: '4px 0 8px' } }, 'What each has used today, and what it may use.'), state.keys.toReversed().map(keyRow)) : null)
+}
+
+/** A key: what it has used today, and its limits. */
+function keyRow(k) {
+  const u = k.use, limits = limitsOf(k), ended = over(k)
+  const part = k.tokens ? Math.min(1, u.tokens / k.tokens) : 0
+  return h('.row.key-row', { 'data-key': 'key-' + k.id }, h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)),
+    h('div', h('p', u.requests || u.now ? [h('b', count(u.tokens)), k.tokens ? ` of today’s ${count(k.tokens)}` : '', ` tokens in ${plural(u.requests, 'request')}`, u.now ? `, ${u.now} running` : ''] : h('span.soft', k.used ? 'Not used today. Last used ' + new Date(k.used).toLocaleDateString([], { dateStyle: 'medium' }) : 'Never used')),
+      k.tokens ? h('.bar.whole', { role: 'meter', 'aria-label': `Tokens used today by ${k.name}`, 'aria-valuemin': 0, 'aria-valuemax': k.tokens, 'aria-valuenow': Math.min(u.tokens, k.tokens) }, h('i' + (part >= 1 ? '.spent' : ''), { style: { width: part * 100 + '%' } })) : null,
+      h('p.small' + (ended ? '.failing' : '.soft'), ended ? 'Ended on ' + day(k.until) : limits.length ? limits.join(', ').replace(/^./, (c) => c.toUpperCase()) : k.tokens ? '' : 'No limits', u.refused && !ended ? h('span', (limits.length || !k.tokens ? '. ' : '') + `Turned away ${plural(u.refused, 'time')} today`) : '')),
+    h('.acts', h('button', { 'aria-label': 'Limits for ' + k.name, onclick: () => limit(k) }, 'Limits'), h('button.plain', { 'aria-label': 'Remove ' + k.name, onclick: () => dropKey(k) }, 'Remove')))
+}
+const over = (k) => k.until && new Date(k.until) <= new Date()
+const day = (t) => new Date(new Date(t) - 1).toLocaleDateString([], { dateStyle: 'medium' }) // a key lasts to the end of its last day
+const limitsOf = (k) => [k.cloud === 0 ? 'never a cloud' : k.cloud && `${count(k.use.cloud)} of ${count(k.cloud)} used at clouds`, k.atOnce && `${k.atOnce} at once`,
+  k.models && 'only ' + k.models.slice(0, 3).join(' and ') + (k.models.length > 3 ? ` and ${k.models.length - 3} more` : ''), k.until && 'until ' + day(k.until)].filter(Boolean)
+
+/** A number of tokens as people write it: 500000, 500K, 1.5M. */
+function amount(text, what) {
+  const m = text.trim().replaceAll(/[ ,_]/g, '').match(/^(\d+(?:\.\d+)?)([km]?)$/i)
+  if (!text.trim()) return undefined
+  if (!m) throw new Error(`${what}: write a number, such as 500000, 500K or 2M.`)
+  return Math.round(m[1] * { '': 1, k: 1e3, m: 1e6 }[m[2].toLowerCase()])
+}
+const written = (n) => n === undefined ? '' : n && n % 1e6 === 0 ? n / 1e6 + 'M' : n && n % 1e3 === 0 ? n / 1e3 + 'K' : String(n)
+
+function limit(k) {
+  const models = [...(k.models || [])], err = h('p.err', { role: 'alert' }), last = k.until ? new Date(new Date(k.until) - 1) : null
+  const shown = last ? [last.getFullYear(), last.getMonth() + 1, last.getDate()].map((n) => String(n).padStart(2, '0')).join('-') : ''
+  const names = picker(models, () => [...new Set([...state.aliases.map((a) => a.name), 'auto', ...[...live()].map((a) => a.x.id), ...state.every])], { empty: 'Any model', more: 'Add another' })
+  const field = (id, value, more) => h('input', { id, value, autocomplete: 'off', placeholder: 'No limit', ...more })
+  const tokens = field('tokens', written(k.tokens)), cloud = field('cloud', written(k.cloud)), atOnce = field('atonce', k.atOnce || '', { inputmode: 'numeric' }), until = field('until', shown, { type: 'date' })
+  const hint = (text) => h('small.soft', { style: { 'font-weight': 500 } }, text)
+  dialog.replaceChildren(h('form', { onsubmit: async (e) => {
+    e.preventDefault(); names.add()
+    try {
+      const wish = { name: k.name, models, tokens: amount(tokens.value, 'Tokens a day'), cloud: amount(cloud.value, 'At clouds'), atOnce: amount(atOnce.value, 'Requests at once') }
+      if (until.value) { const [y, m, d] = until.value.split('-'); wish.until = until.value === shown ? k.until : new Date(y, m - 1, +d + 1).toISOString() }
+      await api('PUT', '/keys/' + k.id, wish); state.keys = await api('GET', '/keys'); dialog.close(); render(); toast('Saved')
+    } catch (x) { err.textContent = x.message }
+  } }, h('h2', { id: 'says' }, 'Limits for ' + k.name), h('p.soft', 'Leave a field empty for no limit. A change holds from the next request.'),
+  h('.pair', h('label', 'Tokens a day', tokens, hint('Read and written. What comes from a cache is free.')), h('label', 'Of those, at clouds', cloud, hint('Write 0 to never use one.')),
+    h('label', 'Requests at once', atOnce), h('label', 'Last day', until)),
+  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'What it may ask for'), names.parts),
+  err, h('.buttons', h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'))))
+  dialog.showModal()
 }
 
 /** Whether the tool that was just given a key has got through, and what it got. */
 function heard() {
   const r = state.heard
-  if (!r) return h('.heard', { role: 'status' }, status('loading', 'Waiting'), h('p', `Start ${state.made} and ask it anything. Its first request will show up here once it is answered.`))
+  if (!r) return h('.heard', { role: 'status' }, status('loading', 'Waiting'), h('p', `Start ${state.made.name} and ask it anything. Its first request will show up here once it is answered.`))
   if (r.error) return h('.heard', { role: 'status' }, status('failing', 'It got here, but failed'), h('p', r.error, r.status === 404 && state.name ? [' Set its model to ', h('b', state.name), '.'] : ''))
   return h('.heard', { role: 'status' }, status('ready', 'It works'), h('p', 'It asked for ', h('b', r.asked), ', and ', h('b', r.model), ` on ${r.machine} answered in ${span(r.ms)}.`))
 }
@@ -449,6 +503,10 @@ async function load() {
   const now = JSON.stringify([f.aliases, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   state.machines = f.machines; state.aliases = f.aliases || []; state.auto = f.auto || []
   if (now !== last) { last = now; if (route() !== 'usage') render() }
+  if (route() === 'connect' && state.keys) {
+    const keys = await api('GET', '/keys')
+    if (JSON.stringify(keys) !== JSON.stringify(state.keys)) { state.keys = keys; render() }
+  }
 }
 
 let source, soon
@@ -461,7 +519,7 @@ function start() {
     source.addEventListener('fleet', load)
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
-      if (state.made && r.client === state.made) { state.heard = r; api('GET', '/keys').then((k) => { state.keys = k; if (route() === 'connect') render() }) }
+      if (state.made && r.key === state.made.id) { state.heard = r; if (route() === 'connect') render() }
       clearTimeout(soon); soon = setTimeout(() => { load(); if (route() === 'usage') loadUsage() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting to the gateway…' }
   }).catch(() => {})

@@ -112,6 +112,8 @@ type backend struct {
 	transport http.RoundTripper
 }
 
+func (b backend) cloud() bool { return b.server.Cloud }
+
 func (b backend) full() bool {
 	return b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
 }

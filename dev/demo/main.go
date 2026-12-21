@@ -122,10 +122,22 @@ func main() {
 	}
 	var made struct{ Secret string }
 	json.Unmarshal(admin("POST", "/api/keys", map[string]string{"name": "Claude Code"}), &made)
+	// Two more keys, one with room left and one that is often turned away.
+	tools := []string{made.Secret}
+	for _, k := range []map[string]any{{"name": "Codex", "tokens": 5_000_000, "atOnce": 4, "cloud": 0}, {"name": "Night script", "models": []string{"fast", "auto"}, "tokens": 60_000, "until": time.Now().AddDate(0, 1, 0)}} {
+		json.Unmarshal(admin("POST", "/api/keys", k), &made)
+		tools = append(tools, made.Secret)
+	}
 	ask := func(name string, i int) {
 		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"%s, %d"}]}`, name, []string{"Fix the function in main.go", "Answer yes or no", "Prove it", "Tell me about the sea"}[i/6%4], i)
 		req, _ := http.NewRequest("POST", home+"/v1/chat/completions", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+made.Secret)
+		key := tools[0]
+		if i%5 == 1 {
+			key = tools[1]
+		} else if name == "fast" && i%4 == 0 {
+			key = tools[2]
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("X-Inferyard-Run", "directive-"+strconv.Itoa(41+i%3))
 		req.Header.Set("X-Inferyard-Task", "card-"+strconv.Itoa(100+i%7))
 		if res, err := http.DefaultClient.Do(req); err == nil {
@@ -145,6 +157,10 @@ func main() {
 
 func engine(p pretend, busy *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" { // the agent asking how busy it is, which the demo says itself
+			w.WriteHeader(404)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		if string(body) == "{}" {
 			ok := map[string]string{"/v1/chat/completions": "chat", "/v1/messages": "messages", "/v1/responses": "responses"}[r.URL.Path]

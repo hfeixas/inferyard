@@ -38,14 +38,15 @@ func newYard(t *testing.T) *yard {
 	}
 	srv := httptest.NewServer(g.Handler())
 	t.Cleanup(srv.Close)
-	_, key, err := g.store.AddKey("tests")
+	_, key, err := g.store.AddKey("tests", Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &yard{t: t, g: g, url: srv.URL, key: key, own: fresh}
 }
 
-// engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel.
+// engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel. One on a
+// machine called "cloud" stands for a paid one elsewhere, and is offered.
 func (y *yard) engine(name string, models []string, slots int, handle http.HandlerFunc) *httptest.Server {
 	y.t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +68,10 @@ func (y *yard) engine(name string, models []string, slots int, handle http.Handl
 	}))
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
-	s := detect.Server{Port: port, Engine: "vllm", State: detect.Ready, Base: srv.URL, Key: "secret-of-" + name, APIs: []string{"chat"}, Load: &detect.Load{Slots: slots}}
+	s := detect.Server{Port: port, Engine: "vllm", State: detect.Ready, Base: srv.URL, Key: "secret-of-" + name, APIs: []string{"chat"}, Load: &detect.Load{Slots: slots}, Cloud: name == "cloud"}
+	if s.Cloud {
+		y.g.store.Share(place(name, port), true)
+	}
 	for _, m := range models {
 		s.Models = append(s.Models, detect.Model{ID: m, Loaded: true, Kind: "chat", Context: 1000})
 	}
@@ -90,12 +94,17 @@ func (y *yard) engine(name string, models []string, slots int, handle http.Handl
 
 func (y *yard) post(path, body string, more ...string) (*http.Response, string) {
 	y.t.Helper()
-	req, _ := http.NewRequest("POST", y.url+path, strings.NewReader(body))
+	return y.send("POST", path, body, more...)
+}
+
+func (y *yard) send(method, path, body string, more ...string) (*http.Response, string) {
+	y.t.Helper()
+	req, _ := http.NewRequest(method, y.url+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+y.key)
 	for i := 0; i+1 < len(more); i += 2 {
 		req.Header.Set(more[i], more[i+1])
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 	if err != nil {
 		y.t.Fatal(err)
 	}

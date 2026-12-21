@@ -36,6 +36,7 @@ type Key struct {
 	Hint    string    `json:"hint"`
 	Created time.Time `json:"created"`
 	Used    time.Time `json:"used,omitzero"`
+	Limits
 }
 
 type state struct {
@@ -148,17 +149,47 @@ func (st *Store) Client(key string) (Key, bool) {
 	return Key{}, false
 }
 
-func (st *Store) AddKey(name string) (Key, string, error) {
+func keyName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 60 {
-		return Key{}, "", errors.New("give the key a name of up to 60 characters")
+		return "", errors.New("give the key a name of up to 60 characters")
+	}
+	return name, nil
+}
+
+func (st *Store) AddKey(name string, l Limits) (Key, string, error) {
+	name, err := keyName(name)
+	if err == nil {
+		err = l.tidy()
+	}
+	if err != nil {
+		return Key{}, "", err
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	secret := newKey("iy_")
-	k := Key{ID: newKey("")[:10], Name: name, Hash: hash(secret), Hint: secret[len(secret)-4:], Created: time.Now().UTC()}
+	k := Key{ID: newKey("")[:10], Name: name, Hash: hash(secret), Hint: secret[len(secret)-4:], Created: time.Now().UTC(), Limits: l}
 	st.s.Keys = append(st.s.Keys, k)
 	return k, secret, st.save()
+}
+
+// SetKey gives a key another name and other limits. They hold from its next request.
+func (st *Store) SetKey(id, name string, l Limits) error {
+	name, err := keyName(name)
+	if err == nil {
+		err = l.tidy()
+	}
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	i := slices.IndexFunc(st.s.Keys, func(k Key) bool { return k.ID == id })
+	if i < 0 {
+		return errors.New("that key is gone")
+	}
+	st.s.Keys[i].Name, st.s.Keys[i].Limits = name, l
+	return st.save()
 }
 
 func (st *Store) DropKey(id string) error {

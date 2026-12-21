@@ -23,6 +23,7 @@ type Gateway struct {
 	store   *Store
 	fleet   *fleet
 	ledger  *ledger
+	gate    *gate
 	health  *health
 	events  *events
 	log     *slog.Logger
@@ -35,11 +36,12 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	l, err := openLedger(dir)
+	gate := newGate()
+	l, err := openLedger(dir, gate.remember)
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, health: newHealth(), events: &events{to: map[chan message]bool{}}, log: log, version: version}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), events: &events{to: map[chan message]bool{}}, log: log, version: version}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	return g, fresh, nil
@@ -78,20 +80,33 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": g.store.Aliases(), "auto": g.autos()})
 	}))
-	mux.HandleFunc("GET /api/usage", g.reads(g.usage))
+	mux.HandleFunc("GET /api/usage", g.usage)
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
 	mux.HandleFunc("POST /api/session", g.signIn)
 	mux.HandleFunc("DELETE /api/session", g.signOut)
-	mux.HandleFunc("GET /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) { reply(w, g.store.Keys()) }))
+	mux.HandleFunc("GET /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		out := []KeyView{}
+		for _, k := range g.store.Keys() {
+			out = append(out, g.keyView(k))
+		}
+		reply(w, out)
+	}))
 	mux.HandleFunc("POST /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Name string }
-		json.NewDecoder(r.Body).Decode(&in)
-		key, secret, err := g.store.AddKey(in.Name)
+		in, ok := keyIn(w, r)
+		if !ok {
+			return
+		}
+		key, secret, err := g.store.AddKey(in.Name, in.Limits)
 		if bad(w, err) {
 			return
 		}
 		key.Hash = ""
 		reply(w, map[string]any{"key": key, "secret": secret})
+	}))
+	mux.HandleFunc("PUT /api/keys/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		if in, ok := keyIn(w, r); ok {
+			done(w, g.store.SetKey(r.PathValue("id"), in.Name, in.Limits))
+		}
 	}))
 	mux.HandleFunc("DELETE /api/keys/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.DropKey(r.PathValue("id"))) }))
 	mux.HandleFunc("PUT /api/aliases", g.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -197,17 +212,48 @@ func (g *Gateway) admin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// reads lets the admin and any client's key see what is running and what it used.
+// reads lets the admin and a client's key see what is running. A key with limits was made for someone who needn't.
 func (g *Gateway) reads(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !g.isAdmin(r) {
-			if _, ok := g.store.Client(keyOf(r)); !ok {
-				http.Error(w, "sign in, or send a key", 401)
+			k, wrong := g.client(r)
+			if wrong != "" {
+				http.Error(w, wrong, 401)
+				return
+			}
+			if k.any() {
+				http.Error(w, "This key has limits, so it can only see its own use, at /api/usage.", 403)
 				return
 			}
 		}
 		next(w, r)
 	}
+}
+
+// KeyView is a key, and what it has used today.
+type KeyView struct {
+	Key
+	Use  Use       `json:"use"`
+	Ends time.Time `json:"ends"` // when the day's counts start again
+}
+
+func (g *Gateway) keyView(k Key) KeyView {
+	k.Hash = ""
+	use, ends := g.gate.today(k.ID)
+	return KeyView{k, use, ends}
+}
+
+type keyWish struct {
+	Name string
+	Limits
+}
+
+func keyIn(w http.ResponseWriter, r *http.Request) (in keyWish, ok bool) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+		http.Error(w, "those limits can't be read: "+err.Error(), 400)
+		return in, false
+	}
+	return in, true
 }
 
 // Answers --------------------------------------------------------------------------------------------------------------
@@ -233,8 +279,9 @@ func done(w http.ResponseWriter, err error) {
 
 // models lists what can be asked for, in a shape both OpenAI's and Anthropic's clients read.
 func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
-	if _, ok := g.store.Client(keyOf(r)); !ok && !g.isAdmin(r) {
-		g.refuse(w, "chat", 401, "This gateway doesn't know that key. Make one on its Connect page.")
+	client, wrong := g.client(r)
+	if wrong != "" && !g.isAdmin(r) {
+		g.refuse(w, "chat", 401, wrong)
 		return
 	}
 	type model struct {
@@ -250,7 +297,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 	}
 	list, seen := []model{}, map[string]bool{}
 	add := func(id, owner string, context int) {
-		if !seen[id] {
+		if !seen[id] && client.may(id, nil) {
 			seen[id] = true
 			list = append(list, model{id, "model", "model", id, 1700000000, "2023-11-14T22:13:20Z", owner, context, context})
 		}
@@ -276,7 +323,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		g.refuse(w, "chat", 404, g.notHere(id))
+		g.refuse(w, "chat", 404, g.notHere(id, client.Limits))
 		return
 	}
 	out := map[string]any{"object": "list", "data": list, "has_more": false}
@@ -309,8 +356,8 @@ func (g *Gateway) autos() []AutoView {
 }
 
 func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
-	if _, ok := g.store.Client(keyOf(r)); !ok {
-		g.refuse(w, "messages", 401, "This gateway doesn't know that key.")
+	if _, wrong := g.client(r); wrong != "" {
+		g.refuse(w, "messages", 401, wrong)
 		return
 	}
 	n := int64(0)
@@ -326,7 +373,19 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]int64{"input_tokens": max(1, n/4)}) // a guess, four characters to a token: clients only plan by it
 }
 
+// usage is what was asked for. A key sees its own limits and what is left of them; one with limits sees only its own requests.
 func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
+	out, only := map[string]any{}, ""
+	if !g.isAdmin(r) {
+		k, wrong := g.client(r)
+		if wrong != "" {
+			http.Error(w, wrong, 401)
+			return
+		}
+		if out["key"] = g.keyView(k); k.any() {
+			only = k.ID
+		}
+	}
 	q := r.URL.Query()
 	hours, err := strconv.Atoi(q.Get("hours"))
 	if err != nil || hours < 1 {
@@ -338,15 +397,15 @@ func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
 		since = time.Time{}
 	}
 	all := g.ledger.latest(2*kept, func(x Record) bool {
-		return x.At.After(since) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
+		return x.At.After(since) && (only == "" || x.Key == only) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
 	})
-	reply(w, map[string]any{"hours": hours, "requests": len(all),
-		"models":  totals(all, func(x Record) string { return x.Model }),
-		"clients": totals(all, func(x Record) string { return x.Client }),
-		"runs":    totals(all, func(x Record) string { return x.Run }),
-		"tasks":   totals(all, func(x Record) string { return x.Task }),
-		"agents":  totals(all, func(x Record) string { return x.Agent }),
-		"latest":  all[:min(60, len(all))]})
+	out["hours"], out["requests"], out["latest"] = hours, len(all), all[:min(60, len(all))]
+	out["models"] = totals(all, func(x Record) string { return x.Model })
+	out["clients"] = totals(all, func(x Record) string { return x.Client })
+	out["runs"] = totals(all, func(x Record) string { return x.Run })
+	out["tasks"] = totals(all, func(x Record) string { return x.Task })
+	out["agents"] = totals(all, func(x Record) string { return x.Agent })
+	reply(w, out)
 }
 
 // Events ---------------------------------------------------------------------------------------------------------------

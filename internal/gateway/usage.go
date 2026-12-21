@@ -16,7 +16,8 @@ import (
 type Record struct {
 	At      time.Time `json:"at"`
 	Client  string    `json:"client"`
-	Asked   string    `json:"asked"` // the name the client used
+	Key     string    `json:"key,omitempty"` // the client's key, by its id
+	Asked   string    `json:"asked"`         // the name the client used
 	Model   string    `json:"model"`
 	Machine string    `json:"machine"`
 	Place   string    `json:"place"`
@@ -35,6 +36,9 @@ type Record struct {
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Why     string    `json:"why,omitempty"`   // what auto took the request for
 	Error   string    `json:"error,omitempty"`
+	Limit   string    `json:"limit,omitempty"` // the limit of its key that turned it away
+	About   int       `json:"about,omitempty"` // tokens it must have used that no server counted, as when the client left early
+	Cloud   int       `json:"cloud,omitempty"` // of all its tokens, those at a cloud
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
 	Path []Step `json:"path,omitempty"`
 }
@@ -93,7 +97,8 @@ func (l *ledger) usesTools(at, model string) bool {
 	return l.used[at+" "+model]
 }
 
-func openLedger(dir string) (*ledger, error) {
+// openLedger reads the log in dir. seen is told of every request in it.
+func openLedger(dir string, seen func(Record)) (*ledger, error) {
 	path := filepath.Join(dir, "requests.jsonl")
 	l := &ledger{used: map[string]bool{}, good: map[string][]Record{}}
 	if f, err := os.Open(path); err == nil {
@@ -103,6 +108,7 @@ func openLedger(dir string) (*ledger, error) {
 			var r Record
 			if json.Unmarshal(lines.Bytes(), &r) == nil {
 				l.keep(r)
+				seen(r)
 			}
 		}
 		f.Close()

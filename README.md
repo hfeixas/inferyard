@@ -129,8 +129,25 @@ that adds HTTPS.
 | Key | What it allows |
 |---|---|
 | Admin | Everything on the web page: names, keys, and which servers are offered |
-| A tool's key | Asking for any offered model, and reading what is running and everyone's usage counts |
+| A tool's key | Asking for any offered model, and reading what is running and everyone's usage counts. With limits, only what they leave, and reading its own use |
 | Join | Adding a machine. Requests can then be sent to that machine, prompts included, so treat it like a password |
+
+### Limits for a key
+
+Click **Limits** beside a key on the Connect page. Each is up to you, and holds from the next request:
+
+| Limit | What happens when it is reached |
+|---|---|
+| Tokens a day | `429` until midnight, in the gateway's time zone. Tokens read from a cache are free |
+| Tokens a day at clouds | Clouds are left out, and `429` when nothing else can answer. `0` keeps the key away from clouds for good. Tokens from a cache count, because clouds charge for them |
+| Requests at once | It waits up to a second for a place, then `429` |
+| Last day | `401` from the day after |
+| What it may ask for | `403` for any other name. `claude-*` allows every name that starts so |
+
+Every refusal says which limit it was and when it ends, with `Retry-After` where that helps. A request that is running holds
+as many tokens as it could come to, so many at the same moment can't slip through together. The last one let in may still
+finish, so a day can end up to one request over. At clouds nothing is let in that could go over, judged by the
+length of the prompt and the longest answer it asks for. Counts survive a restart.
 
 The gateway stores only a hash of each key. If one gets out, remove it on the Connect page, or make a new join key on the
 Machines page. An agent passes on only requests to a model, and only to servers it found itself; the gateway can't use it to
@@ -159,7 +176,7 @@ Any key made on the Connect page can read these, so another program can plan its
 |---|---|
 | `GET /api/fleet` | Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
-| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent |
+| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, and what is left of the key's own limits |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`

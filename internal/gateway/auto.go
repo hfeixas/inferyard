@@ -32,6 +32,18 @@ type need struct {
 	images bool
 	tools  bool
 	tokens int // about how many it takes, its answer included
+	prompt int // those of the prompt alone
+	answer int // the most its answer may have, when it says
+}
+
+// most is what a request could come to: a prompt of code or Chinese has more tokens than its length suggests, and one that
+// sets no end to its answer may get a long one.
+func (n need) most() int {
+	answer := n.answer
+	if answer <= 0 {
+		answer = 8192
+	}
+	return n.prompt*3/2 + answer
 }
 
 var (
@@ -69,6 +81,7 @@ func needOf(top map[string]json.RawMessage, size int) need {
 		}
 	}
 	prompt := n.tokens
+	n.prompt, n.answer = prompt, limit
 	n.tokens += min(limit, 8192) // tools ask for far more than they use
 
 	var coding string

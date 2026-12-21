@@ -39,9 +39,13 @@ func keyOf(r *http.Request) string {
 }
 
 func (g *Gateway) refuse(w http.ResponseWriter, api string, status int, message string) {
+	g.refuseAs(w, api, status, "", message)
+}
+
+func (g *Gateway) refuseAs(w http.ResponseWriter, api string, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	text, _ := json.Marshal(map[string]any{"error": map[string]string{"message": message}})
+	text, _ := json.Marshal(map[string]any{"error": map[string]string{"message": message, "code": code}})
 	w.Write(translate.Error(api, status, text))
 }
 
@@ -54,9 +58,9 @@ func tag(r *http.Request, name string) string {
 // ask serves one request for a model, in the client's API.
 func (g *Gateway) ask(api string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		client, ok := g.store.Client(keyOf(r))
-		if !ok {
-			g.refuse(w, api, 401, "This gateway doesn't know that key. Make one on its Connect page.")
+		client, wrong := g.client(r)
+		if wrong != "" {
+			g.refuse(w, api, 401, wrong)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mostBody))
@@ -77,15 +81,34 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.refuse(w, api, 400, "The request names no model.")
 			return
 		}
-		rec := Record{At: time.Now().UTC(), Client: client.Name, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
+		rec := Record{At: time.Now().UTC(), Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
 		nobody := func(status int, short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
 			g.refuse(w, api, status, message)
 			rec.Status, rec.Error = status, short
 			g.ledger.add(rec)
 			g.events.say("request", rec)
 		}
-		conversation := conversationOf(client.ID+" "+name, opening(top)...)
+		limited := func(stop *refusal) {
+			stop.headers(w.Header())
+			g.refuseAs(w, api, stop.status, map[bool]string{true: "insufficient_quota"}[stop.quota], stop.message)
+			rec.Status, rec.Error, rec.Limit = stop.status, stop.short, stop.kind
+			if g.gate.tell(client.ID, stop.kind) {
+				g.ledger.add(rec)
+				g.events.say("request", rec)
+			}
+		}
+		if !client.may(name, g.fleet.backends()) {
+			limited(&refusal{status: 403, kind: "models", short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
+			return
+		}
 		needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
+		pass, stop := g.gate.enter(client, needs, r.Context().Done())
+		if stop != nil {
+			limited(stop)
+			return
+		}
+		defer func() { pass.leave(rec) }()
+		conversation := conversationOf(client.ID+" "+name, opening(top)...)
 		order, alias := g.fleet.route(name, conversation, needs)
 		if g.goesByAuto(name, alias) {
 			n := needs()
@@ -112,22 +135,34 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 				return
 			}
 		}
+		var without []Step
+		if i := slices.IndexFunc(order, backend.cloud); i >= 0 {
+			if stop := pass.cloud(name); stop != nil {
+				without = []Step{{Model: order[i].model.ID, Machine: order[i].name, What: "was left out. " + stop.short}}
+				if order = slices.DeleteFunc(order, backend.cloud); len(order) == 0 {
+					limited(stop)
+					return
+				}
+			}
+		}
 		if len(order) == 0 {
 			if why := g.fleet.why(name); why != "" { // it will be back: worth asking again
 				nobody(503, why, why)
 			} else {
-				nobody(404, fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name))
+				nobody(404, fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name, client.Limits))
 			}
 			return
 		}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, started: time.Now()}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, limited: client.any(), started: time.Now()}
 		if alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
 		}
+		rec.Path = append(rec.Path, without...)
 		if key := x.run(order); key != "" {
 			g.fleet.settle(conversation, key)
 		}
 		rec.Ms = int(time.Since(x.started).Milliseconds())
+		x.tally(needs)
 		g.ledger.add(rec)
 		g.events.say("request", rec)
 	}
@@ -191,25 +226,30 @@ func canServe(api string, b backend) bool {
 	return slices.Contains(b.server.APIs, api)
 }
 
-func (g *Gateway) notHere(name string) string {
+// notHere says that nobody has a model, and what there is instead that the key may ask for.
+func (g *Gateway) notHere(name string, l Limits) string {
 	var have []string
 	for _, a := range g.store.Aliases() {
-		have = append(have, a.Name)
+		if l.may(a.Name, nil) {
+			have = append(have, a.Name)
+		}
 	}
 	for _, b := range g.fleet.backends() {
-		if !slices.Contains(have, b.model.ID) {
+		if !slices.Contains(have, b.model.ID) && l.may(b.model.ID, nil) {
 			have = append(have, b.model.ID)
 		}
 	}
 	if len(have) == 0 {
 		return fmt.Sprintf("Nothing is serving %q, and no machine is offering a model right now.", name)
 	}
-	more := ""
-	if len(have) > 12 {
-		more = fmt.Sprintf(" and %d more", len(have)-12)
-		have = have[:12]
+	return fmt.Sprintf("Nothing is serving %q right now. There is: %s.", name, listed(have))
+}
+
+func listed(names []string) string {
+	if len(names) > 12 {
+		return strings.Join(names[:12], ", ") + fmt.Sprintf(" and %d more", len(names)-12)
 	}
-	return fmt.Sprintf("Nothing is serving %q right now. There is: %s%s.", name, strings.Join(have, ", "), more)
+	return strings.Join(names, ", ")
 }
 
 // exchange is one request and its answer.
@@ -226,6 +266,39 @@ type exchange struct {
 	rec       *Record
 	started   time.Time
 	committed bool // the client has been told 200
+
+	limited bool // its key has limits, so tokens no server counted must be guessed
+	atCloud bool // the server it is with, or was last, is a cloud
+	pieces  int  // of an answer that carried something
+	beside  int  // clouds that were asked as well, and stopped when another answered
+}
+
+// tally works out what a request cost beyond what the servers said. A client that leaves early, or a server that doesn't
+// count, must not make tokens free.
+func (x *exchange) tally(n func() need) {
+	r := x.rec
+	if x.limited && (r.Status == 200 && r.In+r.Out == 0 || r.Status == 499 || (r.Status == 502 && x.pieces > 0)) {
+		if r.In == 0 {
+			r.About = n().prompt
+		}
+		r.About += max(0, x.pieces-r.Out)
+	}
+	if x.atCloud {
+		r.Cloud = r.In + r.Out + r.About
+	}
+	if x.beside > 0 {
+		r.About += x.beside * n().prompt
+		r.Cloud += x.beside * n().prompt
+	}
+}
+
+// drop stops servers whose answers aren't wanted any more.
+func (x *exchange) drop(open []*attempt) {
+	for _, o := range open {
+		if o.stop(); o.b.cloud() {
+			x.beside++
+		}
+	}
 }
 
 func (x *exchange) commit(contentType string) {
@@ -466,6 +539,7 @@ func (x *exchange) run(order []backend) string {
 		select {
 		case <-x.r.Context().Done():
 			x.rec.Status, x.rec.Error = 499, "The client went away."
+			x.drop(open[:len(open)-1])
 			return ""
 		case <-quiet.C:
 			x.stillHere()
@@ -484,6 +558,7 @@ func (x *exchange) run(order []backend) string {
 		case a := <-arrived:
 			if x.r.Context().Err() != nil {
 				x.rec.Status, x.rec.Error = 499, "The client went away."
+				x.drop(open[:len(open)-1])
 				return ""
 			}
 			x.about(a)
@@ -500,11 +575,7 @@ func (x *exchange) run(order []backend) string {
 				x.g.rest(a.b, fault, sure)
 			}
 			if !again {
-				for _, o := range open {
-					if o != a {
-						o.stop()
-					}
-				}
+				x.drop(slices.DeleteFunc(open, func(o *attempt) bool { return o == a }))
 				open = []*attempt{a}
 				return x.answer(a)
 			}
@@ -548,6 +619,7 @@ func (x *exchange) step(a *attempt, what string) {
 // about records which server the request is with.
 func (x *exchange) about(a *attempt) {
 	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = a.b.model.ID, a.b.name, a.b.place, a.b.full()
+	x.atCloud = a.b.cloud()
 	x.rec.Tries, x.rec.Before = a.nth, int(a.began.Sub(x.started).Milliseconds())
 }
 
@@ -588,6 +660,7 @@ func (x *exchange) whole(a *attempt) {
 	var m meter
 	m.read(data)
 	x.rec.In, x.rec.Cached, x.rec.Out, x.rec.Tools = m.in, m.cached, m.out, calls.Match(data)
+	x.pieces = len(data) / 4
 	if !a.native {
 		if x.api == "responses" {
 			data, err = translate.ToResponse(data, x.name, a.tools)
@@ -672,8 +745,10 @@ func (x *exchange) pour(a *attempt) {
 			if data, is := bytes.CutPrefix(bytes.TrimRight(p.line, "\r\n"), []byte("data:")); is {
 				data = bytes.TrimSpace(data)
 				m.read(data)
-				if x.rec.FirstMs == 0 && says.Match(data) {
-					x.rec.FirstMs = max(1, int(time.Since(x.started).Milliseconds()))
+				if (x.rec.FirstMs == 0 || x.limited) && says.Match(data) {
+					if x.pieces++; x.rec.FirstMs == 0 {
+						x.rec.FirstMs = max(1, int(time.Since(x.started).Milliseconds()))
+					}
 				}
 				x.rec.Tools = x.rec.Tools || calls.Match(data)
 				finished = finished || string(data) == "[DONE]" || bytes.Contains(data, []byte(`"message_stop"`)) || ended.Match(data)
