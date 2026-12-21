@@ -13,13 +13,13 @@ import (
 
 var asker = &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
 
-// Answers sends one real request, for a single token, to see that the server answers for a model and doesn't only list
+// Answers sends one real request, for a few tokens, to see that the server answers for a model and doesn't only list
 // it. The caller decides when that is polite: never while it is busy, nor for a model it would have to load. It returns
 // the API it answered in.
-func Answers(ctx context.Context, s Server, model string) (api string, err error) {
+func Answers(ctx context.Context, s Server, model string, tokens int) (api string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": 1, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}})
+	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": tokens, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}})
 	why := ""
 	for _, a := range [][2]string{{"chat", "/v1/chat/completions"}, {"messages", "/v1/messages"}} { // a proxy may speak Anthropic's alone
 		req, err := http.NewRequestWithContext(ctx, "POST", s.Base+a[1], bytes.NewReader(body))

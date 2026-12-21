@@ -1,0 +1,346 @@
+// Switchyard's pages. No framework and no build step: this file is what runs.
+const $ = (id) => document.getElementById(id)
+const main = $('main'), dialog = $('dialog')
+const state = { machines: null, aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '' }
+
+/** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
+function h(tag, props, ...kids) {
+  const [name, ...classes] = tag.split('.')
+  const el = document.createElement(name || 'div')
+  if (classes.length) el.className = classes.join(' ')
+  if (props instanceof Node || typeof props !== 'object' || props === null || Array.isArray(props)) { kids.unshift(props); props = {} }
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x)
+    else if (v === true) el.setAttribute(k, '')
+    else if (v !== false && v !== undefined && v !== null) el.setAttribute(k, v)
+  }
+  el.append(...kids.flat(9).filter((x) => x !== null && x !== undefined && x !== false && x !== ''))
+  return el
+}
+
+async function api(method, path, body) {
+  const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) })
+  if (res.status === 401 && path !== '/session') { door(); throw new Error('signed out') }
+  if (!res.ok) throw new Error((await res.text()).trim() || 'That didn’t work.')
+  return res.status === 204 ? null : res.json()
+}
+
+let toastTimer
+function toast(text) {
+  $('toast').textContent = text
+  $('toast').classList.add('on')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 2200)
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text) } catch { // no clipboard on a plain http address
+    const t = h('textarea', { style: { position: 'fixed', opacity: 0 } }); t.value = text
+    ;(dialog.open ? dialog : document.body).append(t); t.select(); document.execCommand('copy'); t.remove()
+  }
+  toast('Copied')
+}
+const code = (text) => h('.code', h('pre', text), h('button', { type: 'button', onclick: () => copy(text) }, 'Copy'))
+
+const count = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
+const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
+const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
+const window_ = (n) => n >= 1048576 ? (n / 1048576).toFixed(n % 1048576 ? 1 : 0) + 'M' : Math.round(n / 1024) + 'K'
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`
+const engines = { tensorfold: 'TensorFold', vllm: 'vLLM', sglang: 'SGLang', ollama: 'Ollama', lmstudio: 'LM Studio', 'mlx-lm': 'MLX', 'openai-compatible': 'Unknown engine' }
+const engine = (s) => (engines[s.engine] || s.engine) + (s.version ? ' ' + s.version : '')
+
+const marks = {
+  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 3v4l3 2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
+}
+const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', off: 'Not offered', away: 'Offline' }
+function status(kind) {
+  const s = h('span.state.' + kind)
+  s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
+  s.append(words[kind])
+  return s
+}
+
+// Models: the map -------------------------------------------------------------------------------------------------------
+
+const line = (i) => i < 8 ? `var(--l${i + 1})` : 'var(--soft)'
+const offered = (m, s) => m.online && s.shared && (s.state === 'ready' || s.state === 'busy')
+
+/** Every model that could answer now, with where it is. */
+function* live() {
+  for (const m of state.machines) for (const s of m.servers) if (offered(m, s)) for (const x of s.models) yield { m, s, x, id: s.place + ' ' + x.id }
+}
+const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
+
+function models() {
+  if (!state.machines.length) return welcome()
+  const all = [...live()]
+  const slots = all.reduce((n, { s }) => n + (s.load?.slots || 0), 0)
+  const page = h('div',
+    h('.head', h('div', h('h1', all.length ? `${plural(new Set(all.map((a) => a.x.id)).size, 'model')} ready on ${plural(new Set(all.map((a) => a.m.id)).size, 'machine')}` : 'No model is ready right now'),
+      h('p', all.length ? `Your tools ask for a name, and it goes to whichever model you point it at.${slots ? ` ${slots === 1 ? 'One request' : slots + ' requests'} can run at once.` : ''}` : 'As soon as a model server answers on one of your machines, it appears here.')),
+      h('button', { onclick: () => copy(location.origin + '/v1') }, 'Copy address')))
+  const names = h('.names', h('p.lead', 'Names your tools ask for'))
+  state.aliases.forEach((a, i) => {
+    const at = a.targets.findIndex((t) => answers(t).length)
+    names.append(h('button.name' + (at < 0 ? '.idle' : ''), { 'data-alias': i, style: { '--line': line(i) }, onclick: () => edit(a) }, a.name,
+      h('span', at < 0 ? 'Nothing it points to is running' : at === 0 ? a.targets[0] : `${a.targets[at]} (choice ${at + 1})`)))
+  })
+  names.append(h('button.add', { onclick: () => edit() }, state.aliases.length ? 'Add a name' : 'Add your first name'))
+  const yard = h('.yard', h('p.lead', { style: { margin: '0 0 -12px 18px' } }, 'Models running now'))
+  for (const m of state.machines) {
+    const rows = m.servers.filter((s) => offered(m, s) || (m.online && s.shared && s.state === 'loading'))
+    if (m.online && !rows.length) continue
+    yard.append(h('section.machine' + (m.online ? '' : '.away'), h('header', h('h2', m.name), h('span.small', [m.os === 'darwin' ? 'Mac' : m.os === 'linux' ? 'Linux' : m.os, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', ')), !m.online && status('away')),
+      m.online ? rows.flatMap((s) => s.models.map((x) => model(s, x))) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
+  }
+  if (yard.children.length === 1) yard.append(h('p.soft', { style: { 'padding-left': '18px' } }, 'Nothing yet.'))
+  const map = h('.map', names, yard)
+  page.append(map, others())
+  requestAnimationFrame(() => tracks(map))
+  return page
+}
+
+function model(s, x) {
+  const busy = Math.max(s.load ? s.load.running : 0, Math.min(s.ours, s.load?.slots || s.ours)), waiting = s.load ? s.load.waiting : 0
+  const f = [h('span', engine(s) + ' on :' + s.port)]
+  if (x.context) f.push(h('span', h('b', window_(x.context)), ' context'))
+  if (s.load?.slots) f.push(h('span', { title: `${busy} of ${s.load.slots} in use` }, s.load.slots <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: s.load.slots }, (_, i) => h('i' + (i < busy ? '.on' : '')))), h('b', `${busy} of ${s.load.slots}`), ' in use', waiting ? `, ${waiting} waiting` : ''))
+  if (x.speed.write) f.push(h('span', 'writes ', h('b', rate(x.speed.write))))
+  if (x.speed.read) f.push(h('span', 'reads ', h('b', rate(x.speed.read))))
+  return h('.model', { 'data-model': s.place + ' ' + x.id }, h('h3', x.id), !x.loaded && s.state !== 'loading' ? h('span.state.off', 'Loads when asked') : status(s.state), h('.facts', f))
+}
+
+/** Draws each name's line to the models it points to: thick to its first choice, thin to the rest. */
+function tracks(map) {
+  map.querySelector('svg.tracks')?.remove()
+  const box = map.getBoundingClientRect()
+  if (!box.width || getComputedStyle(map).display !== 'grid') return
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('class', 'tracks'); svg.setAttribute('aria-hidden', 'true')
+  const put = (tag, attrs, cls) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (cls) e.setAttribute('class', cls); svg.append(e) }
+  const from = [...map.querySelectorAll('.name')], arrive = new Map(), plan = []
+  from.forEach((el, i) => {
+    let first = true
+    for (const t of state.aliases[i].targets) {
+      for (const a of answers(t)) {
+        const to = [...map.querySelectorAll('[data-model]')].find((e) => e.dataset.model === a.id)
+        if (!to || plan.some((p) => p.i === i && p.to === to)) continue
+        plan.push({ i, el, to, first, moving: first && a.s.ours > 0 })
+        arrive.set(to, (arrive.get(to) || 0) + 1)
+      }
+      if (answers(t).length) first = false
+    }
+  })
+  // Each line that turns has a lane of its own, ordered so that lines going the same way don't cross.
+  const goesDown = (p) => p.to.getBoundingClientRect().top + 27 > p.el.getBoundingClientRect().top + p.el.offsetHeight / 2
+  const turns = [...plan.filter(goesDown).sort((a, b) => b.i - a.i || a.first - b.first), ...plan.filter((p) => !goesDown(p)).sort((a, b) => a.i - b.i || b.first - a.first)]
+  const used = new Map()
+  for (const p of plan.sort((a, b) => a.first - b.first)) {
+    const a = p.el.getBoundingClientRect(), b = p.to.getBoundingClientRect(), k = used.get(p.to) || 0
+    used.set(p.to, k + 1)
+    const x1 = a.right - box.left, x2 = b.left - box.left + 4, y1 = a.top - box.top + a.height / 2 + (p.first ? 0 : 12), y2 = b.top - box.top + 27 + (k - (arrive.get(p.to) - 1) / 2) * 9
+    const down = y2 > y1, gap = Math.min(18, (x2 - x1 - 56) / Math.max(1, turns.length - 1)), x = x1 + 28 + turns.indexOf(p) * gap
+    const r = Math.min(14, Math.abs(y2 - y1) / 2), s = down ? 1 : -1
+    const d = Math.abs(y2 - y1) < 1.5 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x - r}Q${x} ${y1} ${x} ${y1 + s * r}V${y2 - s * r}Q${x} ${y2} ${x + r} ${y2}H${x2}`
+    put('path', { d, stroke: line(p.i), 'stroke-width': p.first ? 6 : 2.5, 'stroke-dasharray': p.first ? 'none' : '1 7' })
+    if (p.moving) put('path', { d, 'stroke-width': 2.5 }, 'moving')
+    put('circle', { cx: x2, cy: y2, r: p.first ? 6 : 4, fill: 'var(--bg)', stroke: line(p.i), 'stroke-width': p.first ? 3.5 : 2.5 })
+  }
+  map.prepend(svg)
+}
+
+function others() {
+  const rows = []
+  for (const m of state.machines) for (const s of m.servers) {
+    if (!m.online || offered(m, s) || (s.shared && s.state === 'loading')) continue
+    const what = s.models.length === 1 ? s.models[0].id : s.count > 1 ? plural(s.count, 'model') : engine(s)
+    const why = s.why || (s.front ? `Only passes requests on to :${s.front}, which is offered already.` : '') || (s.cloud ? 'Looks like a way to a cloud, where requests may cost money.' : 'You chose not to offer it.')
+    rows.push(h('.row', h('div', h('b', what), h('span.small.soft', { style: { display: 'block' } }, `${m.name} :${s.port}, ${engine(s)}`)), h('p.small.soft', why),
+      s.front || s.state === 'needs-key' || s.state === 'failing' ? status(s.front ? 'off' : s.state) : h('button', { onclick: () => share(s.place, true) }, 'Offer it')))
+  }
+  return rows.length ? h('section.others', h('h2', 'Found, but not offered'), rows) : null
+}
+
+const share = async (place, on) => { try { await api('POST', '/share', { place, on }); await load() } catch (e) { toast(e.message) } }
+
+/** The dialog for one name: its models in order. */
+function edit(a) {
+  const now = a ? { ...a, targets: [...a.targets] } : { name: '', targets: [], spill: false }
+  const list = h('ul.targets'), pick = h('select', { id: 'pick', 'aria-label': 'Add a model' }), err = h('p.err', { role: 'alert' })
+  const known = () => [...new Set(state.machines.flatMap((m) => m.servers.filter((s) => !s.front).flatMap((s) => s.models.filter((x) => x.kind === 'chat').map((x) => x.id))))].filter((id) => !now.targets.includes(id))
+  const draw = () => {
+    list.replaceChildren(...now.targets.map((t, i) => h('li', h('span', t, !answers(t).length && h('small.soft', ' (not running)')),
+      h('button.plain', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => { now.targets.splice(i - 1, 0, ...now.targets.splice(i, 1)); draw() } }, 'Up'),
+      h('button.plain', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw() } }, 'Remove'))))
+    pick.replaceChildren(h('option', { value: '' }, now.targets.length ? 'Add another to fall back on…' : 'Choose a model…'), ...known().map((id) => h('option', { value: id }, id)))
+  }
+  pick.addEventListener('change', () => { if (pick.value) { now.targets.push(pick.value); draw() } })
+  draw()
+  const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, disabled: !!a })
+  const spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
+  dialog.replaceChildren(h('form', { onsubmit: async (e) => {
+    e.preventDefault()
+    try { await api('PUT', '/aliases', { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }); dialog.close(); await load(); toast('Saved') } catch (x) { err.textContent = x.message }
+  } },
+  h('h2', a ? a.name : 'Add a name'),
+  !a && h('label', 'Name', name, h('small.soft', { style: { 'font-weight': 500 } }, 'What your tools will ask for. End it in * to answer for every name that starts that way, such as claude-*.')),
+  h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, 'Goes to, best first'), list, pick),
+  h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting')),
+  err,
+  h('.buttons', h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+    a && h('button.plain', { type: 'button', onclick: async () => { await api('DELETE', '/aliases/' + encodeURIComponent(a.name)); dialog.close(); await load(); toast('Removed') } }, 'Remove name'))))
+  dialog.showModal()
+}
+
+// Machines ----------------------------------------------------------------------------------------------------------------
+
+function joining() {
+  const token = state.join || 'YOUR_JOIN_KEY'
+  return h('ol.steps',
+    h('li', h('b', 'Put switchyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
+    h('li', h('b', 'Save the join key there, then start the agent.'), code(`echo '${token}' > ~/.switchyard-join && chmod 600 ~/.switchyard-join\nswitchyard agent --gateway ${location.origin} --token-file ~/.switchyard-join`),
+      !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'The key was shown when the gateway first started. A new one replaces it, and machines using the old one must be given the new one.'))),
+    /^(127\.|localhost)/.test(location.hostname) && h('li.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.'))
+}
+
+async function newJoin() {
+  const used = state.machines.length
+  if (!used || confirmed) { state.join = (await api('POST', '/join')).key; confirmed = false; render(); return }
+  dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', 'Replace the join key?'), h('p', `${plural(used, 'machine')} joined with the old key. Each will drop off until you give it the new one.`),
+    h('.buttons', h('button.main', { type: 'button', onclick: () => { confirmed = true; dialog.close(); newJoin() } }, 'Replace it'), h('button', 'Keep it'))))
+  dialog.showModal()
+}
+let confirmed = false
+
+const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Switchyard finds the model servers already running there. It never starts, stops or changes them.'), joining())
+
+function machines() {
+  if (!state.machines.length) return welcome()
+  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the switchyard agent, which finds its model servers and passes requests to them.'))),
+    state.machines.map((m) => h('.row', h('div', h('b', m.name), h('span.small.soft', { style: { display: 'block' } }, [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB', 'agent ' + m.version].filter(Boolean).join(', '))),
+      h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : 'No model servers are running.'),
+      m.online ? status('ready') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
+    h('section.others', h('h2', { style: { 'margin-bottom': '20px' } }, 'Add a machine'), joining()))
+}
+
+// Usage -------------------------------------------------------------------------------------------------------------------
+
+function usage() {
+  const u = state.usage
+  if (!u) { loadUsage(); return h('p.soft', 'Reading the log…') }
+  const sum = (k) => u.models.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
+  const pick = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; loadUsage() } }, t)))
+  const page = h('div', h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Switchyard keeps the counts, and never what was said.')), pick))
+  if (!u.requests) { page.append(h('p.soft', 'No requests in this period.')); return page }
+  page.append(h('dl.figures', [['Requests', count(u.requests), sum('failed') ? `${count(sum('failed'))} failed` : 'none failed'], ['Tokens read', count(input), input ? `${Math.round(cached / input * 100)}% came from a prompt cache` : ''], ['Tokens written', count(sum('out')), '']].map(([t, n, more]) => h('div', h('dt', t), h('dd', n, more && h('small', more))))))
+  page.append(h('section', h('h2', 'By model'), h('.key', { style: { 'margin-top': '8px' } }, h('span', h('i.kept'), 'Read from a cache'), h('span', h('i'), 'Read fresh and written')),
+    h('.scroll', table(['Model', '#Requests', '#Read', '#Cached', '#Written', '#First token', '#Writes at'], u.models.map((m) => [
+      h('div', h('b', m.name), h('.bar', { title: `${count(m.cached)} cached, ${count(m.in - m.cached + m.out)} fresh and written` }, h('i.kept', { style: { width: m.cached / most * 100 + '%' } }), h('i', { style: { width: (m.in - m.cached + m.out) / most * 100 + '%' } }))),
+      count(m.requests), count(m.in), count(m.cached), count(m.out), m.firstMs ? span(m.firstMs) : '–', m.write ? rate(m.write) : '–'])))))
+  for (const [title, key] of [['By run', 'runs'], ['By client', 'clients']]) if (u[key].length > (key === 'clients' ? 1 : 0)) page.append(h('section', h('h2', title), h('.scroll', table([title.slice(3).replace(/^./, (c) => c.toUpperCase()), '#Requests', '#Failed', '#Read', '#Written'], u[key].slice(0, 20).map((r) => [h('b', r.name), count(r.requests), count(r.failed), count(r.in), count(r.out)])))))
+  page.append(h('section', h('h2', 'Latest requests'), h('.scroll', table(['When', 'Asked for', 'Answered by', '#Read', '#Written', '#First token', '#Took'], u.latest.slice(0, 30).map((r) => [
+    new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    h('div', h('b', r.asked), h('span.small', [r.client, r.run && 'run ' + r.run, r.task && 'task ' + r.task].filter(Boolean).join(', '))),
+    h('div', r.model, h('span.small', r.error ? h('span.failing', r.error) : r.machine + (r.tries ? `, after ${plural(r.tries, 'other')} couldn’t` : ''))),
+    r.cached ? h('div', count(r.in), h('span.small', `${Math.round(r.cached / r.in * 100)}% cached`)) : count(r.in), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)])))))
+  return page
+}
+const table = (heads, rows) => h('table', h('thead', h('tr', heads.map((t) => h('th' + (t[0] === '#' ? '.n' : ''), t.replace('#', ''))))), h('tbody', rows.map((r) => h('tr', r.map((c, i) => h('td' + (heads[i][0] === '#' ? '.n' : ''), c))))))
+async function loadUsage() { state.usage = await api('GET', '/usage?hours=' + state.hours); if (route() === 'usage') render() }
+
+// Connect -----------------------------------------------------------------------------------------------------------------
+
+const tools = {
+  'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} ANTHROPIC_AUTH_TOKEN=${k} \\\n  ANTHROPIC_MODEL=${m} ANTHROPIC_DEFAULT_HAIKU_MODEL=${m} claude`]],
+  opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { switchyard: { npm: '@ai-sdk/openai-compatible', name: 'Switchyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
+  Codex: (u, k, m) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "switchyard"\n\n[model_providers.switchyard]\nname = "Switchyard"\nbase_url = "${u}/v1"\nenv_key = "SWITCHYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `SWITCHYARD_KEY=${k} codex`]],
+  Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
+  curl: (u, k, m) => [['OpenAI’s format', `curl ${u}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -d '{"model": "${m}", "messages": [{"role": "user", "content": "Hello"}]}'`], ['Claude’s format', `curl ${u}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -d '{"model": "${m}", "max_tokens": 200, "messages": [{"role": "user", "content": "Hello"}]}'`]],
+  'Anything else': (u, k, m) => [['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Key', k], ['Model', m]],
+}
+
+function connect() {
+  if (!state.keys) { api('GET', '/keys').then((k) => { state.keys = k || []; render() }); return h('p.soft', 'One moment…') }
+  const names = [...new Set([...state.aliases.filter((a) => !a.name.endsWith('*')).map((a) => a.name), ...[...live()].filter((a) => a.x.kind === 'chat').map((a) => a.x.id)])]
+  if (!names.includes(state.name)) state.name = names[0] || ''
+  const alias = state.aliases.find((a) => a.name === state.name), hit = (alias ? alias.targets : [state.name]).flatMap(answers)[0]
+  const responses = hit && hit.s.apis.includes('responses')
+  const made = async (e) => {
+    e.preventDefault()
+    const input = $('keyname')
+    try { const r = await api('POST', '/keys', { name: input.value.trim() || state.tool }); state.secret = r.secret; state.keys = await api('GET', '/keys'); render() } catch (x) { toast(x.message) }
+  }
+  return h('div', h('.head', h('div', h('h1', 'Connect a tool'), h('p', 'Point it here once. After that you change models on the Models page, and the tool never knows.'))),
+    h('.two', h('.form', h('.tools', { role: 'group', 'aria-label': 'Tool' }, Object.keys(tools).map((t) => h('button', { 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; render() } }, t))),
+      h('label', 'Model', h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; render() } }, names.length ? names.map((n) => h('option', { value: n, selected: n === state.name }, n)) : h('option', 'Nothing is running'))),
+      alias ? null : h('p.small.soft', 'This is a model’s own name. Add a name of yours on the Models page to be free to change it later.')),
+    h('.out',
+      state.secret ? h('p', h('b', 'The new key is filled in below.'), ' It is shown only now.') : h('form.form', { onsubmit: made }, h('label', 'Make a key for it', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })), h('div', h('button.main', { type: 'submit' }, 'Make the key'))),
+      state.tool === 'Codex' && !responses && h('p.note', `Codex needs OpenAI’s Responses format, and ${hit ? hit.x.id + ' isn’t served in it' : 'nothing running here serves it'}. Switchyard doesn’t translate to it yet.`),
+      tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))))),
+    state.keys.length ? h('section.others', h('h2', 'Keys'), state.keys.map((k) => h('.row', h('div', h('b', k.name), h('span.small.soft', { style: { display: 'block' } }, 'ends in ' + k.hint)), h('p.small.soft', k.used ? 'Last used ' + new Date(k.used).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never used'),
+      h('button', { onclick: () => dropKey(k) }, 'Remove')))) : null)
+}
+
+function dropKey(k) {
+  dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', `Remove the key “${k.name}”?`), h('p', 'Any tool using it stops working at once.'),
+    h('.buttons', h('button.main', { type: 'button', onclick: async () => { await api('DELETE', '/keys/' + k.id); state.keys = null; dialog.close(); render() } }, 'Remove it'), h('button', 'Keep it'))))
+  dialog.showModal()
+}
+
+// The door ----------------------------------------------------------------------------------------------------------------
+
+function door() {
+  $('top').hidden = true
+  source?.close(); source = null
+  const err = h('p.err', { role: 'alert' })
+  main.replaceChildren(h('form.door', { onsubmit: async (e) => {
+    e.preventDefault()
+    try { await api('POST', '/session', { key: $('admin').value }); start() } catch (x) { err.textContent = x.message }
+  } }, h('h1', 'Switchyard'), h('p.soft', 'One address for every model your machines are running.'), h('label', 'Admin key', h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('div', h('button.main', { type: 'submit' }, 'Sign in')),
+  h('p.small.soft', 'It was shown in the terminal when the gateway first started.')))
+}
+
+// Keeping up --------------------------------------------------------------------------------------------------------------
+
+const pages = { '': models, usage, connect, machines }
+const route = () => { const r = location.hash.replace(/^#\/?/, ''); return r in pages ? r : '' }
+
+function render() {
+  if (!state.machines) return
+  $('top').hidden = false
+  for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#/' + route() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
+  const focus = document.activeElement?.id, typed = $('keyname')?.value
+  main.replaceChildren(pages[route()]())
+  if (typed && $('keyname')) $('keyname').value = typed
+  if (focus) $(focus)?.focus()
+}
+
+let last = ''
+async function load() {
+  const f = await api('GET', '/fleet')
+  // Drawn again only when something a person can see has changed.
+  const now = JSON.stringify([f.aliases, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
+  state.machines = f.machines; state.aliases = f.aliases || []
+  if (now !== last) { last = now; if (route() !== 'usage') render() }
+}
+
+let source, soon
+function start() {
+  load().then(() => {
+    render()
+    source?.close()
+    source = new EventSource('/api/events')
+    source.addEventListener('hello', () => { $('live').textContent = ''; load() })
+    source.addEventListener('fleet', load)
+    source.addEventListener('request', () => { clearTimeout(soon); soon = setTimeout(() => { load(); if (route() === 'usage') loadUsage() }, 300) })
+    source.onerror = () => { $('live').textContent = 'Reconnecting to the gateway…' }
+  }).catch(() => {})
+}
+setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) load().catch(() => {}) }, 2000)
+addEventListener('hashchange', () => { state.secret = route() === 'connect' ? state.secret : ''; state.join = ''; if (route() === 'usage') state.usage = null; render(); scrollTo(0, 0) })
+new ResizeObserver(() => { const m = document.querySelector('.map'); if (m) tracks(m) }).observe(document.body)
+document.fonts?.ready.then(() => { const m = document.querySelector('.map'); if (m) tracks(m) })
+start()

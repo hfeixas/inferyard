@@ -1,0 +1,165 @@
+// Demo runs a gateway with pretend machines and pretend traffic, to work on its pages and to take pictures of them.
+// Nothing in it is a measurement. Run it with: go run ./dev/demo
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"switchyard/internal/agent"
+	"switchyard/internal/detect"
+	"switchyard/internal/gateway"
+)
+
+type pretend struct {
+	machine, os, engine, version, model string
+	context, slots, write               int
+	apis                                []string
+}
+
+func main() {
+	at := "127.0.0.1:4142"
+	if len(os.Args) > 1 {
+		at = os.Args[1]
+	}
+	dir, err := os.MkdirTemp("", "switchyard-demo")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	quiet := slog.New(slog.DiscardHandler)
+	g, fresh, err := gateway.New(dir, "demo", quiet)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l, err := net.Listen("tcp", at)
+	if err != nil {
+		log.Fatal(err)
+	}
+	go http.Serve(l, g.Handler())
+	home := "http://" + at
+	fmt.Printf("%s\nadmin key %s\n", home, fresh.Admin)
+
+	fleet := map[string][]pretend{
+		"studio":   {{"studio", "darwin", "mlx-lm", "0.31.2", "Qwen4-35B-A3B-4bit", 262144, 4, 160, []string{"chat"}}, {"studio", "darwin", "ollama", "0.40.9", "nomic-embed-text:latest", 8192, 0, 0, []string{"chat"}}},
+		"spark-01": {{"spark-01", "linux", "vllm", "0.21.0", "DeepSeek-V4.1-Flash", 1048576, 2, 70, []string{"chat", "messages", "responses"}}},
+		"tower":    {{"tower", "linux", "llama.cpp", "b7340", "Mistral-5-Nano-Q4_K_M", 131072, 8, 40, []string{"chat"}}},
+	}
+	u, _ := url.Parse(home)
+	for name, servers := range fleet {
+		var found []detect.Server
+		var busy []*atomic.Int32
+		for _, p := range servers {
+			n := new(atomic.Int32)
+			srv := httptest.NewServer(engine(p, n))
+			su, _ := url.Parse(srv.URL)
+			port, _ := strconv.Atoi(su.Port())
+			kind := "chat"
+			if strings.Contains(p.model, "embed") {
+				kind = "embedding"
+			}
+			s := detect.Server{Port: port, Engine: p.engine, Version: p.version, State: detect.Ready, Base: srv.URL, APIs: p.apis, Models: []detect.Model{{ID: p.model, Context: p.context, Loaded: true, Kind: kind}}}
+			if p.slots > 0 {
+				s.Load = &detect.Load{Slots: p.slots}
+			}
+			found, busy = append(found, s), append(busy, n)
+		}
+		if name == "studio" {
+			found = append(found, detect.Server{Port: 8899, Engine: "openai-compatible", State: detect.Ready, Cloud: true, APIs: []string{"chat"}, Models: make([]detect.Model, 212)},
+				detect.Server{Port: 8301, Engine: "openai-compatible", State: detect.Failing, Why: "It lists old-model but answered a test request with 502: connection refused", APIs: []string{"chat"}, Models: []detect.Model{{ID: "old-model", Loaded: true, Kind: "chat"}}})
+		}
+		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", Log: quiet, Describe: func(r *agent.Report) {
+			r.OS, r.Arch, r.MemoryGB = servers[0].os, "arm64", map[string]int{"studio": 512, "spark-01": 121, "tower": 192}[name]
+		}, Find: func(context.Context, detect.Options) ([]detect.Server, error) {
+			return append([]detect.Server(nil), found...), nil
+		}}).Run(context.Background())
+		_ = busy
+	}
+	time.Sleep(2 * time.Second)
+	admin := func(method, path string, body any) []byte {
+		data, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, home+path, bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+fresh.Admin)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer res.Body.Close()
+		out, _ := io.ReadAll(res.Body)
+		return out
+	}
+	for _, a := range []gateway.Alias{
+		{Name: "coding", Targets: []string{"DeepSeek-V4.1-Flash", "Qwen4-35B-A3B-4bit"}, Spill: true}, {Name: "fast", Targets: []string{"Qwen4-35B-A3B-4bit"}},
+		{Name: "review", Targets: []string{"Mistral-5-Nano-Q4_K_M", "Qwen4-35B-A3B-4bit"}}, {Name: "claude-*", Targets: []string{"DeepSeek-V4.1-Flash"}}, {Name: "vision", Targets: []string{"Muse-Glimmer-1.5-30B"}},
+	} {
+		admin("PUT", "/api/aliases", a)
+	}
+	var made struct{ Secret string }
+	json.Unmarshal(admin("POST", "/api/keys", map[string]string{"name": "Claude Code"}), &made)
+	ask := func(name string, i int) {
+		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"conversation %d"}]}`, name, i)
+		req, _ := http.NewRequest("POST", home+"/v1/chat/completions", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+made.Secret)
+		req.Header.Set("X-Switchyard-Run", "directive-"+strconv.Itoa(41+i%3))
+		req.Header.Set("X-Switchyard-Task", "card-"+strconv.Itoa(100+i%7))
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+		}
+	}
+	for i := 0; ; i++ {
+		go ask([]string{"coding", "coding", "fast", "review", "claude-opus"}[i%5], i)
+		time.Sleep(time.Duration(900+rand.IntN(1200)) * time.Millisecond)
+	}
+}
+
+func engine(p pretend, busy *atomic.Int32) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) == "{}" {
+			ok := map[string]string{"/v1/chat/completions": "chat", "/v1/messages": "messages", "/v1/responses": "responses"}[r.URL.Path]
+			for _, a := range p.apis {
+				if a == ok {
+					w.WriteHeader(400)
+					return
+				}
+			}
+			w.WriteHeader(404)
+			return
+		}
+		if strings.Contains(string(body), `"max_tokens":1,`) {
+			fmt.Fprint(w, `{"choices":[]}`)
+			return
+		}
+		busy.Add(1)
+		defer busy.Add(-1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		say := func(v string) { fmt.Fprintf(w, "data: %s\n\n", v); w.(http.Flusher).Flush() }
+		in := 9000 + rand.IntN(120000)
+		cached := in * (60 + rand.IntN(38)) / 100
+		time.Sleep(time.Duration(300+rand.IntN(1500)) * time.Millisecond)
+		n := 60 + rand.IntN(240)
+		for range n {
+			say(`{"choices":[{"index":0,"delta":{"content":"word "}}]}`)
+			time.Sleep(time.Second / time.Duration(p.write+rand.IntN(p.write/5+1)))
+		}
+		say(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
+		say(fmt.Sprintf(`{"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`, in, n, cached))
+		say("[DONE]")
+	})
+}

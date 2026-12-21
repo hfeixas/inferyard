@@ -1,1 +1,21 @@
-<!doctype html><title>Switchyard</title>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Switchyard</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top" hidden>
+  <a class="brand" href="#/"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M2 15h28M4 15C12 15 14 5 22 5h8"/></svg>Switchyard</a>
+  <nav aria-label="Pages"><a href="#/">Models</a><a href="#/usage">Usage</a><a href="#/connect">Connect</a><a href="#/machines">Machines</a></nav>
+  <span id="live" role="status"></span>
+</header>
+<main id="main"></main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

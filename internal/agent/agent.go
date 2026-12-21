@@ -48,6 +48,8 @@ type Options struct {
 	// Skip these ports: the gateway's own, when it is on this machine.
 	Skip map[int]bool
 	Log  *slog.Logger
+	// Describe changes what is said of the machine, for a demo of machines that aren't there.
+	Describe func(*Report)
 	// Find looks for servers: detect.Find unless a test says otherwise.
 	Find func(context.Context, detect.Options) ([]detect.Server, error)
 }
@@ -66,6 +68,8 @@ type check struct {
 	apis    []string
 	err     error
 	running bool
+	front   int    // the engine that really answers, when this server only passes requests on
+	behind  string // and the model it runs
 }
 
 const (
@@ -128,12 +132,14 @@ func (a *Agent) scan(ctx context.Context) {
 		a.o.Log.Warn("looking for servers", "err", err)
 		return
 	}
-	for i := range found {
-		a.verify(ctx, &found[i])
-	}
 	a.mu.Lock()
-	before := a.servers
+	before := append([]detect.Server(nil), a.servers...)
 	a.servers = found
+	running := summary(slices.DeleteFunc(append([]detect.Server(nil), found...), func(s detect.Server) bool { return !s.Own() }))
+	for i := range a.servers {
+		a.verify(ctx, &a.servers[i], running)
+	}
+	found = append([]detect.Server(nil), a.servers...)
 	a.mu.Unlock()
 	if was, is := summary(before), summary(found); was != is {
 		a.o.Log.Info("serving", "found", is)
@@ -154,14 +160,15 @@ func summary(all []detect.Server) string {
 
 // verify sees that a server answers for what it lists: once for each model it has loaded, and again every minute while it
 // fails. A busy server is plainly answering, a proxy to a cloud costs money, and a model on disk would have to load: none
-// of those is asked. It happens beside the reports, so one slow server holds nothing up.
-func (a *Agent) verify(ctx context.Context, s *detect.Server) {
+// of those is asked. It happens beside the reports, so one slow server holds nothing up. The caller holds the lock.
+func (a *Agent) verify(ctx context.Context, s *detect.Server, running string) {
 	id, model := checkID(s)
 	if model == "" {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	if !s.Own() {
+		id += " | " + running // what it passes requests on to may have changed
+	}
 	c := a.checked[id]
 	if c == nil {
 		c = &check{}
@@ -190,6 +197,11 @@ func (c *check) tell(s *detect.Server) {
 	switch {
 	case c.at.IsZero():
 		s.State, s.Why = detect.Loading, "Checking that it answers."
+	case c.front != 0:
+		s.State, s.Why, s.Front, s.APIs = detect.Ready, "", c.front, c.apis
+		if c.behind != "" && c.behind != s.Models[0].ID {
+			s.Why = fmt.Sprintf("It goes by %s, but %s on :%d is what answers.", s.Models[0].ID, c.behind, c.front)
+		}
 	case c.err != nil:
 		s.State, s.Why = detect.Failing, c.err.Error()
 	default:
@@ -200,9 +212,22 @@ func (c *check) tell(s *detect.Server) {
 func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 	apis := detect.Speaks(ctx, s)
 	var err error
+	front := 0
 	if s.Load == nil || s.Load.Running+s.Load.Waiting == 0 {
 		var api string
-		if api, err = detect.Answers(ctx, s, model); api == "messages" && !slices.Contains(apis, "messages") {
+		tokens, watched, stop := 1, make(chan int, 1), context.CancelFunc(func() {})
+		if engines := a.engines(); !s.Own() && len(engines) > 0 {
+			tokens = 24 // long enough to see where it goes
+			var watch context.Context
+			watch, stop = context.WithCancel(ctx)
+			go func() { watched <- s.Behind(watch, engines) }()
+		} else {
+			watched <- 0
+		}
+		api, err = detect.Answers(ctx, s, model, tokens)
+		stop()
+		front = <-watched
+		if api == "messages" && !slices.Contains(apis, "messages") {
 			apis = []string{"messages"}
 		}
 	}
@@ -210,7 +235,12 @@ func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 		return
 	}
 	a.mu.Lock()
-	c := &check{at: time.Now(), apis: apis, err: err}
+	c := &check{at: time.Now(), apis: apis, err: err, front: front}
+	for _, x := range a.servers {
+		if x.Port == front && len(x.Models) > 0 {
+			c.behind = x.Models[0].ID
+		}
+	}
 	a.checked[id] = c
 	for i := range a.servers {
 		if a.servers[i].Port == s.Port {
@@ -222,6 +252,19 @@ func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 		a.o.Log.Warn("a server lists a model it doesn't answer for", "port", s.Port, "model", model, "err", err)
 	}
 	a.report(ctx)
+}
+
+// engines are the ports of the engines found here.
+func (a *Agent) engines() map[int]bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[int]bool{}
+	for _, s := range a.servers {
+		if s.Own() {
+			out[s.Port] = true
+		}
+	}
+	return out
 }
 
 func (a *Agent) refresh(ctx context.Context) {
@@ -249,6 +292,9 @@ func (a *Agent) report(ctx context.Context) error {
 	servers := append([]detect.Server{}, a.servers...)
 	r := Report{ID: a.o.ID, Name: a.o.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, MemoryGB: memoryGB(), Version: a.o.Version, Servers: servers}
 	a.mu.Unlock()
+	if a.o.Describe != nil {
+		a.o.Describe(&r)
+	}
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err

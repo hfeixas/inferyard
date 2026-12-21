@@ -67,6 +67,7 @@ type Server struct {
 	Key  string `json:"-"`
 	// own: its process is the engine itself, not something answering in its words.
 	own bool
+	pid int
 }
 
 // cloudAt is how many models make a server a proxy to a cloud, unless its engine keeps many on disk.
@@ -184,7 +185,7 @@ type listed struct {
 func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	s := Server{Port: l.Port, Base: "http://" + net.JoinHostPort(l.Host, strconv.Itoa(l.Port)), Key: key, State: Ready, Models: []Model{}, APIs: []string{"chat"}}
 	byProcess := engineOf(l.Exe, l.Args)
-	s.own = byProcess != ""
+	s.own, s.pid = byProcess != "", l.PID
 	r, ok := get(ctx, s.Base, "/v1/models", key)
 	if !ok {
 		return s, false
