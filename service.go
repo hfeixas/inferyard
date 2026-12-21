@@ -135,6 +135,9 @@ func install(ctx context.Context, args []string) error {
 		fmt.Print(text)
 		return nil
 	}
+	if _, err := exec.LookPath("systemctl"); err != nil && runtime.GOOS == "linux" {
+		return fmt.Errorf("this machine doesn't use systemd. Have whatever starts its services run: %s", strings.Join(append([]string{s.exe, kind}, s.args...), " "))
+	}
 	// A service that can't start would only fail out of sight, so what would stop it is said here.
 	if kind == "agent" {
 		if _, _, err := agentOptions(s.args); err != nil {
@@ -152,10 +155,15 @@ func install(ctx context.Context, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(s.path()), 0o755); err != nil {
 		return err
 	}
+	_, before := os.Stat(s.path())
 	if err := os.WriteFile(s.path(), []byte(text), 0o600); err != nil {
 		return err
 	}
 	if err := s.start(ctx); err != nil {
+		if before != nil { // leave nothing behind that wasn't there
+			s.stop(ctx)
+			os.Remove(s.path())
+		}
 		return err
 	}
 	fmt.Printf("The %s is running, and starts by itself from now on.\n  Service  %s\n", kind, s.path())

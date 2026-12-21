@@ -218,11 +218,13 @@ function edit(a) {
 
 // Machines ----------------------------------------------------------------------------------------------------------------
 
+const download = 'mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard'
+
 function joining() {
   const token = state.join || 'YOUR_JOIN_KEY'
   return h('ol.steps',
-    h('li', h('b', 'Put Inferyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
-    h('li', h('b', 'Save the join key there, then install the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\ninferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
+    h('li', h('b', 'Get Inferyard on the machine that runs models.'), code(download), h('p.small.soft', 'It is one file, and the command is the same on Linux and a Mac.')),
+    h('li', h('b', 'Save the join key there, then install the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\n~/.local/bin/inferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
       h('p.small.soft', 'It runs in the background, starts with the machine, and shows up here within a few seconds.'),
       !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'The key was shown when the gateway first started. A new one replaces it, and machines using the old one must be given the new one.'))),
     /^(127\.|localhost)/.test(location.hostname) && h('li.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.'))

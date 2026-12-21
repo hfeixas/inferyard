@@ -21,9 +21,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/internal/detect"
-	"inferyard/internal/gateway"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/gateway"
 )
 
 type pretend struct {

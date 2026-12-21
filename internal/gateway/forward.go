@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/internal/translate"
+	"github.com/hfeixas/inferyard/internal/translate"
 )
 
 // quietFor is how long a stream may say nothing before we tell the client we are still here. A large prompt can take

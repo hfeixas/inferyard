@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/detect"
-	"inferyard/internal/tunnel"
+	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/tunnel"
 )
 
 // Report is what a machine says of itself.
@@ -60,6 +60,8 @@ type Agent struct {
 	servers []detect.Server
 	checked map[string]*check
 	direct  http.RoundTripper
+
+	sending sync.Mutex // one report at a time, or an older one could arrive last and stand
 }
 
 // check is what one test of a model showed.
@@ -296,6 +298,8 @@ func (a *Agent) refresh(ctx context.Context) {
 }
 
 func (a *Agent) report(ctx context.Context) error {
+	a.sending.Lock()
+	defer a.sending.Unlock()
 	a.mu.Lock()
 	servers := append([]detect.Server{}, a.servers...)
 	r := Report{ID: a.o.ID, Name: a.o.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, MemoryGB: memoryGB(), Version: a.o.Version, Servers: servers}

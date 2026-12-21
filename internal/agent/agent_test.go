@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/detect"
 )
 
 // a model server that counts the real requests it gets, and answers as told.
@@ -178,5 +178,42 @@ func TestAServerThatStopsIsReportedDown(t *testing.T) {
 	}
 	if a.servers[0].State != detect.Failing {
 		t.Error("still offered as", a.servers[0].State)
+	}
+}
+
+// Two servers can finish their tests at the same moment. The report sent last must be the one that counts.
+func TestReportsArriveInOrder(t *testing.T) {
+	var mu sync.Mutex
+	var kept Report
+	first := true
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got Report
+		json.NewDecoder(r.Body).Decode(&got)
+		mu.Lock()
+		slow := first
+		first = false
+		mu.Unlock()
+		if slow {
+			time.Sleep(150 * time.Millisecond)
+		}
+		mu.Lock()
+		kept = got
+		mu.Unlock()
+		w.Write([]byte("{}"))
+	}))
+	defer gateway.Close()
+	u, _ := url.Parse(gateway.URL)
+	a := New(Options{Gateway: u, ID: "x", Log: slog.New(slog.DiscardHandler)})
+	a.servers = []detect.Server{{Port: 1, State: detect.Loading}}
+	var wg sync.WaitGroup
+	wg.Go(func() { a.report(t.Context()) })
+	time.Sleep(50 * time.Millisecond)
+	a.mu.Lock()
+	a.servers = []detect.Server{{Port: 1, State: detect.Ready}}
+	a.mu.Unlock()
+	a.report(t.Context())
+	wg.Wait()
+	if len(kept.Servers) != 1 || kept.Servers[0].State != detect.Ready {
+		t.Errorf("the gateway was left with %+v", kept.Servers)
 	}
 }

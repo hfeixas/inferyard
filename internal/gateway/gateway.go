@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/web"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/web"
 )
 
 type Gateway struct {

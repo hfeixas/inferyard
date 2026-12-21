@@ -33,23 +33,25 @@ It never starts, stops or changes a model server.
 
 ## Start
 
-Build it with Go 1.26. There is nothing else to install: no database, and no other packages.
+There is nothing else to install: no database, no runtime. On each machine, Linux or Mac:
 
 ```sh
-go build -o inferyard .
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard
 ```
+
+Or, with Go: `go install github.com/hfeixas/inferyard@latest`.
 
 On the machine your tools will connect to:
 
 ```sh
-inferyard install gateway --listen 0.0.0.0:4141
+~/.local/bin/inferyard install gateway --listen 0.0.0.0:4141
 ```
 
 It prints an admin key, for the web page, and a join key, for machines. On each machine that runs models, including the
 gateway's own if it does, save the join key in a file and start the agent:
 
 ```sh
-inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
+~/.local/bin/inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
 ```
 
 Then open the gateway's page. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,

@@ -21,9 +21,9 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/internal/detect"
-	"inferyard/internal/gateway"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/gateway"
 )
 
 const tokens, every = 200, 20 * time.Millisecond // 50 tokens a second each

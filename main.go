@@ -15,18 +15,30 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/internal/detect"
-	"inferyard/internal/gateway"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/gateway"
 )
 
-var version = "0.1.0-dev"
+// version is set by scripts/build.sh. "go install" doesn't, and the module's own version is used.
+var version string
+
+func init() {
+	if version != "" {
+		return
+	}
+	version = "dev"
+	if b, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(b.Main.Version, "v") && !strings.Contains(b.Main.Version, "-") {
+		version = b.Main.Version[1:]
+	}
+}
 
 const usage = `Inferyard: one address for every model your machines are running.
 

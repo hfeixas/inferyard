@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
 )
 
 type yard struct {

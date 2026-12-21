@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/agent"
-	"inferyard/internal/detect"
-	"inferyard/internal/tunnel"
+	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/tunnel"
 )
 
 // goneAfter is how long a machine may say nothing before its models are no longer offered.
