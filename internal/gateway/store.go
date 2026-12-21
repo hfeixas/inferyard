@@ -46,6 +46,8 @@ type state struct {
 	Shared  map[string]bool `json:"shared"` // machine:port, where it differs from the default
 	// Auto is what the user chose for a kind of work, where the gateway shouldn't choose itself.
 	Auto map[string]string `json:"auto,omitempty"`
+	// Sessions are the browsers signed in to the page.
+	Sessions []Session `json:"sessions,omitempty"`
 }
 
 // Store keeps the gateway's settings in one file.

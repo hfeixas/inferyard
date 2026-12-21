@@ -25,7 +25,7 @@ const say = (ok, what, more = '') => { if (!ok) bad++; console.log(`${ok ? 'ok' 
 
 async function open(width, scheme, signedIn = true) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' })
-  if (signedIn) await ctx.addCookies([{ name: 'inferyard', value: admin, url: base }])
+  if (signedIn) await ctx.request.post(base + '/api/session', { data: { key: admin }, headers: { Origin: base } })
   const page = await ctx.newPage()
   page.errors = []
   page.on('pageerror', (e) => page.errors.push(e.message))

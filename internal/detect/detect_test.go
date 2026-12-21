@@ -3,7 +3,6 @@ package detect
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -179,29 +178,5 @@ func TestWorkMovesWithTokensAndNothingElse(t *testing.T) {
 	}
 	if read("10", "1") == read("11", "1") {
 		t.Error("a new token didn't count")
-	}
-}
-
-// Some servers answer nothing at all while they work. That must not make them disappear.
-func TestAServerTooBusyToSayWhatItIsStaysWhatItWas(t *testing.T) {
-	t.Parallel()
-	hold := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hold }))
-	defer srv.Close()
-	defer close(hold)
-	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	n, _ := strconv.Atoi(port)
-	l := Listener{Port: n, Host: "127.0.0.1", PID: 7}
-	s, ok := Look(t.Context(), l, "")
-	if ok || !s.Mute() {
-		t.Fatalf("%v %+v", ok, s)
-	}
-	was := Server{Port: n, Engine: "mlx-lm", State: Ready, Models: []Model{{ID: "m"}}, pid: 7}
-	if s, ok := asBefore(l, []Server{was}); !ok || s.Engine != "mlx-lm" || !s.Mute() || s.Load.Running != s.Load.Slots {
-		t.Errorf("%v %+v", ok, s)
-	}
-	l.PID = 8 // something else has the port now
-	if s, ok := asBefore(l, []Server{was}); ok {
-		t.Errorf("another program passed for it: %+v", s)
 	}
 }

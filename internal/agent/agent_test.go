@@ -176,6 +176,9 @@ func TestAServerThatStopsIsReportedDown(t *testing.T) {
 	if w.Code != 502 || w.Header().Get("X-Inferyard-Down") != "1" {
 		t.Error(w.Code, w.Header())
 	}
+	time.Sleep(50 * time.Millisecond) // what the check that scan began finds is of before, and must not count
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.servers[0].State != detect.Failing {
 		t.Error("still offered as", a.servers[0].State)
 	}
@@ -215,5 +218,48 @@ func TestReportsArriveInOrder(t *testing.T) {
 	wg.Wait()
 	if len(kept.Servers) != 1 || kept.Servers[0].State != detect.Ready {
 		t.Errorf("the gateway was left with %+v", kept.Servers)
+	}
+}
+
+// An engine may answer the moment it has the last byte, before the agent has seen that there are no more. The answer must
+// arrive whole all the same, however long the prompt.
+func TestAnAnswerThatComesAtOnceIsNotCutShort(t *testing.T) {
+	const whole = "data: 1\n\ndata: 2\n\ndata: [DONE]\n\n"
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.CopyN(io.Discard, r.Body, r.ContentLength)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, piece := range strings.SplitAfter(whole, "\n\n") {
+			io.WriteString(w, piece)
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Millisecond)
+		}
+	}))
+	defer engine.Close()
+	u, _ := url.Parse(engine.URL)
+	port, _ := strconv.Atoi(u.Port())
+	a := New(Options{Gateway: u, Log: slog.New(slog.DiscardHandler)})
+	a.servers = []detect.Server{{Port: port, Base: engine.URL}}
+	front := httptest.NewServer(a)
+	defer front.Close()
+	var wg sync.WaitGroup
+	var cut atomic.Int32
+	gate := make(chan struct{}, 32)
+	for i := range 1500 {
+		wg.Go(func() {
+			gate <- struct{}{}
+			defer func() { <-gate }()
+			res, err := http.Post(front.URL+"/s/"+u.Port()+"/v1/chat/completions", "application/json", strings.NewReader(strings.Repeat("x", 100+i*97%60000)))
+			if err != nil {
+				return // the system had no connection to give, which is another matter
+			}
+			defer res.Body.Close()
+			if got, err := io.ReadAll(res.Body); res.StatusCode == 200 && (err != nil || string(got) != whole) {
+				cut.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := cut.Load(); n > 0 {
+		t.Errorf("%d of 1500 answers were cut short", n)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +26,8 @@ type Listener struct {
 	// Bind is what it listens on: "*" for every address.
 	Bind string
 	PID  int
+	// ID changes when the port is closed and opened again. Zero when that can't be known.
+	ID uint64
 	// Exe and Args are the owning process's, when this user may see them. They stay on this machine.
 	Exe  string
 	Args []string
@@ -34,18 +35,6 @@ type Listener struct {
 
 // notModels are ports that are never a model server's.
 var notModels = map[int]bool{22: true, 25: true, 53: true, 111: true, 139: true, 445: true, 631: true, 3306: true, 5353: true, 5432: true, 6379: true, 11211: true, 27017: true}
-
-// Listeners lists the ports this machine listens on, one entry a port.
-func Listeners(ctx context.Context) ([]Listener, error) {
-	var found []Listener
-	var err error
-	if runtime.GOOS == "linux" {
-		found = linuxListeners("/proc")
-	} else {
-		found, err = lsofListeners(ctx)
-	}
-	return onePerPort(found), err
-}
 
 // onePerPort keeps the best address of each port: loopback over a named address, so a server on both is asked at home.
 func onePerPort(all []Listener) []Listener {
@@ -65,7 +54,7 @@ func onePerPort(all []Listener) []Listener {
 		if l.Port < 1024 || notModels[l.Port] {
 			continue
 		}
-		if have, ok := best[l.Port]; !ok || rank(l) < rank(have) {
+		if have, ok := best[l.Port]; !ok || rank(l) < rank(have) || (rank(l) == rank(have) && l.ID < have.ID) {
 			best[l.Port] = l
 		}
 	}
@@ -75,6 +64,14 @@ func onePerPort(all []Listener) []Listener {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
 	return out
+}
+
+// address writes an address as lsof does: "*" for every address.
+func address(raw net.IP) string {
+	if raw.IsUnspecified() {
+		return "*"
+	}
+	return raw.String()
 }
 
 func reach(bind string) string {
@@ -163,8 +160,8 @@ func linuxListeners(proc string) []Listener {
 			continue
 		}
 		for _, l := range parseProcNet(data) {
-			inodes[l.inode] = len(found)
-			found = append(found, l.Listener)
+			inodes[strconv.FormatUint(l.ID, 10)] = len(found)
+			found = append(found, l)
 		}
 	}
 	type process struct {
@@ -227,13 +224,8 @@ func namesPort(args []string, port int) bool {
 	return false
 }
 
-type procListener struct {
-	Listener
-	inode string
-}
-
-func parseProcNet(data []byte) []procListener {
-	var found []procListener
+func parseProcNet(data []byte) []Listener {
+	var found []Listener
 	lines := bufio.NewScanner(bytes.NewReader(data))
 	for lines.Scan() {
 		f := strings.Fields(lines.Text())
@@ -255,8 +247,9 @@ func parseProcNet(data []byte) []procListener {
 		for i := 0; i < len(raw); i += 4 { // each 32-bit word is little-endian
 			raw[i], raw[i+1], raw[i+2], raw[i+3] = raw[i+3], raw[i+2], raw[i+1], raw[i]
 		}
-		bind := net.IP(raw).String()
-		found = append(found, procListener{Listener{Port: int(port), Host: reach(bind), Bind: bind}, f[9]})
+		bind := address(raw)
+		inode, _ := strconv.ParseUint(f[9], 10, 64)
+		found = append(found, Listener{Port: int(port), Host: reach(bind), Bind: bind, ID: inode})
 	}
 	return found
 }

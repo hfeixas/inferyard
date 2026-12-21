@@ -81,10 +81,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usage", g.reads(g.usage))
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
 	mux.HandleFunc("POST /api/session", g.signIn)
-	mux.HandleFunc("DELETE /api/session", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: cookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		w.WriteHeader(204)
-	})
+	mux.HandleFunc("DELETE /api/session", g.signOut)
 	mux.HandleFunc("GET /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) { reply(w, g.store.Keys()) }))
 	mux.HandleFunc("POST /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Name string }
@@ -177,7 +174,7 @@ func (g *Gateway) isAdmin(r *http.Request) bool {
 		return true
 	}
 	c, err := r.Cookie(cookie)
-	return err == nil && sameSite(r) && g.store.IsAdmin(c.Value)
+	return err == nil && sameSite(r) && g.store.IsSession(c.Value)
 }
 
 // sameSite refuses a request another site made with our cookie.
@@ -211,18 +208,6 @@ func (g *Gateway) reads(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-
-func (g *Gateway) signIn(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Key string }
-	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
-	if !g.store.IsAdmin(strings.TrimSpace(in.Key)) {
-		time.Sleep(400 * time.Millisecond)
-		http.Error(w, "That isn't this gateway's admin key.", 401)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: strings.TrimSpace(in.Key), Path: "/", MaxAge: 90 * 86400, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
-	w.WriteHeader(204)
 }
 
 // Answers --------------------------------------------------------------------------------------------------------------

@@ -92,7 +92,11 @@ func main() {
 		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", Log: quiet, Describe: func(r *agent.Report) {
 			r.OS, r.Arch, r.MemoryGB = servers[0].os, "arm64", map[string]int{"studio": 512, "spark-01": 121, "tower": 192}[name]
 		}, Find: func(context.Context, detect.Options) ([]detect.Server, error) {
-			return append([]detect.Server(nil), found...), nil
+			now := append([]detect.Server(nil), found...)
+			for i := range now {
+				detect.Refresh(context.Background(), &now[i])
+			}
+			return now, nil
 		}}).Run(context.Background())
 		_ = busy
 	}

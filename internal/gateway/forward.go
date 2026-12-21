@@ -624,6 +624,7 @@ func (x *exchange) pour(a *attempt) {
 	var heard time.Time
 	type piece struct {
 		line []byte
+		more bool // the next line is here already, so they can go out together
 		err  error
 	}
 	pieces := make(chan piece, 64)
@@ -632,8 +633,9 @@ func (x *exchange) pour(a *attempt) {
 		lines := bufio.NewReaderSize(a.stream, 64<<10)
 		for {
 			line, err := lines.ReadBytes('\n')
+			here, _ := lines.Peek(lines.Buffered())
 			select {
-			case pieces <- piece{line, err}:
+			case pieces <- piece{line, bytes.IndexByte(here, '\n') >= 0, err}:
 			case <-gone:
 				return
 			}
@@ -688,7 +690,7 @@ func (x *exchange) pour(a *attempt) {
 				}
 				skipBlank = false
 			}
-			if len(pieces) == 0 {
+			if len(pieces) == 0 && !p.more {
 				x.flush()
 			}
 			if p.err == nil {
@@ -696,6 +698,7 @@ func (x *exchange) pour(a *attempt) {
 			}
 			if !errors.Is(p.err, io.EOF) || !finished {
 				// Half an answer must not pass for a whole one.
+				x.g.log.Warn("an answer stopped in the middle", "model", a.b.model.ID, "machine", a.b.name, "after", time.Since(a.began).Round(time.Millisecond), "tokens", m.out, "err", p.err)
 				x.fail(502, []byte("The model stopped in the middle of its answer."))
 				return
 			}

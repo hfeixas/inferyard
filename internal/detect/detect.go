@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -82,6 +81,8 @@ type Server struct {
 	pid int
 	// mute: it listens and didn't answer in time.
 	mute bool
+	// status it answered with when asked for its models. Zero: it didn't, or not in HTTP.
+	status int
 }
 
 // Mute says that a server known from before listens and answers nothing: some do so for as long as they work.
@@ -90,16 +91,6 @@ func (s Server) Mute() bool { return s.mute }
 // cloudAt is how many models make a server a proxy to a cloud, unless its engine keeps many on disk.
 const cloudAt = 25
 
-// Options for a look around.
-type Options struct {
-	// Keys by port, for servers that want one. They are used on this machine and never leave it.
-	Keys map[int]string
-	// Skip these ports: our own.
-	Skip map[int]bool
-	// Known are the servers found last time. One that is too busy to say what it is stays what it was.
-	Known []Server
-}
-
 var client = &http.Client{
 	Timeout: 4 * time.Second,
 	Transport: &http.Transport{
@@ -107,55 +98,6 @@ var client = &http.Client{
 		DialContext: (&net.Dialer{Timeout: time.Second}).DialContext,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-// Find looks at every port this machine listens on and returns the inference servers.
-func Find(ctx context.Context, o Options) ([]Server, error) {
-	listeners, err := Listeners(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing the ports in use: %w", err)
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	var found []Server
-	gate := make(chan struct{}, 32)
-	for _, l := range listeners {
-		if o.Skip[l.Port] {
-			continue
-		}
-		wg.Go(func() {
-			gate <- struct{}{}
-			defer func() { <-gate }()
-			s, ok := Look(ctx, l, o.Keys[l.Port])
-			if !ok && s.mute {
-				s, ok = asBefore(l, o.Known)
-			}
-			if ok {
-				mu.Lock()
-				found = append(found, s)
-				mu.Unlock()
-			}
-		})
-	}
-	wg.Wait()
-	sort.Slice(found, func(i, j int) bool { return found[i].Port < found[j].Port })
-	markFronts(found)
-	return found, nil
-}
-
-// asBefore is a server that listens and answers nothing, as it was when it last did: with no room for more.
-func asBefore(l Listener, known []Server) (Server, bool) {
-	for _, s := range known {
-		if s.Port == l.Port && s.pid == l.PID {
-			slots := 1
-			if s.Load != nil {
-				slots = max(1, s.Load.Slots)
-			}
-			s.mute, s.Load = true, &Load{Slots: slots, Running: slots}
-			return s, true
-		}
-	}
-	return Server{}, false
 }
 
 // markFronts finds the proxies: a server whose process isn't an engine, offering just what an engine here offers.
@@ -231,6 +173,7 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 		s.mute = r.late && ctx.Err() == nil
 		return s, false
 	}
+	s.status = r.status
 	if strings.HasPrefix(r.header.Get("Server"), "Inferyard") { // another gateway offers what is offered already
 		return s, false
 	}

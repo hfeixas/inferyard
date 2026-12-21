@@ -50,7 +50,7 @@ type Options struct {
 	Log  *slog.Logger
 	// Describe changes what is said of the machine, for a demo of machines that aren't there.
 	Describe func(*Report)
-	// Find looks for servers: detect.Find unless a test says otherwise.
+	// Find looks for servers: a detect.Finder unless a test says otherwise.
 	Find func(context.Context, detect.Options) ([]detect.Server, error)
 }
 
@@ -61,6 +61,7 @@ type Agent struct {
 	checked map[string]*check
 	mute    map[int]time.Time // servers that stopped answering while they listen, and since when
 	direct  http.RoundTripper
+	now     chan struct{} // look at once: a server stopped answering
 
 	sending sync.Mutex // one report at a time, or an older one could arrive last and stand
 }
@@ -77,18 +78,17 @@ type check struct {
 }
 
 const (
-	scanEvery   = 15 * time.Second
-	reportEvery = 4 * time.Second
-	againAfter  = time.Minute
+	lookEvery  = 4 * time.Second
+	againAfter = time.Minute
 	// muteFor is how long a server may leave even simple questions unanswered. Some answer nothing while they work.
 	muteFor = 10 * time.Minute
 )
 
 func New(o Options) *Agent {
 	if o.Find == nil {
-		o.Find = detect.Find
+		o.Find = new(detect.Finder).Find
 	}
-	return &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
+	return &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, now: make(chan struct{}, 1), direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
 }
 
@@ -114,29 +114,24 @@ func (a *Agent) Run(ctx context.Context) error {
 	go tunnel.Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
 		return tunnel.Dial(ctx, a.o.Gateway, "/agent/tunnel", header)
 	}, a, lost)
-	scan, report := time.NewTicker(scanEvery), time.NewTicker(reportEvery)
-	defer scan.Stop()
-	defer report.Stop()
+	tick := time.NewTicker(lookEvery)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-scan.C:
-			a.scan(ctx)
-		case <-report.C:
-			a.refresh(ctx)
-			if err := a.report(ctx); err != nil && ctx.Err() == nil {
-				a.o.Log.Debug("report not taken", "err", err)
-			}
+		case <-tick.C:
+		case <-a.now:
+		}
+		a.scan(ctx)
+		if err := a.report(ctx); err != nil && ctx.Err() == nil {
+			a.o.Log.Debug("report not taken", "err", err)
 		}
 	}
 }
 
 func (a *Agent) scan(ctx context.Context) {
-	a.mu.Lock()
-	known := append([]detect.Server(nil), a.servers...)
-	a.mu.Unlock()
-	found, err := a.o.Find(ctx, detect.Options{Keys: a.o.Keys, Skip: a.o.Skip, Known: known})
+	found, err := a.o.Find(ctx, detect.Options{Keys: a.o.Keys, Skip: a.o.Skip, Wait: time.Second})
 	if err != nil {
 		a.o.Log.Warn("looking for servers", "err", err)
 		return
@@ -206,7 +201,7 @@ func (a *Agent) verify(ctx context.Context, s *detect.Server, running string) {
 	}
 	if !c.running && (c.at.IsZero() || (c.err != nil && time.Since(c.at) > againAfter)) {
 		c.running = true
-		go a.ask(ctx, *s, id, model)
+		go a.ask(ctx, *s, id, model, c)
 	}
 	c.tell(s)
 }
@@ -242,7 +237,7 @@ func (c *check) tell(s *detect.Server) {
 	}
 }
 
-func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
+func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string, began *check) {
 	apis := detect.Speaks(ctx, s)
 	var err error
 	front, idle := 0, s.Load == nil || s.Load.Running+s.Load.Waiting == 0
@@ -268,6 +263,10 @@ func (a *Agent) ask(ctx context.Context, s detect.Server, id, model string) {
 		return
 	}
 	a.mu.Lock()
+	if a.checked[id] != began { // it stopped answering in the meantime, so this is old news
+		a.mu.Unlock()
+		return
+	}
 	c := &check{at: time.Now(), apis: apis, err: err, front: front, tested: idle}
 	for _, x := range a.servers {
 		if x.Port == front && len(x.Models) > 0 {
@@ -298,26 +297,6 @@ func (a *Agent) engines() map[int]bool {
 		}
 	}
 	return out
-}
-
-func (a *Agent) refresh(ctx context.Context) {
-	a.mu.Lock()
-	now := append([]detect.Server(nil), a.servers...)
-	a.mu.Unlock()
-	var wg sync.WaitGroup
-	for i := range now {
-		wg.Go(func() { detect.Refresh(ctx, &now[i]) })
-	}
-	wg.Wait()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for i := range a.servers {
-		for j := range now {
-			if a.servers[i].Port == now[j].Port {
-				a.servers[i].Load = now[j].Load
-			}
-		}
-	}
 }
 
 func (a *Agent) report(ctx context.Context) error {
@@ -381,6 +360,13 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that server is no longer running", http.StatusBadGateway)
 		return
 	}
+	// The whole request is read before it is passed on. An engine may answer the moment it has the last byte, and Go's
+	// server then closes a request that is still being read, which would cut the answer short.
+	body, err := io.ReadAll(r.Body) // the gateway limits its size
+	if err != nil {
+		return
+	}
+	again := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 	base, _ := url.Parse(to.Base)
 	proxy := httputil.ReverseProxy{
 		Transport: a.direct, FlushInterval: -1, ErrorLog: slog.NewLogLogger(a.o.Log.Handler(), slog.LevelDebug),
@@ -389,6 +375,8 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			for _, h := range []string{"Authorization", "X-Api-Key", "Cookie"} {
 				p.Out.Header.Del(h)
 			}
+			p.Out.Body, _ = again()
+			p.Out.GetBody, p.Out.ContentLength, p.Out.TransferEncoding = again, int64(len(body)), nil
 			if to.Key != "" {
 				p.Out.Header.Set("Authorization", "Bearer "+to.Key)
 			}
@@ -416,6 +404,10 @@ func (a *Agent) forget(port int) {
 		if a.servers[i].Port == port {
 			a.servers[i].State, a.servers[i].Why = detect.Failing, "It stopped answering."
 		}
+	}
+	select {
+	case a.now <- struct{}{}:
+	default:
 	}
 }
 

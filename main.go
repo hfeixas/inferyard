@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -45,6 +47,9 @@ const usage = `Inferyard: one address for every model your machines are running.
   inferyard gateway [--listen 127.0.0.1:4141] [--data DIR]
       The address your tools connect to, and its web page.
 
+  inferyard open
+      On the gateway's machine: opens its web page, signed in.
+
   inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]...
       On each machine that runs models: finds them and offers them to the gateway.
 
@@ -58,7 +63,16 @@ const usage = `Inferyard: one address for every model your machines are running.
   inferyard version
 `
 
+// fewCores is as many as passing words on can use. Spread over all the cores of a large machine, Go spends more time
+// handing the work around than doing it, and those cores are the model's.
+func fewCores() {
+	if os.Getenv("GOMAXPROCS") == "" {
+		runtime.GOMAXPROCS(min(runtime.NumCPU(), 4))
+	}
+}
+
 func main() {
+	fewCores()
 	if len(os.Args) < 2 {
 		fmt.Print(usage)
 		os.Exit(2)
@@ -69,6 +83,8 @@ func main() {
 	switch os.Args[1] {
 	case "gateway":
 		err = runGateway(ctx, os.Args[2:])
+	case "open":
+		err = openPage(os.Args[2:])
 	case "agent":
 		err = runAgent(ctx, os.Args[2:])
 	case "scan":
@@ -142,6 +158,9 @@ func runGateway(ctx context.Context, args []string) error {
 		at = "127.0.0.1:" + port
 	}
 	fmt.Printf("Inferyard is at http://%s\n%s", at, shown(fresh))
+	if err := gateway.SaveAddress(o.dir, at); err != nil {
+		log.Warn("inferyard open won't find this gateway", "err", err)
+	}
 	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 3 * time.Minute}
 	go func() {
 		<-ctx.Done()
@@ -154,6 +173,33 @@ func runGateway(ctx context.Context, args []string) error {
 	if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	return nil
+}
+
+// openPage opens the web page in this machine's browser, signed in, and prints the link for a machine without one.
+func openPage(args []string) error {
+	o := parseGateway(args)
+	at, err := gateway.Address(o.dir)
+	if err != nil {
+		return fmt.Errorf("no gateway has run here with its settings in %s", o.dir)
+	}
+	c := http.Client{Timeout: 3 * time.Second}
+	res, err := c.Get("http://" + at + "/health")
+	if err != nil {
+		return fmt.Errorf("the gateway isn't running at http://%s", at)
+	}
+	res.Body.Close()
+	code, err := gateway.NewLink(o.dir)
+	if err != nil {
+		return err
+	}
+	link := "http://" + at + "/#/open/" + code
+	opener := map[string]string{"darwin": "open", "linux": "xdg-open"}[runtime.GOOS]
+	if exec.Command(opener, link).Run() == nil {
+		fmt.Println("Opened http://" + at)
+		return nil
+	}
+	fmt.Printf("Open this within a minute. It signs one browser in, once:\n\n  %s\n", link)
 	return nil
 }
 
@@ -257,7 +303,7 @@ func runScan(ctx context.Context, args []string) error {
 	keys := keyFiles{}
 	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
 	f.Parse(args)
-	found, err := detect.Find(ctx, detect.Options{Keys: keys})
+	found, err := new(detect.Finder).Find(ctx, detect.Options{Keys: keys})
 	if err != nil {
 		return err
 	}

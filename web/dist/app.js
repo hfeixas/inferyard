@@ -396,15 +396,15 @@ function dropKey(k) {
 
 // The door ----------------------------------------------------------------------------------------------------------------
 
-function door() {
+function door(said = '') {
   $('top').hidden = true
   source?.close(); source = null
-  const err = h('p.err', { role: 'alert' })
+  const err = h('p.err', { role: 'alert' }, said)
   main.replaceChildren(h('form.door', { onsubmit: async (e) => {
     e.preventDefault()
     try { await api('POST', '/session', { key: $('admin').value }); start() } catch (x) { err.textContent = x.message }
   } }, h('h1', 'Inferyard'), h('p.soft', 'One address for every model your machines are running.'), h('label', 'Admin key', h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('div', h('button.main', { type: 'submit' }, 'Sign in')),
-  h('p.small.soft', 'It was shown in the terminal when the gateway first started.')))
+  h('p.small.soft', 'It was shown in the terminal when the gateway first started. On the gateway’s own machine, ', h('code', 'inferyard open'), ' signs you in without it.')))
 }
 
 // Keeping up --------------------------------------------------------------------------------------------------------------
@@ -455,9 +455,13 @@ function start() {
   }).catch(() => {})
 }
 setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) load().catch(() => {}) }, 2000)
-addEventListener('hashchange', () => { if (route() !== 'connect') { state.secret = state.made = ''; state.heard = null } state.join = ''; if (route() === 'usage') state.usage = null; arrived = true; render(); scrollTo(0, 0) })
+addEventListener('hashchange', () => { if (location.hash.startsWith('#/open/')) return location.reload(); if (route() !== 'connect') { state.secret = state.made = ''; state.heard = null } state.join = ''; if (route() === 'usage') state.usage = null; arrived = true; render(); scrollTo(0, 0) })
 new ResizeObserver(() => { const m = document.querySelector('.map'); if (m) tracks(m) }).observe(document.body)
 document.fonts?.ready.then(() => { const m = document.querySelector('.map'); if (m) tracks(m) })
 $('skip').onclick = (e) => { e.preventDefault(); main.focus() } // the address says which page, so the link can't use it
 $('skip').onclick = (e) => { e.preventDefault(); main.focus() } // the address says which page, so the link can't use it
-start()
+const link = location.hash.match(/^#\/open\/([\w-]+)$/)?.[1]
+if (link) { // from "inferyard open". The code is taken out of the address before anything else.
+  history.replaceState(null, '', '#/')
+  api('POST', '/session', { code: link }).then(start, (e) => door(e.message))
+} else start()

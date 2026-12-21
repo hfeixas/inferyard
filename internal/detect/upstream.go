@@ -3,9 +3,7 @@ package detect
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +16,7 @@ func (s Server) Own() bool { return s.own }
 // was seen talking to: the engine that really answers. A proxy may go by any model's name, whatever is behind it.
 func (s Server) Behind(ctx context.Context, ports map[int]bool) int {
 	for s.pid != 0 && ctx.Err() == nil {
-		for _, p := range connections(ctx, s.pid) {
+		for _, p := range connections(s.pid) {
 			if p != s.Port && ports[p] {
 				return p
 			}
@@ -29,23 +27,6 @@ func (s Server) Behind(ctx context.Context, ports map[int]bool) int {
 		}
 	}
 	return 0
-}
-
-// connections lists the ports a process is connected to.
-func connections(ctx context.Context, pid int) []int {
-	if runtime.GOOS == "linux" {
-		return linuxConnections("/proc", pid)
-	}
-	out, _ := exec.CommandContext(ctx, "lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-iTCP", "-sTCP:ESTABLISHED", "-Fn").Output()
-	var ports []int
-	for _, line := range strings.Split(string(out), "\n") {
-		if _, to, ok := strings.Cut(line, "->"); ok {
-			if p, err := strconv.Atoi(to[strings.LastIndexByte(to, ':')+1:]); err == nil {
-				ports = append(ports, p)
-			}
-		}
-	}
-	return ports
 }
 
 func linuxConnections(proc string, pid int) []int {

@@ -61,12 +61,15 @@ gateway's own if it does, save the join key in a file and start the agent:
 ~/.local/bin/inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
 ```
 
-Then open the gateway's page. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
+Then open the gateway's page. On its own machine, `inferyard open` does that and signs you in. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
 Codex, Python and curl. It tells you when the tool's first request gets through, or what is wrong if it doesn't.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and
 changes nothing.
+
+**What the agent costs:** about half a percent of one core and 25 MB. It sees a new model server within a few seconds, and
+a stopped one too. Programs that aren't model servers are asked once or twice, and then left alone.
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
