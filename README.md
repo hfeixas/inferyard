@@ -56,13 +56,26 @@ Then open the gateway's page. **Connect** makes a key for each tool and shows th
 Codex, Python and curl.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
-the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and changes nothing.
+the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and
+changes nothing.
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
 
+## Who can do what
+
 **Keep it on a network you trust.** The gateway speaks plain HTTP. Put it on a private network or VPN, or behind a proxy
 that adds HTTPS.
+
+| Key | What it allows |
+|---|---|
+| Admin | Everything on the web page: names, keys, and which servers are offered |
+| A tool's key | Asking for any offered model, and reading what is running and everyone's usage counts |
+| Join | Adding a machine. Requests can then be sent to that machine, prompts included, so treat it like a password |
+
+The gateway stores only a hash of each key. If one gets out, remove it on the Connect page, or make a new join key on the
+Machines page. An agent passes on only requests to a model, and only to servers it found itself; the gateway can't use it to
+reach anything else on the machine.
 
 ## Asking for a model
 

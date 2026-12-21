@@ -91,3 +91,67 @@ func TestAClientThatLeavesStopsTheWork(t *testing.T) {
 		t.Fatal("the machine kept working for a client that had gone")
 	}
 }
+
+// An agent that restarts leaves its spare connections behind, closed. The next requests must not be sent down those.
+func TestARestartedAgentIsReachedAtOnce(t *testing.T) {
+	pool, gateway := gatewayWith(t)
+	hello := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") })
+	run := func() context.CancelFunc {
+		ctx, stop := context.WithCancel(context.Background())
+		go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, gateway, "/", http.Header{}) }, hello, func(error) {})
+		time.Sleep(150 * time.Millisecond)
+		return stop
+	}
+	run()()
+	time.Sleep(50 * time.Millisecond)
+	defer run()()
+	client := &http.Client{Transport: pool.Transport()}
+	for i := range 6 {
+		res, err := client.Post("http://machine/", "text/plain", strings.NewReader("hi"))
+		if err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+		res.Body.Close()
+	}
+}
+
+// Many agents of a coding tool can start at once, and a machine may be far away.
+func TestABurstOverASlowLink(t *testing.T) {
+	pool, gateway := gatewayWith(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
+		time.Sleep(50 * time.Millisecond)
+		return Dial(ctx, gateway, "/", http.Header{})
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}), func(error) {})
+	time.Sleep(400 * time.Millisecond)
+	client := &http.Client{Transport: pool.Transport()}
+	began := time.Now()
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			res, err := client.Post("http://machine/", "text/plain", strings.NewReader("hi"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			t.Cleanup(func() { res.Body.Close() })
+		})
+	}
+	wg.Wait()
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("40 requests at once took %v to be taken up", took)
+	}
+}
+
+func gatewayWith(t *testing.T) (*Pool, *url.URL) {
+	pool := NewPool()
+	server := httptest.NewServer(http.HandlerFunc(pool.Accept))
+	t.Cleanup(func() { pool.Close(); server.CloseClientConnections(); server.Close() })
+	u, _ := url.Parse(server.URL)
+	return pool, u
+}

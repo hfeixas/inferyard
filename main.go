@@ -130,7 +130,7 @@ func runGateway(ctx context.Context, args []string) error {
 		at = "127.0.0.1:" + port
 	}
 	fmt.Printf("Inferyard is at http://%s\n%s", at, shown(fresh))
-	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second}
+	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 3 * time.Minute}
 	go func() {
 		<-ctx.Done()
 		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)

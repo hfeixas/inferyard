@@ -13,7 +13,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -21,24 +23,78 @@ const protocol = "inferyard-tunnel/1"
 
 // Pool is the gateway's side: the spare connections of one machine.
 type Pool struct {
-	conns  chan net.Conn
+	mu     sync.Mutex
+	spare  []net.Conn
+	more   chan struct{} // told when there may be a spare
 	closed chan struct{}
 	once   sync.Once
 }
 
-func NewPool() *Pool { return &Pool{conns: make(chan net.Conn, 64), closed: make(chan struct{})} }
+// most is how many spare connections a machine may keep here.
+const most = 64
+
+func NewPool() *Pool { return &Pool{more: make(chan struct{}, 1), closed: make(chan struct{})} }
 
 // Close drops every spare connection. Requests already under way finish or fail by themselves.
 func (p *Pool) Close() {
 	p.once.Do(func() { close(p.closed) })
-	for {
-		select {
-		case c := <-p.conns:
-			c.Close()
-		default:
-			return
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.spare {
+		c.Close()
+	}
+	p.spare = nil
+}
+
+func (p *Pool) keep(c net.Conn) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.closed:
+		return false
+	default:
+	}
+	if len(p.spare) >= most {
+		p.spare = slices.DeleteFunc(p.spare, func(old net.Conn) bool {
+			dead := !alive(old)
+			if dead {
+				old.Close()
+			}
+			return dead
+		})
+		if len(p.spare) >= most {
+			return false
 		}
 	}
+	p.spare = append(p.spare, c)
+	p.tell()
+	return true
+}
+
+func (p *Pool) tell() {
+	select {
+	case p.more <- struct{}{}:
+	default:
+	}
+}
+
+// newest is the spare that came last and is still open. Older ones may be from before the machine restarted or moved to
+// another network.
+func (p *Pool) newest() net.Conn {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.spare) > 0 {
+		c := p.spare[len(p.spare)-1]
+		p.spare = p.spare[:len(p.spare)-1]
+		if alive(c) {
+			if len(p.spare) > 0 {
+				p.tell() // another may be waiting
+			}
+			return c
+		}
+		c.Close()
+	}
+	return nil
 }
 
 var ErrGone = errors.New("the machine is not connected")
@@ -46,15 +102,19 @@ var ErrGone = errors.New("the machine is not connected")
 func (p *Pool) take(ctx context.Context) (net.Conn, error) {
 	wait := time.NewTimer(10 * time.Second)
 	defer wait.Stop()
-	select {
-	case c := <-p.conns:
-		return c, nil
-	case <-p.closed:
-		return nil, ErrGone
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-wait.C:
-		return nil, ErrGone
+	for {
+		if c := p.newest(); c != nil {
+			return c, nil
+		}
+		select {
+		case <-p.more:
+		case <-p.closed:
+			return nil, ErrGone
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait.C:
+			return nil, ErrGone
+		}
 	}
 }
 
@@ -83,22 +143,53 @@ func (p *Pool) Accept(w http.ResponseWriter, r *http.Request) {
 		conn.Close()
 		return
 	}
-	select {
-	case <-p.closed:
+	if !p.keep(conn) {
 		conn.Close()
-	case p.conns <- conn:
-	default:
-		conn.Close() // more spares than anyone needs
 	}
 }
 
-func keepAlive(c net.Conn) {
+// lost is how long the other side may leave what we sent unanswered before the connection counts as broken.
+const lost = 30 * time.Second
+
+func tcp(c net.Conn) *net.TCPConn {
 	if t, ok := c.(*tls.Conn); ok {
 		c = t.NetConn()
 	}
-	if t, ok := c.(*net.TCPConn); ok {
-		t.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 10 * time.Second, Count: 3})
+	t, _ := c.(*net.TCPConn)
+	return t
+}
+
+// keepAlive notices a link that broke without a word, whether it was idle or in the middle of something.
+func keepAlive(c net.Conn) {
+	t := tcp(c)
+	if t == nil {
+		return
 	}
+	t.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 10 * time.Second, Count: 3})
+	if raw, err := t.SyscallConn(); err == nil {
+		raw.Control(func(fd uintptr) { giveUpAfter(int(fd), lost) })
+	}
+}
+
+// alive says whether a spare connection is still open. Nothing is ever sent on one before it is used, so anything there
+// is to read is its end.
+func alive(c net.Conn) bool {
+	t := tcp(c)
+	if t == nil {
+		return true
+	}
+	raw, err := t.SyscallConn()
+	if err != nil {
+		return false
+	}
+	open := false
+	err = raw.Read(func(fd uintptr) bool {
+		var b [1]byte
+		_, _, err := syscall.Recvfrom(int(fd), b[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+		open = err == syscall.EAGAIN || err == syscall.EWOULDBLOCK || err == syscall.EINTR
+		return true
+	})
+	return err == nil && open
 }
 
 // Dial opens one connection from an agent to the gateway's tunnel address.
@@ -154,60 +245,78 @@ type buffered struct {
 
 func (b *buffered) Read(p []byte) (int, error) { return b.r.Read(p) }
 
-// Serve keeps spare connections open to the gateway and answers what comes down them, until ctx ends. lost is told of
-// each failure to connect, and nil once connected again.
-func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn, error), handler http.Handler, lost func(error)) {
+// Serve keeps spare connections open to the gateway and answers what comes down them, until ctx ends. It keeps more
+// spares while it is busy, so many requests at once don't wait for connections. report is told of each failure to connect,
+// and nil once connected again.
+func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn, error), handler http.Handler, report func(error)) {
 	l := &dialled{conns: make(chan net.Conn), done: make(chan struct{})}
-	want := make(chan struct{}, 1024)
+	want := make(chan struct{}, most)
 	var mu sync.Mutex
-	idle := map[net.Conn]bool{}
-	server := &http.Server{Handler: handler, IdleTimeout: 0, BaseContext: func(net.Listener) context.Context { return ctx }, ConnState: func(c net.Conn, s http.ConnState) {
+	idle, busy, coming := map[net.Conn]bool{}, 0, 0
+	fill := func() { // the caller holds the lock
+		for enough := min(max(spare, busy), most/2); len(idle)+coming < enough; coming++ {
+			want <- struct{}{}
+		}
+	}
+	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }, ConnState: func(c net.Conn, s http.ConnState) {
 		mu.Lock()
-		was := idle[c]
+		defer mu.Unlock()
 		switch s {
-		case http.StateNew, http.StateIdle:
+		case http.StateNew:
+			coming--
+			idle[c] = true
+		case http.StateActive:
+			busy++
+			delete(idle, c)
+		case http.StateIdle:
+			busy--
 			idle[c] = true
 		default:
+			if !idle[c] {
+				busy--
+			}
 			delete(idle, c)
 		}
-		short := len(idle) < spare
-		mu.Unlock()
-		if was && short { // one was taken into use, or closed: another takes its place
-			select {
-			case want <- struct{}{}:
-			default:
-			}
-		}
+		fill()
 	}}
 	go server.Serve(l)
 	defer server.Close()
 	defer close(l.done)
-	for range spare {
-		want <- struct{}{}
-	}
-	pause := time.Duration(0)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-want:
-		}
-		for {
-			conn, err := dial(ctx)
-			lost(err)
-			if err == nil {
-				pause = 0
-				l.conns <- conn
-				break
+	mu.Lock()
+	fill()
+	mu.Unlock()
+	var wg sync.WaitGroup
+	for range 8 { // each connection takes a few trips to a gateway that may be far away
+		wg.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-want:
+				}
+				for pause := 500 * time.Millisecond; ; pause = min(pause*2, 10*time.Second) {
+					conn, err := dial(ctx)
+					if ctx.Err() != nil {
+						if err == nil {
+							conn.Close()
+						}
+						return
+					}
+					report(err)
+					if err == nil {
+						l.conns <- conn
+						break
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(pause):
+					}
+				}
 			}
-			pause = min(max(pause*2, 500*time.Millisecond), 10*time.Second)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(pause):
-			}
-		}
+		})
 	}
+	wg.Wait()
 }
 
 // dialled is a listener whose connections are the ones we opened.
