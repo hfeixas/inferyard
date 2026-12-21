@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"switchyard/internal/detect"
+	"inferyard/internal/detect"
 )
 
 // a model server that counts the real requests it gets, and answers as told.
@@ -173,7 +173,7 @@ func TestAServerThatStopsIsReportedDown(t *testing.T) {
 	a.scan(t.Context())
 	w := httptest.NewRecorder()
 	a.ServeHTTP(w, httptest.NewRequest("POST", "/s/1/v1/chat/completions", strings.NewReader("{}")))
-	if w.Code != 502 || w.Header().Get("X-Switchyard-Down") != "1" {
+	if w.Code != 502 || w.Header().Get("X-Inferyard-Down") != "1" {
 		t.Error(w.Code, w.Header())
 	}
 	if a.servers[0].State != detect.Failing {

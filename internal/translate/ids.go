@@ -14,7 +14,7 @@ import (
 
 var (
 	numbered = regexp.MustCompile(`("(?:id|call_id)"\s*:\s*")((?:call_|toolu_|tool_|functions\.[\w.-]+:)?\d{1,4})(")`)
-	made     = regexp.MustCompile(`("(?:id|tool_use_id|tool_call_id|call_id)"\s*:\s*")([\w.:-]*?)_sy[0-9a-f]{10}(")`)
+	made     = regexp.MustCompile(`("(?:id|tool_use_id|tool_call_id|call_id)"\s*:\s*")([\w.:-]*?)_iy[0-9a-f]{10}(")`)
 	calls    = [][]byte{[]byte("tool_calls"), []byte("tool_use"), []byte("function_call")}
 )
 
@@ -23,7 +23,7 @@ var (
 func NewMark() string {
 	b := make([]byte, 5)
 	rand.Read(b)
-	return "_sy" + hex.EncodeToString(b)
+	return "_iy" + hex.EncodeToString(b)
 }
 
 // UniqueIDs marks each numbered tool call in a piece of an answer.
@@ -42,7 +42,7 @@ func UniqueIDs(data []byte, mark string) []byte {
 
 // OwnIDs turns the ids in a request back into the engine's own.
 func OwnIDs(data []byte) []byte {
-	if !bytes.Contains(data, []byte("_sy")) {
+	if !bytes.Contains(data, []byte("_iy")) {
 		return data
 	}
 	return made.ReplaceAll(data, []byte("$1$2$3"))

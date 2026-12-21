@@ -187,7 +187,7 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	byProcess := engineOf(l.Exe, l.Args)
 	s.own, s.pid = byProcess != "", l.PID
 	r, ok := get(ctx, s.Base, "/v1/models", key)
-	if !ok || strings.HasPrefix(r.header.Get("Server"), "Switchyard") { // another gateway offers what is offered already
+	if !ok || strings.HasPrefix(r.header.Get("Server"), "Inferyard") { // another gateway offers what is offered already
 		return s, false
 	}
 	switch {

@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"switchyard/internal/agent"
-	"switchyard/web"
+	"inferyard/internal/agent"
+	"inferyard/web"
 )
 
 type Gateway struct {
@@ -142,14 +142,14 @@ func (g *Gateway) Handler() http.Handler {
 		static.ServeHTTP(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "Switchyard") // so an agent on this machine knows it isn't a model server
+		w.Header().Set("Server", "Inferyard") // so an agent on this machine knows it isn't a model server
 		mux.ServeHTTP(w, r)
 	})
 }
 
 // Who may do what ------------------------------------------------------------------------------------------------------
 
-const cookie = "switchyard"
+const cookie = "inferyard"
 
 func (g *Gateway) joined(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +264,7 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if order, _ := g.fleet.route(a.Name, 0); len(order) > 0 {
-			add(a.Name, "switchyard", order[0].model.Context)
+			add(a.Name, "inferyard", order[0].model.Context)
 		}
 	}
 	for _, b := range g.fleet.backends() {

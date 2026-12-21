@@ -1,4 +1,4 @@
-// Switchyard gives every AI client one address for whatever models your machines are running.
+// Inferyard gives every AI client one address for whatever models your machines are running.
 package main
 
 import (
@@ -21,29 +21,29 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"switchyard/internal/agent"
-	"switchyard/internal/detect"
-	"switchyard/internal/gateway"
+	"inferyard/internal/agent"
+	"inferyard/internal/detect"
+	"inferyard/internal/gateway"
 )
 
 var version = "0.1.0-dev"
 
-const usage = `Switchyard: one address for every model your machines are running.
+const usage = `Inferyard: one address for every model your machines are running.
 
-  switchyard gateway [--listen 127.0.0.1:4141] [--data DIR]
+  inferyard gateway [--listen 127.0.0.1:4141] [--data DIR]
       The address your tools connect to, and its web page.
 
-  switchyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]...
+  inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]...
       On each machine that runs models: finds them and offers them to the gateway.
 
-  switchyard scan [--server-key PORT=FILE]...
+  inferyard scan [--server-key PORT=FILE]...
       Shows which model servers are running on this machine, and changes nothing.
 
-  switchyard install gateway|agent [the same options]
+  inferyard install gateway|agent [the same options]
       Runs it in the background, now and whenever the machine starts. "uninstall" undoes it.
       "install --print" shows the service file and changes nothing.
 
-  switchyard version
+  inferyard version
 `
 
 func main() {
@@ -66,7 +66,7 @@ func main() {
 	case "uninstall":
 		err = uninstall(ctx, os.Args[2:])
 	case "version", "--version", "-v":
-		fmt.Println("switchyard", version)
+		fmt.Println("inferyard", version)
 	case "help", "--help", "-h":
 		fmt.Print(usage)
 	default:
@@ -74,20 +74,20 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "switchyard:", err)
+		fmt.Fprintln(os.Stderr, "inferyard:", err)
 		os.Exit(1)
 	}
 }
 
 func dataDir(kind string) string {
-	if d := os.Getenv("SWITCHYARD_DATA"); d != "" {
+	if d := os.Getenv("INFERYARD_DATA"); d != "" {
 		return filepath.Join(d, kind)
 	}
 	base, err := os.UserHomeDir()
 	if err != nil {
 		base = "."
 	}
-	return filepath.Join(base, ".switchyard", kind)
+	return filepath.Join(base, ".inferyard", kind)
 }
 
 type gatewayFlags struct{ listen, dir string }
@@ -129,7 +129,7 @@ func runGateway(ctx context.Context, args []string) error {
 	if host, port, _ := net.SplitHostPort(at); host == "::" || host == "0.0.0.0" {
 		at = "127.0.0.1:" + port
 	}
-	fmt.Printf("Switchyard is at http://%s\n%s", at, shown(fresh))
+	fmt.Printf("Inferyard is at http://%s\n%s", at, shown(fresh))
 	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -190,8 +190,8 @@ func runAgent(ctx context.Context, args []string) error {
 // agentOptions reads the agent's flags and the key files they name.
 func agentOptions(args []string) (o agent.Options, dataDirectory string, err error) {
 	f := flag.NewFlagSet("agent", flag.ExitOnError)
-	to := f.String("gateway", os.Getenv("SWITCHYARD_GATEWAY"), "the gateway's address")
-	tokenFile := f.String("token-file", "", "file holding the gateway's join key (or set SWITCHYARD_JOIN)")
+	to := f.String("gateway", os.Getenv("INFERYARD_GATEWAY"), "the gateway's address")
+	tokenFile := f.String("token-file", "", "file holding the gateway's join key (or set INFERYARD_JOIN)")
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
 	name := f.String("name", host, "what this machine is called")
@@ -204,7 +204,7 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return o, "", errors.New("--gateway needs the gateway's address, such as http://10.0.0.5:4141")
 	}
-	token := os.Getenv("SWITCHYARD_JOIN")
+	token := os.Getenv("INFERYARD_JOIN")
 	if *tokenFile != "" {
 		if token, err = readKey(*tokenFile); err != nil {
 			return o, "", err

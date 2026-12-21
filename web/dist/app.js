@@ -1,4 +1,4 @@
-// Switchyard's pages. No framework and no build step: this file is what runs.
+// Inferyard's pages. No framework and no build step: this file is what runs.
 const $ = (id) => document.getElementById(id)
 const main = $('main'), dialog = $('dialog')
 const state = { machines: null, every: [], aliases: [], usage: null, hours: 24, keys: null, tool: 'Claude Code', name: '', secret: '', join: '' }
@@ -221,8 +221,8 @@ function edit(a) {
 function joining() {
   const token = state.join || 'YOUR_JOIN_KEY'
   return h('ol.steps',
-    h('li', h('b', 'Put switchyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
-    h('li', h('b', 'Save the join key there, then start the agent.'), code(`echo '${token}' > ~/.switchyard-join && chmod 600 ~/.switchyard-join\nswitchyard agent --gateway ${location.origin} --token-file ~/.switchyard-join`),
+    h('li', h('b', 'Put inferyard on the machine that runs models.'), h('p.soft', 'It is one file, for Linux or a Mac.')),
+    h('li', h('b', 'Save the join key there, then start the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\ninferyard agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
       !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'The key was shown when the gateway first started. A new one replaces it, and machines using the old one must be given the new one.'))),
     /^(127\.|localhost)/.test(location.hostname) && h('li.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.'))
 }
@@ -236,11 +236,11 @@ async function newJoin() {
 }
 let confirmed = false
 
-const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Switchyard finds the model servers already running there. It never starts, stops or changes them.'), joining())
+const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Inferyard finds the model servers already running there. It never starts, stops or changes them.'), joining())
 
 function machines() {
   if (!state.machines.length) return welcome()
-  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the switchyard agent, which finds its model servers and passes requests to them.'))),
+  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the inferyard agent, which finds its model servers and passes requests to them.'))),
     state.machines.map((m) => h('.row', h('div', h('b', m.name), h('span.small.soft', { style: { display: 'block' } }, [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB', 'agent ' + m.version].filter(Boolean).join(', '))),
       h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : 'No model servers are running.'),
       m.online ? status('ready', 'Online') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
@@ -254,7 +254,7 @@ function usage() {
   if (!u) { loadUsage(); return h('p.soft', 'Reading the log…') }
   const sum = (k) => u.models.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
   const pick = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; loadUsage() } }, t)))
-  const page = h('div', h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Switchyard keeps the counts, and never what was said.')), pick))
+  const page = h('div', h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), pick))
   if (!u.requests) { page.append(h('p.soft', 'No requests in this period.')); return page }
   page.append(h('dl.figures', [['Requests', count(u.requests), sum('failed') ? `${count(sum('failed'))} failed` : 'none failed'], ['Tokens read', count(input), input ? `${Math.round(cached / input * 100)}% came from a prompt cache` : ''], ['Tokens written', count(sum('out')), '']].map(([t, n, more]) => h('div', h('dt', t), h('dd', n, more && h('small', more))))))
   page.append(h('section', h('h2', 'By model'), h('.key', { style: { 'margin-top': '8px' } }, h('span', h('i.kept'), 'Read from a cache'), h('span', h('i'), 'Read fresh and written')),
@@ -276,8 +276,8 @@ async function loadUsage() { state.usage = await api('GET', '/usage?hours=' + st
 
 const tools = {
   'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} ANTHROPIC_AUTH_TOKEN=${k} \\\n  ANTHROPIC_MODEL=${m} ANTHROPIC_DEFAULT_HAIKU_MODEL=${m} claude`]],
-  opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { switchyard: { npm: '@ai-sdk/openai-compatible', name: 'Switchyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
-  Codex: (u, k, m, ctx) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "switchyard"${ctx ? `\nmodel_context_window = ${ctx}` : ''}\n\n[model_providers.switchyard]\nname = "Switchyard"\nbase_url = "${u}/v1"\nenv_key = "SWITCHYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `SWITCHYARD_KEY=${k} codex`]],
+  opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { inferyard: { npm: '@ai-sdk/openai-compatible', name: 'Inferyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
+  Codex: (u, k, m, ctx) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "inferyard"${ctx ? `\nmodel_context_window = ${ctx}` : ''}\n\n[model_providers.inferyard]\nname = "Inferyard"\nbase_url = "${u}/v1"\nenv_key = "INFERYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `INFERYARD_KEY=${k} codex`]],
   Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
   curl: (u, k, m) => [['OpenAI’s format', `curl ${u}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -d '{"model": "${m}", "messages": [{"role": "user", "content": "Hello"}]}'`], ['Claude’s format', `curl ${u}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -d '{"model": "${m}", "max_tokens": 200, "messages": [{"role": "user", "content": "Hello"}]}'`]],
   'Anything else': (u, k, m) => [['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Key', k], ['Model', m]],
@@ -319,7 +319,7 @@ function door() {
   main.replaceChildren(h('form.door', { onsubmit: async (e) => {
     e.preventDefault()
     try { await api('POST', '/session', { key: $('admin').value }); start() } catch (x) { err.textContent = x.message }
-  } }, h('h1', 'Switchyard'), h('p.soft', 'One address for every model your machines are running.'), h('label', 'Admin key', h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('div', h('button.main', { type: 'submit' }, 'Sign in')),
+  } }, h('h1', 'Inferyard'), h('p.soft', 'One address for every model your machines are running.'), h('label', 'Admin key', h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('div', h('button.main', { type: 'submit' }, 'Sign in')),
   h('p.small.soft', 'It was shown in the terminal when the gateway first started.')))
 }
 

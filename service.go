@@ -23,20 +23,20 @@ type service struct {
 	root bool
 }
 
-func (s service) label() string { return "dev.switchyard." + s.kind }
+func (s service) label() string { return "dev.inferyard." + s.kind }
 
 func (s service) path() string {
 	switch {
 	case runtime.GOOS == "darwin":
 		return filepath.Join(s.home, "Library", "LaunchAgents", s.label()+".plist")
 	case s.root:
-		return "/etc/systemd/system/switchyard-" + s.kind + ".service"
+		return "/etc/systemd/system/inferyard-" + s.kind + ".service"
 	default:
-		return filepath.Join(s.home, ".config", "systemd", "user", "switchyard-"+s.kind+".service")
+		return filepath.Join(s.home, ".config", "systemd", "user", "inferyard-"+s.kind+".service")
 	}
 }
 
-func (s service) log() string { return filepath.Join(s.home, ".switchyard", s.kind+".log") }
+func (s service) log() string { return filepath.Join(s.home, ".inferyard", s.kind+".log") }
 
 func (s service) plist() string {
 	text := func(v string) string {
@@ -83,7 +83,7 @@ func (s service) unit() string {
 		wanted = "multi-user.target"
 	}
 	return `[Unit]
-Description=Switchyard ` + s.kind + `
+Description=Inferyard ` + s.kind + `
 After=network-online.target
 Wants=network-online.target
 
@@ -140,8 +140,8 @@ func install(ctx context.Context, args []string) error {
 		if _, _, err := agentOptions(s.args); err != nil {
 			return err
 		}
-		if os.Getenv("SWITCHYARD_JOIN") != "" && !strings.Contains(strings.Join(s.args, " "), "-token-file") {
-			return errors.New("a service doesn't see SWITCHYARD_JOIN: give the join key with --token-file")
+		if os.Getenv("INFERYARD_JOIN") != "" && !strings.Contains(strings.Join(s.args, " "), "-token-file") {
+			return errors.New("a service doesn't see INFERYARD_JOIN: give the join key with --token-file")
 		}
 	} else if fresh, err := firstStart(s.args); err != nil {
 		return err
@@ -166,7 +166,7 @@ func install(ctx context.Context, args []string) error {
 		if s.root {
 			user = ""
 		}
-		fmt.Printf("  Log      journalctl%s -u switchyard-%s\n", user, kind)
+		fmt.Printf("  Log      journalctl%s -u inferyard-%s\n", user, kind)
 		if !s.root {
 			fmt.Println("\nTo keep it running while you are signed out: sudo loginctl enable-linger $USER")
 		}
@@ -210,10 +210,10 @@ func (s service) start(ctx context.Context) error {
 		if err := s.systemctl(ctx, "daemon-reload"); err != nil {
 			return err
 		}
-		if err := s.systemctl(ctx, "enable", "switchyard-"+s.kind); err != nil {
+		if err := s.systemctl(ctx, "enable", "inferyard-"+s.kind); err != nil {
 			return err
 		}
-		return s.systemctl(ctx, "restart", "switchyard-"+s.kind)
+		return s.systemctl(ctx, "restart", "inferyard-"+s.kind)
 	}
 	s.stop(ctx)
 	var err error
@@ -228,7 +228,7 @@ func (s service) start(ctx context.Context) error {
 
 func (s service) stop(ctx context.Context) {
 	if runtime.GOOS == "linux" {
-		s.systemctl(ctx, "disable", "--now", "switchyard-"+s.kind)
+		s.systemctl(ctx, "disable", "--now", "inferyard-"+s.kind)
 	} else {
 		run(ctx, "launchctl", "bootout", s.domain()+"/"+s.label())
 	}

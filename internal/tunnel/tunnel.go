@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const protocol = "switchyard-tunnel/1"
+const protocol = "inferyard-tunnel/1"
 
 // Pool is the gateway's side: the spare connections of one machine.
 type Pool struct {
@@ -69,7 +69,7 @@ func (p *Pool) Transport() *http.Transport {
 // Accept turns an agent's request into a spare connection of its pool.
 func (p *Pool) Accept(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Upgrade") != protocol {
-		http.Error(w, "this address is for a switchyard agent", http.StatusUpgradeRequired)
+		http.Error(w, "this address is for an Inferyard agent", http.StatusUpgradeRequired)
 		return
 	}
 	conn, _, err := http.NewResponseController(w).Hijack()

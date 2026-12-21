@@ -21,9 +21,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"switchyard/internal/agent"
-	"switchyard/internal/detect"
-	"switchyard/internal/gateway"
+	"inferyard/internal/agent"
+	"inferyard/internal/detect"
+	"inferyard/internal/gateway"
 )
 
 type pretend struct {
@@ -37,7 +37,7 @@ func main() {
 	if len(os.Args) > 1 {
 		at = os.Args[1]
 	}
-	dir, err := os.MkdirTemp("", "switchyard-demo")
+	dir, err := os.MkdirTemp("", "inferyard-demo")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -115,8 +115,8 @@ func main() {
 		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"conversation %d"}]}`, name, i)
 		req, _ := http.NewRequest("POST", home+"/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+made.Secret)
-		req.Header.Set("X-Switchyard-Run", "directive-"+strconv.Itoa(41+i%3))
-		req.Header.Set("X-Switchyard-Task", "card-"+strconv.Itoa(100+i%7))
+		req.Header.Set("X-Inferyard-Run", "directive-"+strconv.Itoa(41+i%3))
+		req.Header.Set("X-Inferyard-Task", "card-"+strconv.Itoa(100+i%7))
 		if res, err := http.DefaultClient.Do(req); err == nil {
 			io.Copy(io.Discard, res.Body)
 			res.Body.Close()

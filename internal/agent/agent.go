@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"switchyard/internal/detect"
-	"switchyard/internal/tunnel"
+	"inferyard/internal/detect"
+	"inferyard/internal/tunnel"
 )
 
 // Report is what a machine says of itself.
@@ -350,7 +350,7 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if to == nil {
-		w.Header().Set("X-Switchyard-Down", "1")
+		w.Header().Set("X-Inferyard-Down", "1")
 		http.Error(w, "that server is no longer running", http.StatusBadGateway)
 		return
 	}
@@ -370,7 +370,7 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if r.Context().Err() == nil {
 				a.forget(n) // look again before offering it once more
 			}
-			w.Header().Set("X-Switchyard-Down", "1")
+			w.Header().Set("X-Inferyard-Down", "1")
 			http.Error(w, "the server on this machine didn't answer", http.StatusBadGateway)
 		},
 	}

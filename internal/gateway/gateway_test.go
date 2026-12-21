@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"switchyard/internal/agent"
-	"switchyard/internal/detect"
+	"inferyard/internal/agent"
+	"inferyard/internal/detect"
 )
 
 type yard struct {
@@ -124,7 +124,7 @@ func TestAskInBothAPIs(t *testing.T) {
 	y.g.store.SetAlias(Alias{Name: "coding", Targets: []string{"real-model"}})
 	y.g.store.SetAlias(Alias{Name: "claude-*", Targets: []string{"real-model"}})
 
-	res, got := y.post("/v1/chat/completions", `{"model":"coding","stream":true,"messages":[{"role":"user","content":"a <b> & c"}]}`, "X-Switchyard-Run", "r1", "X-Switchyard-Task", "t1")
+	res, got := y.post("/v1/chat/completions", `{"model":"coding","stream":true,"messages":[{"role":"user","content":"a <b> & c"}]}`, "X-Inferyard-Run", "r1", "X-Inferyard-Task", "t1")
 	if res.StatusCode != 200 || !strings.Contains(got, "Hello") || !strings.HasSuffix(got, "data: [DONE]\n\n") {
 		t.Fatalf("%d %q", res.StatusCode, got)
 	}
@@ -153,7 +153,7 @@ func TestStrangersAndStrangeNames(t *testing.T) {
 	y := newYard(t)
 	y.engine("mac", []string{"m"}, 1, func(w http.ResponseWriter, r *http.Request) {})
 	good := y.key
-	y.key = "sy_wrong"
+	y.key = "iy_wrong"
 	if res, got := y.post("/v1/messages", `{"model":"m"}`); res.StatusCode != 401 || !strings.Contains(got, "authentication_error") {
 		t.Errorf("%d %s", res.StatusCode, got)
 	}
@@ -180,7 +180,7 @@ func TestTheNextOneAnswersWhenTheFirstCant(t *testing.T) {
 	y.g.store.SetAlias(Alias{Name: "coding", Targets: []string{"big", "small"}})
 	ask := `{"model":"coding","stream":true,"messages":[{"role":"user","content":"x"}]}`
 	for _, when := range []string{"it fails", "it is gone"} {
-		if res, got := y.post("/v1/chat/completions", ask); res.StatusCode != 200 || !strings.Contains(got, "Hello") || res.Header.Get("X-Switchyard-Machine") != "b" {
+		if res, got := y.post("/v1/chat/completions", ask); res.StatusCode != 200 || !strings.Contains(got, "Hello") || res.Header.Get("X-Inferyard-Machine") != "b" {
 			t.Errorf("when %s: %d %s", when, res.StatusCode, got)
 		}
 		first.CloseClientConnections()
@@ -205,7 +205,7 @@ func TestSpillAndStay(t *testing.T) {
 	y.engine("b", []string{"m"}, 1, answer)
 	say := func(text string) string {
 		res, _ := y.post("/v1/chat/completions", `{"model":"m","stream":true,"messages":[{"role":"user","content":"`+text+`"}]}`)
-		return res.Header.Get("X-Switchyard-Machine")
+		return res.Header.Get("X-Inferyard-Machine")
 	}
 	home := say("hello")
 	for range 5 {
@@ -342,14 +342,14 @@ func TestNotTheseModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ask = `{"model":"coding","stream":true,"messages":[{"role":"user","content":"check it"}]}`
-	if res, _ := y.post("/v1/chat/completions", ask); res.Header.Get("X-Switchyard-Model") != "Big-1-4bit" {
-		t.Error("first choice:", res.Header.Get("X-Switchyard-Model"))
+	if res, _ := y.post("/v1/chat/completions", ask); res.Header.Get("X-Inferyard-Model") != "Big-1-4bit" {
+		t.Error("first choice:", res.Header.Get("X-Inferyard-Model"))
 	}
-	if res, _ := y.post("/v1/chat/completions", ask, "X-Switchyard-Not", "org/big-1"); res.Header.Get("X-Switchyard-Model") != "Small-2" {
-		t.Error("without Big-1:", res.Header.Get("X-Switchyard-Model"))
+	if res, _ := y.post("/v1/chat/completions", ask, "X-Inferyard-Not", "org/big-1"); res.Header.Get("X-Inferyard-Model") != "Small-2" {
+		t.Error("without Big-1:", res.Header.Get("X-Inferyard-Model"))
 	}
-	res, text := y.post("/v1/chat/completions", ask, "X-Switchyard-Not", "Big-1, Small-2")
-	if res.StatusCode != 404 || !strings.Contains(text, "X-Switchyard-Not") {
+	res, text := y.post("/v1/chat/completions", ask, "X-Inferyard-Not", "Big-1, Small-2")
+	if res.StatusCode != 404 || !strings.Contains(text, "X-Inferyard-Not") {
 		t.Error("nothing is left, and it should say so:", res.StatusCode, text)
 	}
 }

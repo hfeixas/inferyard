@@ -71,7 +71,7 @@ func Open(dir string) (*Store, *Fresh, error) {
 	st := &Store{path: filepath.Join(dir, "gateway.json")}
 	data, err := os.ReadFile(st.path)
 	if errors.Is(err, os.ErrNotExist) {
-		fresh := &Fresh{newKey("sy_admin_"), newKey("sy_join_")}
+		fresh := &Fresh{newKey("iy_admin_"), newKey("iy_join_")}
 		st.s = state{Admin: hash(fresh.Admin), Join: hash(fresh.Join), Shared: map[string]bool{}}
 		return st, fresh, st.save()
 	}
@@ -118,7 +118,7 @@ func (st *Store) IsJoin(key string) bool {
 func (st *Store) NewJoin() (string, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	key := newKey("sy_join_")
+	key := newKey("iy_join_")
 	st.s.Join = hash(key)
 	return key, st.save()
 }
@@ -150,7 +150,7 @@ func (st *Store) AddKey(name string) (Key, string, error) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	secret := newKey("sy_")
+	secret := newKey("iy_")
 	k := Key{ID: newKey("")[:10], Name: name, Hash: hash(secret), Hint: secret[len(secret)-4:], Created: time.Now().UTC()}
 	st.s.Keys = append(st.s.Keys, k)
 	return k, secret, st.save()

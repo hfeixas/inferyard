@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"switchyard/internal/translate"
+	"inferyard/internal/translate"
 )
 
 // quietFor is how long a stream may say nothing before we tell the client we are still here. A large prompt can take
@@ -46,7 +46,7 @@ func (g *Gateway) refuse(w http.ResponseWriter, api string, status int, message 
 
 // tag is a client's own label for a request, kept short and plain.
 func tag(r *http.Request, name string) string {
-	v := strings.TrimSpace(r.Header.Get("X-Switchyard-" + name))
+	v := strings.TrimSpace(r.Header.Get("X-Inferyard-" + name))
 	return string([]rune(v)[:min(len([]rune(v)), 120)])
 }
 
@@ -83,7 +83,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			only := order[0].model.ID
 			order = slices.DeleteFunc(order, func(b backend) bool { return not[family(b.model.ID)] })
 			if len(order) == 0 {
-				g.refuse(w, api, 404, fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Switchyard-Not).", name, only))
+				g.refuse(w, api, 404, fmt.Sprintf("%q can only go to %s right now, and the request leaves that model out (X-Inferyard-Not).", name, only))
 				return
 			}
 		}
@@ -111,7 +111,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 // leftOut are the models a request wants none of: a second opinion shouldn't come from the model that had the first.
 func leftOut(r *http.Request) map[string]bool {
 	out := map[string]bool{}
-	for _, line := range r.Header.Values("X-Switchyard-Not") {
+	for _, line := range r.Header.Values("X-Inferyard-Not") {
 		for _, id := range strings.Split(line, ",") {
 			if id = strings.TrimSpace(id); id != "" {
 				out[family(id)] = true
@@ -204,8 +204,8 @@ func (x *exchange) commit(contentType string) {
 	h.Set("Content-Type", contentType)
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no") // nginx would hold a stream back
-	h.Set("X-Switchyard-Model", x.rec.Model)
-	h.Set("X-Switchyard-Machine", x.rec.Machine)
+	h.Set("X-Inferyard-Model", x.rec.Model)
+	h.Set("X-Inferyard-Machine", x.rec.Machine)
 	x.w.WriteHeader(200)
 }
 
@@ -362,7 +362,7 @@ func (x *exchange) try(b backend, last bool) bool {
 		if again := a.res.StatusCode == 429 || a.res.StatusCode >= 500; again && !last {
 			return false
 		}
-		if a.res.Header.Get("X-Switchyard-Down") != "" {
+		if a.res.Header.Get("X-Inferyard-Down") != "" {
 			text = []byte("The server for " + b.model.ID + " on " + b.name + " isn't answering.")
 		}
 		x.fail(a.res.StatusCode, text)

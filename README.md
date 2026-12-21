@@ -1,8 +1,8 @@
-# Switchyard
+# Inferyard
 
 One address for every model your machines are running.
 
-You start a model on one machine, stop it on another, and then every tool that used it has to be told. Switchyard ends
+You start a model on one machine, stop it on another, and then every tool that used it has to be told. Inferyard ends
 that. A small agent on each machine finds the model servers already running there. Your tools connect to one gateway, ask
 for a name like `coding`, and get whichever model you have pointed that name at.
 
@@ -36,27 +36,27 @@ It never starts, stops or changes a model server.
 Build it with Go 1.26. There is nothing else to install: no database, and no other packages.
 
 ```sh
-go build -o switchyard .
+go build -o inferyard .
 ```
 
 On the machine your tools will connect to:
 
 ```sh
-switchyard install gateway --listen 0.0.0.0:4141
+inferyard install gateway --listen 0.0.0.0:4141
 ```
 
 It prints an admin key, for the web page, and a join key, for machines. On each machine that runs models, including the
 gateway's own if it does, save the join key in a file and start the agent:
 
 ```sh
-switchyard install agent --gateway http://GATEWAY:4141 --token-file ~/.switchyard-join
+inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
 ```
 
 Then open the gateway's page. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
 Codex, Python and curl.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
-the terminal, or `install --print` to see the service file first. `switchyard scan` shows what is running on a machine and changes nothing.
+the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and changes nothing.
 
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
@@ -73,7 +73,7 @@ that adds HTTPS.
 | `DeepSeek-V4.1-Flash` | That model, on the least busy machine that has it |
 | `spark-01/DeepSeek-V4.1-Flash` | That model on that machine |
 
-Send `X-Switchyard-Not: MODEL, MODEL` to have any model but those, for a second opinion that isn't the first one again. The
+Send `X-Inferyard-Not: MODEL, MODEL` to have any model but those, for a second opinion that isn't the first one again. The
 same model under another name or quantisation counts as the same, as far as its name tells. When nothing else can answer,
 the request is refused and says so.
 
@@ -89,9 +89,9 @@ Any key made on the Connect page can read these, so another program can plan its
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent |
 
-Send `X-Switchyard-Run`, `X-Switchyard-Task` or `X-Switchyard-Agent` with a request to have it counted under them, and add
-`run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Switchyard-Model`
-and `X-Switchyard-Machine`.
+Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
+`run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`
+and `X-Inferyard-Machine`.
 
 ## Not yet
 

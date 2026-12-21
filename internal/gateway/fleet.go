@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"switchyard/internal/agent"
-	"switchyard/internal/detect"
-	"switchyard/internal/tunnel"
+	"inferyard/internal/agent"
+	"inferyard/internal/detect"
+	"inferyard/internal/tunnel"
 )
 
 // goneAfter is how long a machine may say nothing before its models are no longer offered.

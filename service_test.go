@@ -10,8 +10,8 @@ import (
 )
 
 func TestServiceFiles(t *testing.T) {
-	s := service{kind: "agent", exe: "/opt/my tools/switchyard", args: []string{"--gateway", "http://10.0.0.5:4141", "--name", `a "b" & <c> 100% $HOME`}, home: "/home/me"}
-	want := `ExecStart="/opt/my tools/switchyard" agent --gateway http://10.0.0.5:4141 --name "a \"b\" & <c> 100%% $$HOME"`
+	s := service{kind: "agent", exe: "/opt/my tools/inferyard", args: []string{"--gateway", "http://10.0.0.5:4141", "--name", `a "b" & <c> 100% $HOME`}, home: "/home/me"}
+	want := `ExecStart="/opt/my tools/inferyard" agent --gateway http://10.0.0.5:4141 --name "a \"b\" & <c> 100%% $$HOME"`
 	if !strings.Contains(s.unit(), want+"\n") {
 		t.Errorf("got\n%s\nwant\n%s", s.unit(), want)
 	}
@@ -29,8 +29,8 @@ func TestServiceFiles(t *testing.T) {
 
 func TestInstallSaysWhatIsMissing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("SWITCHYARD_JOIN", "")
-	t.Setenv("SWITCHYARD_GATEWAY", "")
+	t.Setenv("INFERYARD_JOIN", "")
+	t.Setenv("INFERYARD_GATEWAY", "")
 	for _, args := range [][]string{nil, {"door"}, {"agent"}, {"agent", "--gateway", "http://10.0.0.5:4141"}, {"agent", "--gateway", "http://10.0.0.5:4141", "--token-file", "/no/such/file"}} {
 		if err := install(t.Context(), args); err == nil {
 			t.Errorf("install %v: no complaint", args)
