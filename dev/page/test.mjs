@@ -77,6 +77,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
   }
   await page.addStyleTag({ content: 'body{font-family:Verdana,"DejaVu Sans",sans-serif!important}' }) // every system has its own font, and these are wide
+  await page.evaluate(() => { document.querySelector('#address code').textContent = 'a-machine-with-a-long-name.mesh.tools.example.com:4141' })
   for (const width of [390, 710, 850, 870, 970, 1090, 1280]) { // the bar at the top, on either side of where it changes
     await page.setViewportSize({ width, height: 800 }); await page.waitForTimeout(150)
     const tight = await page.evaluate(() => { const line = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth), wraps = document.querySelector('nav').offsetTop > 20, all = line(wraps ? '.brand, .side>button' : '.brand, nav a, .side>button'); return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent) })
@@ -226,7 +227,9 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   // Its limits, and what they stop.
   const secret = (await page.locator('.code pre').first().innerText()).match(/iy_[\w-]+/)[0]
   const ask = (model) => fetch(base + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + secret }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }] }) })
-  await to(/^Copy$/); await press('Enter'); await press('Escape'); await page.waitForSelector('dialog', { state: 'hidden' }); await opens('Limits for keyboard test')
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })) // as on a plain http address
+  await to(/^Copy$/); await press('Enter'); await page.waitForFunction(() => /Copied/.test(document.querySelector('#toast').innerText)); say(await focused() === 'Copy', 'keyboard: copying keeps your place, also where the browser has no clipboard', await focused())
+  await press('Escape'); await page.waitForSelector('dialog', { state: 'hidden' }); await opens('Limits for keyboard test')
   await page.locator('#tokens').focus(); await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('#tokens-err')?.textContent)
   say(/Write a number, such as 500K or 2M/.test(await page.locator('#tokens-err').innerText()) && await focused() === 'tokens', 'a limit that is no number is explained, and you are taken to it', await focused())
   await page.locator('#tokens').fill('1.5M'); await page.locator('#cloud').fill('0')

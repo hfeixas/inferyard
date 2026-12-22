@@ -81,8 +81,8 @@ export function toast(text, undo) {
 
 export async function copy(text) {
   try { await navigator.clipboard.writeText(text) } catch { // no clipboard on a plain http address
-    const t = h('textarea', { style: { position: 'fixed', opacity: 0 } }); t.value = text
-    ;(dialog.open ? dialog : document.body).append(t); t.select(); document.execCommand('copy'); t.remove()
+    const t = h('textarea', { style: { position: 'fixed', opacity: 0 } }), was = document.activeElement; t.value = text
+    ;(dialog.open ? dialog : document.body).append(t); t.select(); document.execCommand('copy'); t.remove(); was?.focus({ preventScroll: true })
   }
   toast('Copied')
 }
