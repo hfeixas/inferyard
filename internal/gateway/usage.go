@@ -36,7 +36,8 @@ type Record struct {
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Why     string    `json:"why,omitempty"`   // what auto took the request for
 	Error   string    `json:"error,omitempty"`
-	Limit   string    `json:"limit,omitempty"` // the limit of its key that turned it away
+	Limit   string    `json:"limit,omitempty"` // the limit that turned it away
+	By      string    `json:"by,omitempty"`    // whose limit that was, by its scope
 	About   int       `json:"about,omitempty"` // tokens it must have used that no server counted, as when the client left early
 	Cloud   int       `json:"cloud,omitempty"` // of all its tokens, those at a cloud
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
@@ -206,6 +207,49 @@ func totals(all []Record, by func(Record) string) []Total {
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Requests > out[j].Requests })
+	return out
+}
+
+// Stretch is what one stretch of time used.
+type Stretch struct {
+	At       time.Time `json:"at"`
+	Requests int       `json:"requests"`
+	Failed   int       `json:"failed"`
+	Cached   int       `json:"cached"`
+	Fresh    int       `json:"fresh"` // read, and not from a cache
+	Out      int       `json:"out"`
+}
+
+// overTime cuts the hours before now into stretches that begin on the clock's own marks where the gateway runs.
+func overTime(all []Record, hours int, now time.Time) []Stretch {
+	step := 24 * time.Hour
+	switch {
+	case hours <= 1:
+		step = 2 * time.Minute
+	case hours <= 24:
+		step = 30 * time.Minute
+	case hours <= 168:
+		step = 3 * time.Hour
+	}
+	_, east := now.Zone()
+	zone := time.Duration(east) * time.Second
+	last := now.Add(zone).Truncate(step).Add(-zone)
+	n := int(time.Duration(hours) * time.Hour / step)
+	out := make([]Stretch, n+1)
+	for i := range out {
+		out[i].At = last.Add(time.Duration(i-n) * step).UTC()
+	}
+	for _, r := range all {
+		i := int(r.At.Sub(out[0].At) / step)
+		if i < 0 || i > n || r.At.Before(out[0].At) {
+			continue
+		}
+		s := &out[i]
+		if s.Requests++; r.Status != 200 || r.Error != "" {
+			s.Failed++
+		}
+		s.Cached, s.Fresh, s.Out = s.Cached+r.Cached, s.Fresh+r.In-r.Cached, s.Out+r.Out
+	}
 	return out
 }
 

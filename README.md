@@ -30,6 +30,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   no port is opened on its machine. A server's own API key stays on its machine as well.
 - **Made for coding agents.** A conversation goes back to the server that has it cached. A request can sit in a queue or
   read a long prompt for as long as it needs, because the gateway keeps the connection alive.
+- **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
+  everything together, each tool, each machine and each model. Set them beside what is really used.
 - **Counts, and doesn't listen.** Tokens, cache use and speed are kept for each request. What was said is not.
 - **Notices when a model stops answering.** One that fails, or takes a request and then says nothing for far longer than
   its prompt should need, is left alone, and requests go to the next choice. It is tested, never while it is busy, and
@@ -144,29 +146,44 @@ inferyard install gateway --listen 0.0.0.0:4141 --cert yard.crt --cert-key yard.
 Other machines must then use https. The files are read again when they change, so a renewed certificate needs no restart.
 
 **To cut a machine off**, remove it on the Machines page. That ends its key and the join key, and every other machine stays.
-**If a tool's key gets out**, remove it on the Connect page. **If the admin key does**, or a browser you signed in is lost,
-the same page signs out every other browser and makes a new admin key.
+**If a tool's key gets out**, remove it on the Tools page. **If the admin key does**, or a browser you signed in is lost,
+the menu at the top right signs out every other browser and makes a new admin key.
 
 The gateway stores only a hash of each key. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
 Keys that already work from there go on working. An agent passes on only requests to a model, and only to servers it found
 itself; the gateway can't use it to reach anything else on the machine.
 
-### Limits for a key
+## Limits
 
-Click **Limits** beside a key on the Connect page. Each is up to you, and holds from the next request:
+The Limits page shows what everything uses today: all of it together, each tool, each machine and each model. Click any
+figure to limit it. A limit holds from the next request, and none is set until you set one.
 
-| Limit | What happens when it is reached |
-|---|---|
-| Tokens a day | `429` until midnight, in the gateway's time zone. Tokens read from a cache are free |
-| Tokens a day at clouds | Clouds are left out, and `429` when nothing else can answer. `0` keeps the key away from clouds for good. Tokens from a cache count, because clouds charge for them |
-| Requests at once | It waits up to a second for a place, then `429` |
-| Last day | `401` from the day after |
-| What it may ask for | `403` for any other name. `claude-*` allows every name that starts so |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/limits-dark.png">
+  <img src="docs/limits-light.png" alt="The Limits page: what everything together, each tool and each machine has used today, beside its limit">
+</picture>
 
-Every refusal says which limit it was and when it ends, with `Retry-After` where that helps. A request that is running holds
-as many tokens as it could come to, so many at the same moment can't slip through together. The last one let in may still
-finish, so a day can end up to one request over. At clouds nothing is let in that could go over, judged by the
-length of the prompt and the longest answer it asks for. Counts survive a restart.
+| Limit | For | Counts |
+|---|---|---|
+| Tokens a day | Anything | Read and written, until midnight in the gateway's time zone. Those read from a cache are free |
+| Tokens a day at clouds | Everything, tools | The same, but cached ones count too, because clouds charge for them. `0` means never a cloud |
+| Requests at once | Anything | Those running now |
+| Requests a minute | Anything | Those begun in the last 60 seconds |
+| Models it may ask for | Tools | `claude-*` allows every name that starts so |
+| Last day | Tools | The key stops working after it |
+
+**Every tool** sets a limit for each tool that has none of its own. A tool can have a higher one, a lower one, or none.
+
+What happens when one is reached depends on whose it is:
+
+- **A tool's, or everything's:** the request waits up to a second for a place, then gets `429`, or `403` for a model or a
+  cloud it may never use. The answer says which limit it was and when to ask again, with `Retry-After`.
+- **A machine's or a model's:** the request goes to the next choice for its name. When there is none, it waits its turn for
+  a place, first come first served, with the connection kept alive. If the day's tokens are used up it gets `429`.
+
+A running request holds as many tokens as it could come to, so many at the same moment can't slip through together. The
+last one let in may still finish, so a day can end up to one request over. At clouds nothing is let in that could go
+over, judged by the length of the prompt and the longest answer it asks for. Counts survive a restart.
 
 ## Asking for a model
 
@@ -185,19 +202,23 @@ If a server fails before it has begun to answer, the next one is tried. Once an 
 
 ## For other programs
 
-Any key made on the Connect page can read these, so another program can plan its work around what is running:
+Any tool's key can read these, so another program can plan its work around what is running:
 
 | Address | What it gives |
 |---|---|
 | `GET /api/fleet` | Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
-| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, and what is left of the key's own limits |
+| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`
 and `X-Inferyard-Machine`.
 An answer to `auto` also has `X-Inferyard-Why`, such as `code: it brings a coding tool, Bash`. To say the kind of work yourself,
 ask for `auto:code`, `auto:reasoning`, `auto:vision`, `auto:quick` or `auto:chat`.
+
+With the admin key, `GET /api/limits` gives everything that can have limits and what it uses, and `PUT /api/limits` sets
+them: `{"id": "machine spark-01", "tokens": 25000000, "atOnce": 4}`. The id is `all`, `each`, `machine NAME` or
+`model NAME`, as the first address gives it. What you leave out has no limit. Tools have theirs at `PUT /api/keys/ID`.
 
 ## Not yet
 

@@ -88,22 +88,25 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.ledger.add(rec)
 			g.events.say("request", rec)
 		}
-		limited := func(stop *refusal) {
-			stop.headers(w.Header())
-			g.refuseAs(w, api, stop.status, map[bool]string{true: "insufficient_quota"}[stop.quota], stop.message)
-			rec.Status, rec.Error, rec.Limit = stop.status, stop.short, stop.kind
-			if g.gate.tell(client.ID, stop.kind) {
+		turned := func(stop *refusal) { // away by a limit
+			rec.Status, rec.Error, rec.Limit, rec.By = stop.status, stop.short, stop.kind, stop.on
+			if g.gate.tell(client.ID, stop) {
 				g.ledger.add(rec)
 				g.events.say("request", rec)
 			}
 		}
+		limited := func(stop *refusal) {
+			stop.headers(w.Header())
+			g.refuseAs(w, api, stop.status, stop.code(), stop.message)
+			turned(stop)
+		}
 		if !client.may(name, g.fleet.backends()) {
-			limited(&refusal{status: 403, kind: "models", short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
+			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return
 		}
 		needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
-		pass, stop := g.gate.enter(client, needs, r.Context().Done())
-		if stop != nil {
+		pass := g.gate.queue(g.store.asker(client), needs)
+		if stop := pass.wait(g.gate.wait, r.Context().Done()); stop != nil {
 			limited(stop)
 			return
 		}
@@ -137,7 +140,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 		}
 		var without []Step
 		if i := slices.IndexFunc(order, backend.cloud); i >= 0 {
-			if stop := pass.cloud(name); stop != nil {
+			if stop := pass.cloud(name, needs); stop != nil {
 				without = []Step{{Model: order[i].model.ID, Machine: order[i].name, What: "was left out. " + stop.short}}
 				if order = slices.DeleteFunc(order, backend.cloud); len(order) == 0 {
 					limited(stop)
@@ -153,7 +156,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			}
 			return
 		}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, limited: client.any(), started: time.Now()}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
 		if alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
 		}
@@ -162,7 +165,11 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.fleet.settle(conversation, key)
 		}
 		rec.Ms = int(time.Since(x.started).Milliseconds())
-		x.tally(needs)
+		if x.stop != nil {
+			turned(x.stop)
+			return
+		}
+		x.tally()
 		g.ledger.add(rec)
 		g.events.say("request", rec)
 	}
@@ -267,17 +274,20 @@ type exchange struct {
 	started   time.Time
 	committed bool // the client has been told 200
 
-	limited bool // its key has limits, so tokens no server counted must be guessed
-	atCloud bool // the server it is with, or was last, is a cloud
-	pieces  int  // of an answer that carried something
-	beside  int  // clouds that were asked as well, and stopped when another answered
+	pass    *hold       // its place among what its key has running
+	needs   func() need // what it asks of a model
+	stop    *refusal    // the limit that kept it from every server
+	counted bool        // someone has limits, so tokens no server counted must be guessed
+	atCloud bool        // the server it is with, or was last, is a cloud
+	pieces  int         // of an answer that carried something
+	beside  int         // clouds that were asked as well, and stopped when another answered
 }
 
 // tally works out what a request cost beyond what the servers said. A client that leaves early, or a server that doesn't
 // count, must not make tokens free.
-func (x *exchange) tally(n func() need) {
-	r := x.rec
-	if x.limited && (r.Status == 200 && r.In+r.Out == 0 || r.Status == 499 || (r.Status == 502 && x.pieces > 0)) {
+func (x *exchange) tally() {
+	r, n := x.rec, x.needs
+	if x.counted && (r.Status == 200 && r.In+r.Out == 0 || r.Status == 499 || (r.Status == 502 && x.pieces > 0)) {
 		if r.In == 0 {
 			r.About = n().prompt
 		}
@@ -295,7 +305,7 @@ func (x *exchange) tally(n func() need) {
 // drop stops servers whose answers aren't wanted any more.
 func (x *exchange) drop(open []*attempt) {
 	for _, o := range open {
-		if o.stop(); o.b.cloud() {
+		if o.quit(); o.b.cloud() && !o.waits {
 			x.beside++
 		}
 	}
@@ -415,6 +425,9 @@ type attempt struct {
 	patience  time.Duration
 	odd       bool // silent for longer than its prompt should take
 	stop      func()
+	hold      *hold
+	waits     bool     // for its turn there, before it is sent
+	limit     *refusal // that it, or its machine, has reached for today
 
 	status int
 	header http.Header
@@ -423,8 +436,12 @@ type attempt struct {
 	err    error
 }
 
-// open asks a server and hands the attempt to arrived once it has begun to answer, or failed to.
-func (x *exchange) open(b backend, nth int, arrived chan<- *attempt) (*attempt, error) {
+// quit ends an attempt whose answer isn't wanted, or never came, and gives back its place.
+func (a *attempt) quit() { a.stop(); a.hold.drop() }
+
+// open asks a server and hands the attempt to arrived once it has begun to answer, or failed to. When limits make it wait
+// for its turn there, sent is told once it has gone.
+func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*attempt, error) {
 	a := &attempt{b: b, nth: nth, native: x.native(b), began: time.Now(), patience: x.g.patienceFor(b, len(x.body))}
 	body, err := x.with(a)
 	if err != nil {
@@ -444,7 +461,19 @@ func (x *exchange) open(b backend, nth int, arrived chan<- *attempt) (*attempt, 
 	}
 	x.g.fleet.fly(b.place, 1)
 	a.stop = sync.OnceFunc(func() { cancel(); x.g.fleet.fly(b.place, -1) })
+	a.hold = x.g.gate.queue(server(x.g.store.Limits(), b), x.needs)
+	x.pass.also = append(x.pass.also, a.hold)
+	waits := a.hold.waiting()
+	a.waits = waits
 	go func() {
+		if stop := a.hold.wait(-1, ctx.Done()); stop != nil {
+			a.limit = stop
+			arrived <- a
+			return
+		}
+		if waits {
+			sent <- a
+		}
 		a.receive(b.transport.RoundTrip(req))
 		arrived <- a
 	}()
@@ -488,6 +517,8 @@ func (a *attempt) receive(res *http.Response, err error) {
 // verdict is what an answer says of the server: whether another may be asked instead, and what to hold against this one.
 func (a *attempt) verdict() (again bool, fault string, sure bool) {
 	switch {
+	case a.limit != nil:
+		return true, "", false
 	case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
 		return true, "It stopped answering.", true
 	case a.status == 200:
@@ -505,7 +536,7 @@ func (a *attempt) verdict() (again bool, fault string, sure bool) {
 // run asks the servers in order until one answers, and returns which one did, if all went well. A server
 // that is silent for oddly long is not given up on: the next is asked beside it, and the first to answer is used.
 func (x *exchange) run(order []backend) string {
-	arrived := make(chan *attempt, len(order))
+	arrived, sent := make(chan *attempt, len(order)), make(chan *attempt, len(order))
 	var open []*attempt
 	defer func() {
 		for _, a := range open {
@@ -515,7 +546,7 @@ func (x *exchange) run(order []backend) string {
 	next := 0
 	ask := func() bool { // the next server; false when the exchange is over instead
 		b := order[next]
-		a, err := x.open(b, next, arrived)
+		a, err := x.open(b, next, sent, arrived)
 		if err != nil {
 			said := "The request could not be read."
 			if errors.Is(err, translate.ErrKept) {
@@ -543,8 +574,15 @@ func (x *exchange) run(order []backend) string {
 			return ""
 		case <-quiet.C:
 			x.stillHere()
+		case a := <-sent:
+			x.step(a, "could take no more at once by its limits, so it waited its turn")
+			a.waits, a.began = false, time.Now()
+			x.about(a)
 		case <-look.C:
 			a := open[len(open)-1]
+			if a.waits {
+				continue
+			}
 			if !a.odd && x.g.health.silence(a.b.place, a.began) > a.patience {
 				a.odd = true
 				x.g.rest(a.b, fmt.Sprintf("It took a request and has said nothing for %s.", plainly(time.Since(a.began))), true)
@@ -563,7 +601,7 @@ func (x *exchange) run(order []backend) string {
 			}
 			x.about(a)
 			again, fault, sure := a.verdict()
-			if a.err == nil && !sure {
+			if a.err == nil && a.limit == nil && !sure {
 				x.g.health.hear(a.b.place)
 			}
 			switch {
@@ -580,6 +618,8 @@ func (x *exchange) run(order []backend) string {
 				return x.answer(a)
 			}
 			switch {
+			case a.limit != nil:
+				x.step(a, "was passed over. "+a.limit.short)
 			case a.status == 429 || a.status == 503:
 				x.step(a, "said it is too busy")
 			case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
@@ -587,7 +627,7 @@ func (x *exchange) run(order []backend) string {
 			default:
 				x.step(a, fmt.Sprintf("answered with an error, %d", a.status))
 			}
-			a.stop()
+			a.quit()
 			open = slices.DeleteFunc(open, func(o *attempt) bool { return o == a })
 			if len(open) > 0 {
 				continue
@@ -599,6 +639,12 @@ func (x *exchange) run(order []backend) string {
 				continue
 			}
 			switch {
+			case a.limit != nil:
+				said, _ := json.Marshal(map[string]any{"error": map[string]string{"message": a.limit.message, "code": a.limit.code()}})
+				if x.stop = a.limit; !x.committed {
+					a.limit.headers(x.w.Header())
+				}
+				x.fail(a.limit.status, said)
 			case a.header.Get("X-Inferyard-Down") != "":
 				x.fail(502, []byte("The server for "+a.b.model.ID+" on "+a.b.name+" isn't answering."))
 			case a.err != nil:
@@ -745,7 +791,7 @@ func (x *exchange) pour(a *attempt) {
 			if data, is := bytes.CutPrefix(bytes.TrimRight(p.line, "\r\n"), []byte("data:")); is {
 				data = bytes.TrimSpace(data)
 				m.read(data)
-				if (x.rec.FirstMs == 0 || x.limited) && says.Match(data) {
+				if (x.rec.FirstMs == 0 || x.counted) && says.Match(data) {
 					if x.pieces++; x.rec.FirstMs == 0 {
 						x.rec.FirstMs = max(1, int(time.Since(x.started).Milliseconds()))
 					}

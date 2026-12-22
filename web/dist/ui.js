@@ -1,0 +1,150 @@
+// What every page is made of. No framework and no build step: these files are what runs.
+export const $ = (id) => document.getElementById(id)
+export const dialog = $('dialog')
+export const state = { machines: null, every: [], aliases: [], auto: [], board: null, usage: null, hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+/** Set by app.js: render draws the page again, load asks the gateway for news first. */
+export const page = { render() {}, async load() {}, door() {} }
+
+/** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
+export function h(tag, props, ...kids) {
+  const [name, ...classes] = tag.split('.')
+  const el = document.createElement(name || 'div')
+  if (classes.length) el.className = classes.join(' ')
+  if (props instanceof Node || typeof props !== 'object' || props === null || Array.isArray(props)) { kids.unshift(props); props = {} }
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) { el[k] = v; (el.does ||= []).push(k) } // a property, so that settle can hand it on
+    else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x)
+    else if (v === true) el.setAttribute(k, '')
+    else if (v !== false && v !== undefined && v !== null) el.setAttribute(k, v)
+  }
+  el.append(...kids.flat(9).filter((x) => x !== null && x !== undefined && x !== false && x !== ''))
+  return el
+}
+
+const shapes = {
+  copy: 'M6 6V3.5A1.5 1.5 0 0 1 7.5 2h5A1.5 1.5 0 0 1 14 3.5v5a1.5 1.5 0 0 1-1.5 1.5H10M3.5 6h5A1.5 1.5 0 0 1 10 7.5v5A1.5 1.5 0 0 1 8.5 14h-5A1.5 1.5 0 0 1 2 12.5v-5A1.5 1.5 0 0 1 3.5 6z',
+  limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
+  plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', to: 'M3 8h10M9.5 4.5 13 8l-3.5 3.5', up: 'M8 13V3M4 7l4-4 4 4', down: 'M8 3v10M4 9l4 4 4-4',
+}
+export function icon(name) {
+  const box = document.createElement('template')
+  box.innerHTML = `<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${shapes[name]}"/></svg>` // fixed text only
+  return box.content.firstChild
+}
+
+const key = (n) => n.dataset?.key || ''
+
+/** Makes what is on the page look like what was just drawn, changing only what differs: focus, selection and scrolling stay. */
+export function settle(old, fresh) {
+  if (old.nodeType !== fresh.nodeType || old.nodeName !== fresh.nodeName || key(old) !== key(fresh)) return old.replaceWith(fresh)
+  if (old.nodeType === 3) { if (old.data !== fresh.data) old.data = fresh.data; return }
+  for (const { name } of [...old.attributes]) if (!fresh.hasAttribute(name) && !(name === 'open' && old.nodeName === 'DETAILS')) old.removeAttribute(name) // what you unfolded stays so
+  for (const { name, value } of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value)
+  for (const k of new Set([...(old.does || []), ...(fresh.does || [])])) old[k] = fresh[k]
+  old.does = fresh.does
+  if (old.nodeName === 'svg') { if (old.innerHTML !== fresh.innerHTML) old.innerHTML = fresh.innerHTML; return }
+  const have = [...old.childNodes].filter((n) => !n.classList?.contains('apart')), kept = new Map(have.filter(key).map((n) => [key(n), n]))
+  let at = 0
+  for (const want of [...fresh.childNodes]) {
+    let now = have[at]
+    const same = key(want) && kept.get(key(want))
+    if (same && same !== now) { old.insertBefore(same, now || null); have.splice(have.indexOf(same), 1); have.splice(at, 0, same); now = same }
+    if (now) settle(now, want)
+    else old.append(want)
+    at++
+  }
+  for (const n of have.slice(at)) n.remove()
+  if (old.nodeName === 'SELECT' && document.activeElement !== old) old.value = fresh.value
+}
+
+export async function api(method, path, body) {
+  const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) })
+  if (res.status === 401 && path !== '/session') { page.door(); throw new Error('signed out') }
+  if (!res.ok) throw new Error((await res.text()).trim() || 'That didn’t work.')
+  return res.status === 204 ? null : res.json()
+}
+
+let toastTimer
+export function toast(text) {
+  $('toast').textContent = text
+  $('toast').classList.add('on')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 2200)
+}
+
+export async function copy(text) {
+  try { await navigator.clipboard.writeText(text) } catch { // no clipboard on a plain http address
+    const t = h('textarea', { style: { position: 'fixed', opacity: 0 } }); t.value = text
+    ;(dialog.open ? dialog : document.body).append(t); t.select(); document.execCommand('copy'); t.remove()
+  }
+  toast('Copied')
+}
+export const code = (text) => h('.code', h('pre', text), h('button', { type: 'button', onclick: () => copy(text) }, 'Copy'))
+
+// Numbers and words ------------------------------------------------------------------------------------------------------
+
+export const count = (n) => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
+export const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
+export const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
+export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
+export const listed = (all, most = 3) => all.length > most ? `${all.slice(0, most).join(', ')} and ${all.length - most} more` : all.join(', ').replace(/, ([^,]*)$/, ' and $1')
+export const capital = (s) => s.replace(/^./, (c) => c.toUpperCase())
+export const date = (t) => new Date(t).toLocaleDateString([], { dateStyle: 'medium' })
+export const ago = (t) => { const n = (Date.now() - new Date(t)) / 1000; return n < 60 ? 'just now' : n < 3600 ? `${Math.floor(n / 60)} min ago` : n < 86400 ? `${Math.floor(n / 3600)} h ago` : n < 6e5 ? `${Math.floor(n / 86400)} d ago` : date(t) }
+export const engine = (s) => s.name + (s.version ? ' ' + s.version : '')
+
+const marks = {
+  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 1.5a5.5 5.5 0 1 0 .01 0M7 4.2v3l2 1.2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', spent: 'M7 3v5M7 11v0', off: 'M3 7h8', away: 'M3 7h8',
+}
+const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', off: 'Not offered', away: 'Offline' }
+export function status(kind, word = words[kind]) {
+  const s = h('span.state.' + kind)
+  s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
+  s.append(word)
+  return s
+}
+
+/** How much of a limit is used. */
+export const meter = (used, most) => h('span.meter' + (used >= most ? '.spent' : used >= most * 0.8 ? '.near' : ''), { 'aria-hidden': 'true' }, used > 0 && h('i', { style: { width: Math.min(100, used / most * 100) + '%' } }))
+
+// Side panels and questions ----------------------------------------------------------------------------------------------
+
+let drawn = null
+/** Opens a panel at the side. A live one is drawn again whenever the page is. */
+export function sheet(draw, { live = false, wide = false } = {}) {
+  dialog.className = 'sheet' + (wide ? ' wide' : '')
+  dialog.replaceChildren(draw())
+  drawn = live ? draw : null
+  if (!dialog.open) dialog.showModal()
+}
+export const redraw = () => { if (drawn && dialog.open) settle(dialog.firstChild, drawn()) }
+dialog.addEventListener('close', () => { drawn = null })
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close() }) // beside it
+
+/** A panel's parts: what it is, what is in it, and its buttons. With save it is a form. */
+export const pane = ({ title, sub, body, foot, save, flush }) => h((save ? 'form' : 'div') + '.pane', save ? { novalidate: true, onsubmit: (e) => { e.preventDefault(); save() } } : {},
+  h('header', h('div', h('h2', { id: 'says' }, title), sub && h('p', sub)), h('button.plain.only', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, icon('close'))),
+  h('.body' + (flush ? '.flush' : ''), body), foot && h('footer', foot))
+
+/** Asks before something that can't be taken back. */
+export function sure(title, text, yes, act, no) {
+  drawn = null
+  dialog.className = 'ask'
+  dialog.replaceChildren(h('form.stack', { method: 'dialog' }, h('h2', { id: 'says' }, title), [text].flat().map((t, i) => h('p' + (i ? '.soft' : ''), t)),
+    h('.buttons', h('button.main', { type: 'button', onclick: act }, yes), h('button', no))))
+  if (!dialog.open) dialog.showModal()
+}
+
+// What is running --------------------------------------------------------------------------------------------------------
+
+export const offered = (m, s) => m.online && s.shared && (s.state === 'ready' || s.state === 'busy')
+
+/** Every model that could answer now, with where it is. */
+export function* live() {
+  for (const m of state.machines) for (const s of m.servers) if (offered(m, s)) for (const x of s.models) yield { m, s, x, id: s.place + ' ' + x.id }
+}
+export const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
+export const isAuto = (t) => /^auto(:|$)/i.test(t)
+export const anyAuto = () => state.auto.some((a) => a.model)
+/** What a tool can ask for: your names, auto, and the models on your machines. */
+export const askable = () => [...new Set([...state.aliases.map((a) => a.name), ...(anyAuto() ? ['auto'] : []), ...[...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id)])]

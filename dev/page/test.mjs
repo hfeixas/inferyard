@@ -44,18 +44,20 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Usage: '#/usage', Connect: '#/connect', Machines: '#/machines' }
-const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/connect', 'button:has-text("New admin key")', 'a new admin key'], ['#/connect', '.key-row button', 'a key’s limits'], ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'Add a name'], ['#/usage', '.link', 'one request']]
+const pages = { Models: '#/', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
+const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'],
+  ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
+  ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'adding a name'], ['#/', '.name:has-text("coding")', 'a name'], ['#/usage', '.blocks .link', 'one request']]
 
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(1280, scheme)
   for (const [name, at] of Object.entries(pages)) {
-    await page.goto(base + '/' + at); await page.waitForSelector('main h1'); await page.waitForTimeout(500)
+    await page.goto(base + '/' + at); await page.waitForSelector('main h1'); await page.waitForTimeout(700)
     await check(page, `${name}, ${scheme}`)
   }
   for (const [at, button, name] of dialogs) {
-    await page.goto(base + '/' + at); await page.locator(button).first().click(); await page.waitForSelector('dialog[open]')
-    await check(page, `the dialog for ${name}, ${scheme}`)
+    await page.goto(base + '/' + at); await page.locator(button).first().click(); await page.waitForSelector('dialog[open], #me:popover-open')
+    await check(page, `the panel for ${name}, ${scheme}`)
     await page.keyboard.press('Escape')
   }
   say(!page.errors.length, 'no errors on any page, ' + scheme, page.errors.join('\n    '))
@@ -77,6 +79,12 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('.more summary').click(); await page.waitForTimeout(5000)
   say(await page.locator('.more .model').first().isVisible(), 'and stay open while the page changes')
   say(/Writes down speech/.test(await page.locator('.more').innerText()), 'each says what it is for')
+})(), (async () => { // the gateway comes back with other pages
+  const page = await open(1280, 'light'); let hellos = 0, loads = 0
+  page.on('load', () => loads++)
+  await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 300\nevent: hello\ndata: {"page":"${++hellos < 3 ? 'old' : 'new'}"}\n\n` }))
+  await page.goto(base); await page.waitForFunction(() => document.querySelector('main h1')); await page.waitForTimeout(3000)
+  say(loads === 2, 'an open page loads itself again after an update, once', `${loads} loads, ${hellos} hellos`)
 })(), (async () => { // the keyboard alone
   const page = await open(1280, 'light', false), press = (k) => page.keyboard.press(k)
   const focused = () => page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'nothing' : (e.getAttribute('aria-label') || e.textContent || e.id || e.tagName).trim().slice(0, 60) })
@@ -93,6 +101,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
   const card = page.locator('.name', { hasText: 'by-keyboard' }); await card.waitFor()
   say(true, 'keyboard: made a name')
+  say(await page.evaluate(() => document.querySelectorAll('.map svg.apart path').length >= 6), 'the lines are drawn')
   // Focus stays on it while the figures beside it change.
   await card.focus()
   const before = await page.locator('.yard').innerText()
@@ -102,26 +111,50 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(/by-keyboard/.test(await focused()), 'closing a dialog goes back to where it was opened', 'it went to ' + await focused())
   await press('Enter'); await page.waitForSelector('dialog[open]'); await to(/^Remove name/); await press('Enter'); await card.waitFor({ state: 'detached' })
   say(true, 'keyboard: removed it')
-  await page.goto(base + '/#/connect'); await page.waitForSelector('#keyname'); await page.locator('#keyname').focus(); await page.keyboard.type('keyboard test'); await press('Enter')
+  const opens = async (name) => { await page.getByRole('button', { name, exact: true }).first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]') }
+  const saves = async () => { await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }) }
+  const board = (name) => page.locator('.board tr', { hasText: name }).first().innerText()
+  await page.goto(base + '/#/tools'); await page.waitForSelector('.key-row'); await opens('Connect a tool')
+  await page.locator('#keyname').focus(); await page.keyboard.type('keyboard test'); await press('Enter')
   await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_')); say(true, 'keyboard: made a key')
   // Its limits, and what they stop.
   const secret = (await page.locator('.code pre').first().innerText()).match(/iy_[\w-]+/)[0]
   const ask = (model) => fetch(base + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + secret }, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Hello' }] }) })
-  await page.getByRole('button', { name: 'Limits for keyboard test' }).focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
-  await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('dialog .err').textContent)
-  say(/Tokens a day: write a number/.test(await page.locator('dialog .err').innerText()), 'a limit that is no number is explained')
-  await page.locator('#tokens').fill('1.5M'); await page.locator('#cloud').fill('0'); await page.locator('#pick').focus(); await page.keyboard.type('fast'); await press('Enter')
-  await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  await press('Escape'); await opens('Limits for keyboard test')
+  await page.locator('#tokens').focus(); await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('#tokens-err')?.textContent)
+  say(/Write a number, such as 500K or 2M/.test(await page.locator('#tokens-err').innerText()) && await focused() === 'tokens', 'a limit that is no number is explained, and you are taken to it', await focused())
+  await page.locator('#tokens').fill('1.5M'); await page.locator('#cloud').fill('0')
+  say(await page.locator('#cloud-slide').getAttribute('aria-valuetext') === 'never a cloud', 'the slider follows the number')
+  await page.locator('#atOnce-slide').focus(); await press('Home'); await press('ArrowRight')
+  say(await page.locator('#atOnce').inputValue() === '2', 'the slider works by keyboard, and the number follows', await page.locator('#atOnce').inputValue())
+  await to(/^Only these/); await press('Enter'); await to(/^fast$/); await press('Enter')
+  say(await page.evaluate(() => document.activeElement.getAttribute('aria-pressed')) === 'true', 'picking a model keeps your place', await focused()); await saves()
   const row = page.locator('.key-row', { hasText: 'keyboard test' })
-  say(/Never a cloud, only fast/.test(await row.innerText()), 'keyboard: gave it limits', await row.innerText())
+  say(/1\.5M tokens a day, never a cloud, 2 at once, 60 a minute, only fast/.test(await row.innerText()), 'keyboard: gave it limits, beside the ones every tool has', await row.innerText())
   const no = await ask('coding'); say(no.status === 403 && /It may ask for fast/.test(await no.text()), 'a model it may not ask for is refused', String(no.status))
   await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')
+  // Limits on everything else, from the board.
+  await page.goto(base + '/#/limits'); await page.waitForSelector('.board')
+  await opens('Limits for Every tool'); await page.locator('#perMinute').fill('1'); await saves()
+  await page.waitForFunction(() => /keyboard test[^]*of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'a limit for every tool shows on each one without its own')
+  const first = await ask('fast'), second = await ask('fast'), told = await second.text()
+  say(first.ok && second.status === 429 && /1 request a minute/.test(told), 'and holds from the next request', `${first.status}, ${second.status} ${told}`); await first.text()
+  await opens('Limits for keyboard test'); await page.locator('#perMinute').fill('no limit'); await saves()
+  const third = await ask('fast'); say(third.ok, 'a tool can be let off it', String(third.status)); await third.text()
+  await opens('Limits for Every tool'); await page.locator('#perMinute').fill(''); await saves()
+  await page.locator('.board tr', { hasText: 'studio' }).first().locator('.cell').first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
+  say(await focused() === 'tokens', 'a figure opens its own limit', await focused()); await page.keyboard.type('1'); await saves()
+  await page.waitForFunction(() => /of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); say(true, 'keyboard: gave a machine a limit')
+  const spent = await ask('fast'), words = await spent.text(); say(spent.status === 429 && /studio/.test(words), 'a machine that has used its day is not asked', `${spent.status} ${words}`)
+  await page.goto(base + '/#/'); await page.waitForFunction(() => /Used up today/.test(document.querySelector('.yard')?.innerText)); say(true, 'and Models says why')
+  await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  await page.waitForFunction(() => !/of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); const again = await ask('fast'); say(again.ok, 'keyboard: took it off again', String(again.status)); await again.text()
   // A machine that is removed is gone, and stays gone, with its agent still running.
-  await page.goto(base + '/#/machines'); await page.waitForSelector('.row'); await page.getByRole('button', { name: 'Remove tower' }).focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
+  await page.goto(base + '/#/machines'); await page.waitForSelector('.card'); await opens('Remove tower')
   await to(/^Remove it/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }); await page.waitForTimeout(6000)
-  const left = await page.locator('.row b').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())
-  await page.getByRole('button', { name: 'Make a new join key' }).focus(); await press('Enter')
-  await page.waitForFunction(() => /iy_join_[\w-]+\.[\w-]{43}/.test(document.querySelector('.steps').innerText)); say(true, 'keyboard: made a new join key')
+  const left = await page.locator('.card h2').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())
+  await opens('Add a machine'); await to(/^Make a new join key/); await press('Enter')
+  await page.waitForFunction(() => /iy_join_[\w-]+\.[\w-]{43}/.test(document.querySelector('dialog .steps').innerText)); say(true, 'keyboard: made a new join key'); await press('Escape')
   await page.locator('nav a').nth(1).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())

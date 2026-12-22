@@ -51,6 +51,8 @@ type state struct {
 	Shared   map[string]bool `json:"shared"` // machine:port, where it differs from the default
 	// Auto is what the user chose for a kind of work, where the gateway shouldn't choose itself.
 	Auto map[string]string `json:"auto,omitempty"`
+	// Limits are those of everything together, of each key without its own, and of machines and models, by scope.
+	Limits map[string]Rule `json:"limits,omitempty"`
 	// Sessions are the browsers signed in to the page.
 	Sessions []Session `json:"sessions,omitempty"`
 }
@@ -197,6 +199,7 @@ func (st *Store) DropMachine(id string) error {
 		return errors.New("that machine is gone already")
 	}
 	st.s.Join = ""
+	delete(st.s.Limits, machineScope(id))
 	return st.save()
 }
 
@@ -264,7 +267,7 @@ func keyName(name string) (string, error) {
 func (st *Store) AddKey(name string, l Limits) (Key, string, error) {
 	name, err := keyName(name)
 	if err == nil {
-		err = l.tidy()
+		err = l.tidy(none)
 	}
 	if err != nil {
 		return Key{}, "", err
@@ -281,7 +284,7 @@ func (st *Store) AddKey(name string, l Limits) (Key, string, error) {
 func (st *Store) SetKey(id, name string, l Limits) error {
 	name, err := keyName(name)
 	if err == nil {
-		err = l.tidy()
+		err = l.tidy(none)
 	}
 	if err != nil {
 		return err
@@ -293,6 +296,39 @@ func (st *Store) SetKey(id, name string, l Limits) error {
 		return errors.New("that key is gone")
 	}
 	st.s.Keys[i].Name, st.s.Keys[i].Limits = name, l
+	return st.save()
+}
+
+// Limits are those of everything that isn't a key.
+func (st *Store) Limits() map[string]Rule {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return maps.Clone(st.s.Limits)
+}
+
+// SetLimits holds everything together, each key, a machine or a model to limits. Empty ones take them away.
+func (st *Store) SetLimits(id string, r Rule) error {
+	kind, name, _ := strings.Cut(id, " ")
+	one := kind == "machine" || kind == "model"
+	switch {
+	case (one && name == "") || (!one && id != everything && id != eachKey):
+		return errors.New("say what the limits are for")
+	case len(r.Models) > 0 || !r.Until.IsZero():
+		return errors.New("only a key can be limited to some models, or to a last day")
+	case one && r.Cloud != nil:
+		return errors.New("a limit for clouds goes on a key, or on everything")
+	}
+	if err := r.tidy(0); err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.s.Limits == nil {
+		st.s.Limits = map[string]Rule{}
+	}
+	if st.s.Limits[id] = r; r.empty() {
+		delete(st.s.Limits, id)
+	}
 	return st.save()
 }
 

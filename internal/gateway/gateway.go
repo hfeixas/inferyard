@@ -56,6 +56,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
+	g.fleet.limit = gate.full
 	return g, fresh, nil
 }
 
@@ -136,6 +137,19 @@ func (g *Gateway) Handler() http.Handler {
 		}
 	}))
 	mux.HandleFunc("DELETE /api/keys/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.DropKey(r.PathValue("id"))) }))
+	mux.HandleFunc("GET /api/limits", g.admin(g.limits))
+	mux.HandleFunc("PUT /api/limits", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID string
+			Rule
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
+			http.Error(w, "those limits can't be read: "+err.Error(), 400)
+			return
+		}
+		done(w, g.store.SetLimits(in.ID, in.Rule))
+		g.events.say("fleet", nil)
+	}))
 	mux.HandleFunc("PUT /api/aliases", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		var a Alias
 		if json.NewDecoder(r.Body).Decode(&a) != nil {
@@ -287,7 +301,7 @@ type KeyView struct {
 
 func (g *Gateway) keyView(k Key) KeyView {
 	k.Hash = ""
-	use, ends := g.gate.today(k.ID)
+	use, ends := g.gate.today(keyScope(k.ID))
 	return KeyView{k, use, ends}
 }
 
@@ -448,6 +462,9 @@ func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
 		return x.At.After(since) && (only == "" || x.Key == only) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
 	})
 	out["hours"], out["requests"], out["latest"] = hours, len(all), all[:min(60, len(all))]
+	if run == "" && task == "" {
+		out["series"] = overTime(all, hours, time.Now())
+	}
 	out["models"] = totals(all, func(x Record) string { return x.Model })
 	out["clients"] = totals(all, func(x Record) string { return x.Client })
 	out["runs"] = totals(all, func(x Record) string { return x.Run })
@@ -497,7 +514,7 @@ func (e *events) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	out := http.NewResponseController(w)
-	fmt.Fprint(w, "event: hello\ndata: {}\n\n")
+	fmt.Fprintf(w, "event: hello\ndata: {\"page\":%q}\n\n", web.Version)
 	out.Flush()
 	beat := time.NewTicker(20 * time.Second)
 	defer beat.Stop()

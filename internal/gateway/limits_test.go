@@ -59,9 +59,13 @@ func (y *yard) together(n int, body string) (map[int]int, []string) {
 func (y *yard) settled(id string) Use {
 	y.t.Helper()
 	for range 200 {
-		if u, _ := y.g.gate.today(id); u.Now == 0 {
-			if u.held != 0 || u.heldCloud != 0 {
-				y.t.Fatalf("nothing is running, and still tokens are held: %+v", u)
+		if u, _ := y.g.gate.today(keyScope(id)); u.Now == 0 {
+			y.g.gate.mu.Lock()
+			defer y.g.gate.mu.Unlock()
+			for scope, a := range y.g.gate.all {
+				if a.now != 0 || a.held != 0 || a.heldCloud != 0 {
+					y.t.Fatalf("nothing is running, and still something is held for %s: %+v", scope, a)
+				}
 			}
 			return u
 		}
@@ -129,7 +133,7 @@ func TestADaysTokensHoldWhenAllAskTogether(t *testing.T) {
 
 	res, body := y.post("/v1/chat/completions", ask)
 	wait, _ := strconv.Atoi(res.Header.Get("Retry-After"))
-	_, ends := y.g.gate.today(id)
+	_, ends := y.g.gate.today(keyScope(id))
 	if res.StatusCode != 429 || res.Header.Get("X-Should-Retry") != "false" || time.Until(ends).Seconds()-float64(wait) > 5 || wait < 1 ||
 		!strings.Contains(body, "This key has used its 1,000 tokens for today. It starts again at 00:00") || !strings.Contains(body, "insufficient_quota") {
 		t.Fatal(res.StatusCode, res.Header, body)
@@ -143,7 +147,7 @@ func TestADaysTokensHoldWhenAllAskTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := again.gate.today(id); v.Tokens != u.Tokens || v.Requests != u.Requests {
+	if v, _ := again.gate.today(keyScope(id)); v.Tokens != u.Tokens || v.Requests != u.Requests {
 		t.Fatalf("%+v before a restart, %+v after", u, v)
 	}
 
@@ -335,7 +339,7 @@ func TestAKeyEnds(t *testing.T) {
 func TestLimitsFromOutside(t *testing.T) {
 	y := newYard(t)
 	as := []string{"Authorization", "Bearer " + y.own.Admin}
-	for _, bad := range []string{`{"name":"x","tokens":-1}`, `{"name":"x","cloud":-1}`, `{"name":"x","atOnce":"3"}`, `{"name":"","tokens":1}`, `nonsense`} {
+	for _, bad := range []string{`{"name":"x","tokens":-2}`, `{"name":"x","cloud":-2}`, `{"name":"x","atOnce":"3"}`, `{"name":"","tokens":1}`, `nonsense`} {
 		if res, body := y.send("POST", "/api/keys", bad, as...); res.StatusCode != 400 || body == "" {
 			t.Error(bad, res.StatusCode, body)
 		}

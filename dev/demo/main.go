@@ -11,12 +11,14 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -51,6 +53,10 @@ func main() {
 	quiet := slog.New(slog.DiscardHandler)
 	g, fresh, err := gateway.New(dir, "demo", quiet)
 	if err != nil {
+		log.Fatal(err)
+	}
+	tools := past(dir, g, fresh.Admin)
+	if g, _, err = gateway.New(dir, "demo", quiet); err != nil { // again, now that it has a past
 		log.Fatal(err)
 	}
 	l, err := net.Listen("tcp", at)
@@ -120,13 +126,11 @@ func main() {
 	} {
 		admin("PUT", "/api/aliases", a)
 	}
-	var made struct{ Secret string }
-	json.Unmarshal(admin("POST", "/api/keys", map[string]string{"name": "Claude Code"}), &made)
-	// Two more keys, one with room left and one that is often turned away.
-	tools := []string{made.Secret}
-	for _, k := range []map[string]any{{"name": "Codex", "tokens": 5_000_000, "atOnce": 4, "cloud": 0}, {"name": "Night script", "models": []string{"fast", "auto"}, "tokens": 60_000, "until": time.Now().AddDate(0, 1, 0)}} {
-		json.Unmarshal(admin("POST", "/api/keys", k), &made)
-		tools = append(tools, made.Secret)
+	for _, rule := range []map[string]any{
+		{"id": "all", "tokens": 60_000_000, "atOnce": 16}, {"id": "each", "perMinute": 60, "cloud": 500_000},
+		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
+	} {
+		admin("PUT", "/api/limits", rule)
 	}
 	ask := func(name string, i int) {
 		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"%s, %d"}]}`, name, []string{"Fix the function in main.go", "Answer yes or no", "Prove it", "Tell me about the sea"}[i/6%4], i)
@@ -136,6 +140,8 @@ func main() {
 			key = tools[1]
 		} else if name == "fast" && i%4 == 0 {
 			key = tools[2]
+		} else if i%7 == 3 {
+			key = tools[3]
 		}
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("X-Inferyard-Run", "directive-"+strconv.Itoa(41+i%3))
@@ -153,6 +159,55 @@ func main() {
 		go ask(name, i)
 		time.Sleep(time.Duration(900+rand.IntN(1200)) * time.Millisecond)
 	}
+}
+
+// past makes the demo's keys, and a month in which they were used: more by day than by night, less at the weekend.
+func past(dir string, g *gateway.Gateway, admin string) []string {
+	var tools, ids []string
+	names := []string{"Claude Code", "Codex", "Night script", "opencode"}
+	for _, k := range []map[string]any{{}, {"tokens": 5_000_000, "atOnce": 4, "cloud": 0}, {"models": []string{"fast", "auto"}, "tokens": 400_000, "until": time.Now().AddDate(0, 1, 0)}, {"tokens": 2_000_000}} {
+		k["name"] = names[len(tools)]
+		body, _ := json.Marshal(k)
+		req, res := httptest.NewRequest("POST", "/api/keys", bytes.NewReader(body)), httptest.NewRecorder()
+		req.Header.Set("Authorization", "Bearer "+admin)
+		g.Handler().ServeHTTP(res, req)
+		var made struct {
+			Secret string
+			Key    struct{ ID string }
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &made); err != nil {
+			log.Fatal(err)
+		}
+		tools, ids = append(tools, made.Secret), append(ids, made.Key.ID)
+	}
+	f, err := os.Create(filepath.Join(dir, "requests.jsonl"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer f.Close()
+	runs := []struct {
+		asked, model, machine string
+		write                 int
+	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}}
+	for at := time.Now().AddDate(0, 0, -30); at.Before(time.Now().Add(-time.Minute)); {
+		share := 0.12 + 0.88*math.Exp(-math.Pow(float64(at.Hour())+float64(at.Minute())/60-15, 2)/18)
+		if d := at.Weekday(); d == time.Saturday || d == time.Sunday {
+			share *= 0.3
+		}
+		m, who, in, out := runs[rand.IntN(len(runs))], []int{0, 0, 0, 1, 1, 3}[rand.IntN(6)], 8000+rand.IntN(90000), 60+rand.IntN(900)
+		if m.asked == "fast" && rand.IntN(2) == 0 {
+			who = 2
+		}
+		first := 300 + rand.IntN(1800)
+		r := gateway.Record{At: at.UTC(), Client: names[who], Key: ids[who], Asked: m.asked, Model: m.model, Machine: m.machine, Place: m.machine + ":0", In: in, Cached: in * (60 + rand.IntN(35)) / 100, Out: out, FirstMs: first, Ms: first + out*1000/m.write, Status: 200}
+		if rand.IntN(90) == 0 {
+			r.Status, r.Error, r.Out = 502, "The server said nothing for 60 seconds.", 0
+		}
+		line, _ := json.Marshal(r)
+		f.Write(append(line, '\n'))
+		at = at.Add(time.Duration(rand.ExpFloat64() * 4 / share * float64(time.Minute)))
+	}
+	return tools
 }
 
 func engine(p pretend, busy *atomic.Int32) http.Handler {

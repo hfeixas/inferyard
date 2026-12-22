@@ -36,6 +36,7 @@ type fleet struct {
 	tools    func(place, model string) bool
 	answered func(place, model string) time.Time
 	health   *health
+	limit    func([]scope) *refusal // what keeps a server from taking another request
 	changed  func()
 }
 
@@ -46,7 +47,7 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth()}
+	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth(), limit: func([]scope) *refusal { return nil }}
 	for _, m := range store.Machines() { // away until it reports
 		f.machines[m.ID] = &machine{Report: agent.Report{ID: m.ID, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version}}
 	}
@@ -113,13 +114,14 @@ type backend struct {
 	server    detect.Server
 	model     detect.Model
 	busy      int
+	limit     *refusal // of its own or its machine's, reached now
 	transport http.RoundTripper
 }
 
 func (b backend) cloud() bool { return b.server.Cloud }
 
 func (b backend) full() bool {
-	return b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
+	return b.limit != nil || b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
 }
 
 // pressure compares how loaded two servers are: the share of its slots in use.
@@ -133,6 +135,7 @@ func (b backend) pressure() float64 {
 
 // backends lists every model that can be asked now.
 func (f *fleet) backends() []backend {
+	rules := f.store.Limits()
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	var out []backend
@@ -150,7 +153,11 @@ func (f *fleet) backends() []backend {
 				busy = max(busy, s.Load.Running+s.Load.Waiting)
 			}
 			for _, model := range s.Models {
-				out = append(out, backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.transport})
+				b := backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.transport}
+				if len(rules) > 0 {
+					b.limit = f.limit(server(rules, b))
+				}
+				out = append(out, b)
 			}
 		}
 	}
@@ -256,6 +263,8 @@ func (f *fleet) passed(alias string, to backend) []Step {
 			s := Step{Model: b.model.ID, Machine: b.name}
 			if why := f.health.resting(b.key()); why != "" {
 				s.What = "was being left alone. " + why
+			} else if b.limit != nil {
+				s.What = "was passed over. " + b.limit.short
 			} else if b.full() {
 				s.What = "was full"
 			} else {
@@ -395,6 +404,8 @@ type ModelView struct {
 	Tools bool `json:"tools"`
 	// Resting says why requests go elsewhere for now, after it failed or fell silent.
 	Resting string `json:"resting,omitempty"`
+	// Spent says that it, or its machine, has used its tokens for today.
+	Spent string `json:"spent,omitempty"`
 	// Answered is when it last answered, a request or a test.
 	Answered *time.Time `json:"answered,omitempty"`
 	Speed    Speed      `json:"speed"`
@@ -433,7 +444,7 @@ type MachineView struct {
 }
 
 func (f *fleet) view() []MachineView {
-	aliases := f.store.Aliases()
+	aliases, rules := f.store.Aliases(), f.store.Limits()
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	out := []MachineView{}
@@ -455,6 +466,11 @@ func (f *fleet) view() []MachineView {
 					break // a proxy to a cloud: Count says how many there are
 				}
 				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Resting: f.health.resting(at + " " + model.ID), Aliases: []string{}}
+				if len(rules) > 0 {
+					if stop := f.limit(server(rules, backend{machine: id, name: m.Name, model: model})); stop != nil && stop.quota {
+						mv.Spent = stop.short
+					}
+				}
 				last := f.answered(at, model.ID)
 				if s.Tested != nil && s.Tested.Model == model.ID { // its clock may differ from ours
 					if t := m.seen.Add(-time.Duration(s.Tested.Ago) * time.Second); t.After(last) {
