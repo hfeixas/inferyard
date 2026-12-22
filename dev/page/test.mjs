@@ -244,6 +244,8 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('nav a', { hasText: 'Usage' }).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())
+  await page.evaluate(() => { window.redrawn = 0; new MutationObserver(() => { window.redrawn++ }).observe(document.querySelector('main'), { subtree: true, childList: true, characterData: true, attributes: true }) })
+  await page.waitForFunction(() => window.redrawn > 0); say(await page.evaluate(() => document.activeElement.tagName === 'H1'), 'and it stays there when the figures change', await focused())
   // Alerts, to an address that listens here, and then to one that doesn't.
   const got = [], ear = createServer((q, a) => { let s = ''; q.on('data', (d) => { s += d }); q.on('end', () => { got.push(JSON.parse(s)); a.end() }) })
   await new Promise((r) => ear.listen(0, '127.0.0.1', r)); const here = `http://127.0.0.1:${ear.address().port}/hook`

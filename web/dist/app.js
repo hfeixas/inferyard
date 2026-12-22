@@ -20,11 +20,13 @@ page.render = () => {
   document.title = (route() ? route().replace(/^./, (c) => c.toUpperCase()) + ', ' : '') + 'Inferyard'
   const fresh = pages[route()]()
   fresh.dataset.key = 'page-' + route()
+  const title = fresh.querySelector('h1')
+  if (title) title.tabIndex = -1 // always: a heading that has the focus loses it when this is taken away
   main.firstChild ? settle(main.firstChild, fresh) : main.append(fresh)
   lines()
   redraw()
   const top = arrived && main.querySelector('h1')
-  if (top) { arrived = false; top.tabIndex = -1; top.focus() } // so that a screen reader says where we are
+  if (top) { arrived = false; top.focus() } // so that a screen reader says where we are
 }
 
 let last = '', seen = ''
