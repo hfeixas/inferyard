@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The addresses, fields and shapes here are the ones each engine's own documentation or source shows, at the place "from"
@@ -151,14 +152,55 @@ var documented = []struct {
 	{engine: "azure", from: "Azure AI Foundry's own answer, through a proxy that signs in", cloud: true,
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[
 			{"status":"succeeded","capabilities":{"fine_tune":true,"inference":true,"completion":false,"chat_completion":true,"embeddings":false},"lifecycle_status":"generally-available","deprecation":{"inference":1763078400},"id":"gpt-5.5","created_at":1700006400,"object":"model"},
-			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":true},"lifecycle_status":"generally-available","id":"ada-002","object":"model"},
+			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":true},"lifecycle_status":"generally-available","created_at":1671408000,"id":"ada-002","object":"model"},
 			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":false},"lifecycle_status":"generally-available","id":"gpt-5-codex","object":"model"},
 			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":false},"lifecycle_status":"generally-available","id":"gpt-image-2","object":"model"},
 			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":true,"embeddings":false},"lifecycle_status":"legacy","id":"gpt-5.5","object":"model"}]}`},
-		models: []Model{{ID: "gpt-5.5", Loaded: true, Kind: "chat"}, {ID: "ada-002", Loaded: true, Kind: "embedding"}, {ID: "gpt-5-codex", Loaded: true, Kind: "other"}, {ID: "gpt-image-2", Loaded: true, Kind: "image"}}},
+		models: []Model{{ID: "gpt-5.5", Loaded: true, Kind: "chat", Made: 1700006400, Ends: 1763078400}, {ID: "ada-002", Loaded: true, Kind: "embedding", Made: 1671408000}, {ID: "gpt-5-codex", Loaded: true, Kind: "other"}, {ID: "gpt-image-2", Loaded: true, Kind: "image"}}},
 	{engine: Unknown, from: "one with a field that isn't what others have there",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"m","context_length":"8192","capabilities":{"vision":true},"status":"up","max_model_len":4096}]}`},
 		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Kind: "chat"}}},
+}
+
+// Days are only worth something where they tell a cloud's models apart.
+func TestWhenModelsCameOutAndWhenTheyStop(t *testing.T) {
+	list := func(n int, made func(i int) string) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = fmt.Sprintf(`{"id":"m%d"%s}`, i, made(i))
+		}
+		return `{"data":[` + strings.Join(all, ",") + `]}`
+	}
+	now := time.Now().Unix()
+	for _, c := range []struct {
+		name, list string
+		made, ends int64 // of the second
+	}{
+		{"a cloud that says both, one as a number and one as a date", list(40, func(i int) string {
+			return fmt.Sprintf(`,"created":%d,"expiration_date":"2027-01-28"`, 1700000000+i*100000)
+		}), 1700100000, 1801094400},
+		{"a cloud whose days are odd", list(40, func(i int) string {
+			return fmt.Sprintf(`,"created":%d,"created_at":"soon","expiration_date":null,"deprecation":"no"`, 1700000000+i*100000)
+		}), 1700100000, 0},
+		{"a proxy that gives one day for all", list(40, func(int) string { return `,"created":1677610602` }), 0, 0},
+		{"a proxy that says now", list(40, func(i int) string { return fmt.Sprintf(`,"created":%d`, now+int64(i)) }), 0, 0},
+		{"a server of one's own", list(2, func(i int) string { return fmt.Sprintf(`,"created":%d`, 1700000000+i*100000) }), 0, 0},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/models" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte(c.list))
+		}))
+		u, _ := url.Parse(srv.URL)
+		port, _ := strconv.Atoi(u.Port())
+		s, ok := Look(t.Context(), Listener{Port: port, Host: u.Hostname()}, "")
+		srv.Close()
+		if !ok || len(s.Models) < 2 || s.Models[1].Made != c.made || s.Models[1].Ends != c.ends {
+			t.Errorf("%s: %v, %+v", c.name, ok, s.Models[:min(2, len(s.Models))])
+		}
+	}
 }
 
 func numbers(n int) (all []any) {

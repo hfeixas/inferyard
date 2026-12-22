@@ -347,11 +347,13 @@ func (g *Gateway) inClouds(w http.ResponseWriter, r *http.Request) {
 		Place   string        `json:"place"`
 		Machine string        `json:"machine"`
 		Price   *detect.Price `json:"price,omitempty"`
+		Made    int64         `json:"made,omitempty"`
+		Ends    int64         `json:"ends,omitempty"`
 	}
 	out := []model{}
 	for _, b := range g.fleet.backends() {
 		if b.cloud() {
-			out = append(out, model{b.model.ID, b.model.Kind, b.model.Context, b.model.Vision, b.place, b.name, g.price(b)})
+			out = append(out, model{b.model.ID, b.model.Kind, b.model.Context, b.model.Vision, b.place, b.name, g.price(b), b.model.Made, b.model.Ends})
 		}
 	}
 	reply(w, out)

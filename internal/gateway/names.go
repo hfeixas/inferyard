@@ -33,6 +33,8 @@ type NameView struct {
 	Now map[string]int `json:"now,omitempty"`
 	// Idle is why the model on trial can't take any of its requests now.
 	Idle string `json:"idle,omitempty"`
+	// Ends are the models behind it that their clouds will stop in the next months.
+	Ends []Ending `json:"ends,omitempty"`
 	Uses
 }
 
@@ -121,7 +123,7 @@ func (g *Gateway) names() ([]NameView, Uses) {
 }
 
 func (g *Gateway) doing(a Alias, all []backend) NameView {
-	v := NameView{Alias: a, State: nameDown, Choice: -1}
+	v := NameView{Alias: a, State: nameDown, Choice: -1, Ends: ending(a, all, g.gate.now())}
 	if a.Trial != nil {
 		if there := serving(all, a.Trial.Model); len(there) == 0 {
 			v.Idle = g.fleet.missing(a.Trial.Model)

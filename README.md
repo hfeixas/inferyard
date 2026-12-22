@@ -312,8 +312,10 @@ the two sides, and `DELETE` ends it. These take the admin key.
 
 **Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and
 when it is back; if you like, the same of every model. It also hears when four fifths of a day's or a month's limit are used,
-when a limit is reached, and three days before a key ends. Each change is told once, and only after it has lasted 30 seconds,
-so a restart makes no noise. A message that doesn't arrive is tried three more times over two and a half minutes.
+when a limit is reached, and three days before a key ends. And it hears a month and a week before a cloud stops a model that
+one of your names goes to, where the cloud's list gives the day, as Azure's and OpenRouter's do. The page says so three months
+before. Each change is told once, and only after it has lasted 30 seconds, so a restart makes no noise. A message that doesn't
+arrive is tried three more times over two and a half minutes.
 
 Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any other address gets a `POST` like this:
 
@@ -323,7 +325,7 @@ Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any ot
 ```
 
 `kind` is `name` or `model`, a model also has its `machine`, and `state` is `ready`, `fallback` or `down`. For a `limit` or a
-`key` it is `near` or `full`.
+`key` it is `near` or `full`, and so it is for an `ending`, a model that its cloud will stop within a month or a week.
 
 **Prometheus** reads `/metrics` with any tool's key that has no limits. The panel behind the bell makes one and gives you the
 lines for `prometheus.yml`.

@@ -179,8 +179,15 @@ export function* live() {
 export const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
 /** The same, among the models of the clouds in use: they are too many to be part of a machine. */
 export const inCloud = (target) => state.clouds.find((x) => x.id.toLowerCase() === target.toLowerCase() || `${x.machine}/${x.id}`.toLowerCase() === target.toLowerCase())
-/** The names of the cloud's models that can take part in a chat, A to Z. */
-export const cloudChat = () => [...new Set(state.clouds.filter((x) => x.kind === 'chat').map((x) => x.id))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
+/** A cloud's models, the latest first where it says when they came out, and A to Z. */
+export const latest = (all) => all.toSorted((a, b) => (b.made || 0) - (a.made || 0) || a.id.localeCompare(b.id, undefined, { sensitivity: 'base', numeric: true }))
+/** The names of those that can take part in a chat. */
+export const cloudChat = () => [...new Set(latest(state.clouds.filter((x) => x.kind === 'chat')).map((x) => x.id))]
+// A cloud's days are the same everywhere, so they don't move with the reader's clock.
+const inUTC = (t, how) => new Date(t).toLocaleDateString([], { ...how, timeZone: 'UTC' })
+export const stops = (t) => (new Date(t) < Date.now() ? 'was to stop on ' : 'stops on ') + inUTC(t, { dateStyle: 'medium' })
+/** When a cloud's model came out, and when it stops if that is within the year. */
+export const age = (x) => [x?.made && 'from ' + inUTC(x.made * 1000, { month: 'short', year: 'numeric' }), x?.ends * 1000 < Date.now() + 365 * 864e5 && h('span', { class: x.ends * 1000 < Date.now() + 90 * 864e5 && 'busy' }, stops(x.ends * 1000))].filter(Boolean)
 export const COSTS = 'Cloud, may cost money'
 export const isAuto = (t) => /^auto(:|$)/i.test(t)
 export const anyAuto = () => state.auto.some((a) => a.model)

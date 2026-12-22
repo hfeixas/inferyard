@@ -272,8 +272,12 @@ var grok = map[string]float64{"read": 2, "cached": 0.5, "written": 6}
 var inCloud = strings.Fields("gpt-6.3-astra gpt-6.1-sol gpt-6-luna gpt-5.3-codex gpt-5.4-mini gpt-oss-120b grok-4.7 grok-4.6 DeepSeek-V4.1-Flash-1017 DeepSeek-V4-Pro Kimi-K3.1-Pro Kimi-K2.7-Code Mistral-Large-3 Llama-3.3-70B-Instruct Phi-4 text-embedding-3-large gpt-image-2 gpt-4o-mini-tts")
 
 func catalogue() (all []detect.Model) {
-	for _, id := range inCloud {
-		all = append(all, detect.Model{ID: id, Loaded: true, Kind: detect.KindOf(id)})
+	for i, id := range inCloud { // the latest is the first here, and two will be stopped
+		m := detect.Model{ID: id, Loaded: true, Kind: detect.KindOf(id), Made: time.Now().AddDate(0, -i, 0).Unix(), Ends: time.Now().AddDate(2, -i, 0).Unix()}
+		if in, ok := map[string]int{"DeepSeek-V4-Pro": 24, "grok-4.6": 75}[id]; ok {
+			m.Ends = time.Now().AddDate(0, 0, in).Unix()
+		}
+		all = append(all, m)
 		for i := range 11 {
 			all = append(all, detect.Model{ID: fmt.Sprintf("%s-2026-%02d-15", id, i+1), Loaded: true, Kind: detect.KindOf(id)})
 		}

@@ -28,7 +28,7 @@ const scrape = (key) => `scrape_configs:\n  - job_name: inferyard${location.prot
 
 function draw() {
   const last = at.last
-  return pane({ title: 'Alerts', sub: 'Hear it when a name can’t answer or is on its fallback, when it is back, and when a limit is nearly used up.', save: () => save(),
+  return pane({ title: 'Alerts', sub: 'Hear it when a name can’t answer or is on its fallback, when it is back, when a limit is nearly used up, and when a cloud is about to stop a model you use.', save: () => save(),
     body: [
       h('.stack.close', h('label', 'Send a message to', h('input', { id: 'tellurl', type: 'url', value: at.url, placeholder: 'https://hooks.slack.com/services/…', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'tellhint tellerr', 'aria-invalid': wrong ? 'true' : false })),
         h('p.err', { id: 'tellerr', role: 'alert' }, wrong || (last?.error ? `The last message didn’t arrive (${ago(last.at)}): ${last.error}.` : '')),

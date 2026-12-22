@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -41,6 +42,9 @@ type Model struct {
 	Kind string `json:"kind"`
 	// Only is the one API this model answers in, when that isn't what its server's others do.
 	Only string `json:"only,omitempty"`
+	// Made is the day a cloud's model came out and Ends the one on which it stops, in seconds since 1970, where its list says.
+	Made int64 `json:"made,omitempty"`
+	Ends int64 `json:"ends,omitempty"`
 	// Price is what its server says it costs.
 	Price *Price `json:"price,omitempty"`
 }
@@ -190,7 +194,31 @@ type listed struct {
 		Capabilities can      `json:"capabilities"`
 		Lifecycle    string   `json:"lifecycle_status"`
 		Pricing      *said    `json:"pricing"`
+		Created      day      `json:"created"`
+		CreatedAt    day      `json:"created_at"`
+		Expires      day      `json:"expiration_date"`
+		Deprecation  struct {
+			Inference day `json:"inference"`
+		} `json:"deprecation"`
 	} `json:"data"`
+}
+
+// day is a moment in seconds since 1970, which lists give as a number or as a date.
+type day int64
+
+func (d *day) UnmarshalJSON(data []byte) error {
+	var n float64
+	var s string
+	if json.Unmarshal(data, &n) == nil && n > 0 && n < 1e11 {
+		*d = day(n)
+	} else if json.Unmarshal(data, &s) == nil {
+		for _, form := range []string{time.DateOnly, time.RFC3339} {
+			if t, err := time.Parse(form, s); err == nil && t.Unix() > 0 {
+				*d = day(t.Unix())
+			}
+		}
+	}
+	return nil // an odd one says nothing
 }
 
 // can is what a model can do: a list of words, or an object of yes and no.
@@ -261,6 +289,7 @@ func (s *Server) models(list listed) (owner string) {
 			x.Kind = "other"
 		}
 		x.Price = m.Pricing.price()
+		x.Made, x.Ends = int64(first(m.CreatedAt, m.Created)), int64(first(m.Expires, m.Deprecation.Inference))
 		s.Models = append(s.Models, x)
 	}
 	return owner
@@ -339,7 +368,25 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	if e := known(s.Engine); (e == nil || !e.shelf) && len(s.Models) >= cloudAt {
 		s.Cloud = true
 	}
+	s.dated()
 	return s, true
+}
+
+// dated keeps the days on which models came out only where they tell one from another. Most servers say that all of theirs
+// are from this moment, or from one day long ago.
+func (s *Server) dated() {
+	least, most := int64(math.MaxInt64), int64(0)
+	for _, m := range s.Models {
+		if m.Made > 0 {
+			least, most = min(least, m.Made), max(most, m.Made)
+		}
+	}
+	if s.Cloud && most-least > 24*60*60 {
+		return
+	}
+	for i := range s.Models {
+		s.Models[i].Made = 0
+	}
 }
 
 // refusedLikeAModel says whether a refusal has the shape the OpenAI API gives its errors.

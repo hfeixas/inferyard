@@ -29,7 +29,7 @@ type Tell struct {
 
 // Change is one thing that is told.
 type Change struct {
-	Kind    string    `json:"kind"` // name, model, limit or key
+	Kind    string    `json:"kind"` // name, model, limit, key or ending
 	Name    string    `json:"name"`
 	Machine string    `json:"machine,omitempty"`
 	State   string    `json:"state"` // ready, fallback or down; near or full
@@ -55,7 +55,7 @@ type thing struct {
 	Machine string `json:"machine,omitempty"`
 	Told    string `json:"told"`
 	Most    int64  `json:"most,omitempty"` // of a limit: how high it is, and the day or month it was told of
-	Term    int    `json:"term,omitempty"`
+	Term    int    `json:"term,omitempty"` // of an ending: the day it is on
 
 	state, text  string
 	scope, limit string    // whose limit it is, and which
@@ -130,9 +130,10 @@ func (g *Gateway) lookAt(now time.Time) {
 // signs says how each name is doing, how near each limit is, and each model that was seen to answer, unless someone took it
 // away on purpose.
 func (g *Gateway) signs(to Tell) map[string]thing {
-	all, out := g.fleet.backends(), map[string]thing{}
+	all, out, names := g.fleet.backends(), map[string]thing{}, []NameView(nil)
 	for _, a := range g.store.Aliases() {
 		v := g.doing(a, all)
+		names = append(names, v)
 		t := thing{Kind: "name", Name: a.Name, state: v.State}
 		at := v.Model + " on " + v.Machine
 		switch v.State {
@@ -147,6 +148,7 @@ func (g *Gateway) signs(to Tell) map[string]thing {
 		}
 		out["name "+a.Name] = t
 	}
+	endings(names, g.gate.now(), out)
 	if !to.NoLimits {
 		g.nearing(g.gate.now(), out)
 	}
@@ -193,15 +195,15 @@ func (w *watcher) look(now time.Time, signs map[string]thing) (said []Change) {
 		is, was := signs[id], w.all[id]
 		if was == nil {
 			told := is.state
-			if is.Kind == "name" && !w.new {
-				told = nameReady // a name is made to be answered
+			if (is.Kind == "name" || is.Kind == "ending") && !w.new {
+				told = nameReady // a name is made to be answered, and to go on being so
 			}
 			t := is
 			t.Told = told
 			was, w.all[id], changed = &t, &t, true
 		}
 		quiet := is.state == was.Told
-		if is.Kind == "limit" || is.Kind == "key" {
+		if is.Kind == "limit" || is.Kind == "key" || is.Kind == "ending" {
 			var again bool
 			quiet, again = was.settled(is)
 			changed = changed || again
