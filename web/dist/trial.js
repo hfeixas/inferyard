@@ -22,6 +22,22 @@ export function trial(from, name) {
   menu(from, `Try another model on 1 in 10 conversations of ${name}`, { placeholder: 'Find a model', items: () => choices(go, a).filter((c) => !isAuto(c.text) && !same(c.text, a.targets[0])) })
 }
 
+/** The names a model could be tried for: all but those it answers for already. */
+export const triable = (id) => state.aliases.filter((a) => !same(a.targets[0], id)).sort((a, b) => a.name.localeCompare(b.name))
+
+/** The other way round: a model that did well gets some of the conversations of a name. */
+export const trialOf = (from, id) => menu(from, `Give ${id} 1 in 10 conversations of`, { placeholder: 'Find a name', items: () => triable(id).map((a) => {
+  const on = a.trial && same(a.trial.model, id)
+  return { id: a.name, text: a.name, note: on ? 'On trial there already' : a.trial ? `Ends the trial of ${a.trial.model}` : `now ${a.targets[0]}`, still: !!a.trial, end: a.trial && !on && h('span.state.busy', 'Has a trial'), act: () => on ? compared(a.name) : start(a, id) }
+}) })
+
+async function start(was, model) {
+  try {
+    await api('PUT', at(was.name), { model, share: 10 }); await page.load(); page.render()
+    toast(`${model} now gets 1 in 10 conversations of ${was.name}. The Models page shows how it does`, () => was.trial ? restore(was) : api('DELETE', at(was.name)))
+  } catch (e) { toast(e.message) }
+}
+
 let got = null, asked = 0
 /** The figures are asked for again as requests come in, though not with every one. */
 async function look(name) {

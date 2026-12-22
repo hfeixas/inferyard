@@ -3,6 +3,7 @@ import { $, copy, COSTS, count, h, icon, live, money, page, plural, rate, span, 
 import { bill } from './prices.js'
 import { menu } from './menu.js'
 import { how, mac, room, useFor } from './models.js'
+import { triable, trialOf } from './trial.js'
 
 const MOST = 4
 const t = { prompt: '', system: '', most: 4000, picks: null, cards: new Map(), run: null }
@@ -30,7 +31,7 @@ export function compare() {
   if (wish.length) { history.replaceState(null, '', '#/try'); if (!t.run) { t.picks = begin(all, ...wish); t.cards.clear() } }
   if (!t.picks?.length && all.size) t.picks = begin(all)
   const picks = t.picks || [], done = picks.map((to) => t.cards.get(to)).filter((c) => c?.is === 'done')
-  return h('div.try', h('.head', h('div', h('h1', 'Try'), h('p', 'Ask up to four models the same thing, and put the better one behind a name.'))),
+  return h('div.try', h('.head', h('div', h('h1', 'Try'), h('p', 'Ask up to four models the same thing, then put the better one behind a name or on trial.'))),
     h('form.panel.asker', { onsubmit: (e) => { e.preventDefault(); if (!t.run) ask(); else if (performance.now() - t.began > 500) t.run.abort() } },
       h('label', { for: 'prompt' }, 'Your question'),
       h('textarea', { id: 'prompt', rows: 3, placeholder: `Something you would really ask. ${mac ? '⌘' : 'Ctrl'} Enter sends it.`, oninput: (e) => { t.prompt = e.target.value; page.render() }, onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } } }, t.prompt),
@@ -140,7 +141,8 @@ function card(to, p, done) {
     c?.is === 'failed' && h('p.pad.failing', c.why),
     c?.text ? h('.said', written(c.text)) : !c ? h('p.pad.soft', 'Its answer comes here.') : c.is === 'done' && h('p.pad.soft', c.end === 'length' ? 'It used up its length before it said anything.' : 'It said nothing.'),
     c?.text && c.end === 'length' && h('p.pad.small.busy', 'Cut off at the longest answer you allow.'),
-    over && h('footer', c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'), c.is === 'done' && h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…')))
+    over && h('footer', c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'), c.is === 'done' && [h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…'),
+      triable(id).length > 0 && h('button', { type: 'button', 'aria-label': `Trial for… ${id}`, title: 'Give it a share of a name’s real conversations', onclick: (e) => trialOf(e.currentTarget, id) }, 'Trial for…')]))
 }
 
 /** An answer with its code set apart. It stays text: nothing a model writes becomes part of the page. */

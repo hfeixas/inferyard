@@ -285,7 +285,7 @@ the most that it can cost.
 ### Giving a new model some of the work
 
 One question says little about a model. A trial lets it work: choose **Trial** on a name, then the model. It gets 1 in 10 of
-the conversations that ask for that name, or the share you set.
+the conversations that ask for that name, or the share you set. On the Try page, **Trial for** under an answer does the same.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/trial-dark.png">
