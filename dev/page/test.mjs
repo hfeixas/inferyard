@@ -375,6 +375,32 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('#bell').click(); await page.locator('.more summary').click(); await page.locator('button:has-text("Make a key and copy")').click()
   const key = await (await page.waitForFunction(() => document.querySelector('dialog pre').innerText.match(/credentials: (iy_[\w-]+)/)?.[1])).jsonValue(), read = await fetch(base + '/metrics', { headers: { Authorization: 'Bearer ' + key } })
   say(read.ok && /^inferyard_name_up\{name="coding"\} 1$/m.test(await read.text()), 'Prometheus can read the metrics with the key made for it', String(read.status)); await press('Escape')
+  // A cloud with a key of its own: a wrong key first, then the right one, a request, another key, and gone again.
+  {
+  let good = 'sk-made-up-by-the-test-1111'; const flown = [], heron = createServer((q, a) => { let b = ''; q.on('data', (d) => { b += d }); q.on('end', () => {
+    a.setHeader('Content-Type', 'application/json')
+    if (q.headers.authorization !== 'Bearer ' + good) { a.statusCode = 401; return a.end(JSON.stringify({ error: { message: 'Incorrect API key provided: ' + q.headers.authorization } })) }
+    if (q.method === 'GET') return a.end(JSON.stringify({ data: [{ id: 'heron-1', pricing: { prompt: '0.000001', completion: '0.000002' } }, { id: 'heron-1-mini' }] }))
+    const { model, messages } = JSON.parse(b); if (!messages?.length) { a.statusCode = q.url.endsWith('/chat/completions') ? 400 : 404; return a.end('{"error":{"message":"No messages"}}') }
+    flown.push(model); a.end(JSON.stringify({ id: 'x', object: 'chat.completion', model, choices: [{ index: 0, message: { role: 'assistant', content: 'Hello from above' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 3 } }))
+  }) })
+  await new Promise((r) => heron.listen(0, '127.0.0.1', r)); const sky = `http://127.0.0.1:${heron.address().port}/v1`
+  await page.goto(base + '/#/machines'); await page.waitForSelector('main .cards'); await opens('Add a cloud'); await check(page, 'adding a cloud')
+  await page.keyboard.type('Another'); await page.waitForSelector('#base'); await page.locator('#base').focus(); await page.keyboard.type(sky); await press('Tab'); await page.keyboard.type('sk-a-wrong-one-2222'); await press('Enter')
+  await page.waitForFunction(() => /doesn't accept this key/.test(document.querySelector('#key-err').innerText)); const no1 = await page.locator('#key-err').innerText()
+  say(/^127\.0\.0\.1:\d+ doesn't accept this key\.$/.test(no1) && await page.evaluate(() => document.activeElement.id === 'key' && document.activeElement.getAttribute('aria-invalid') === 'true'), 'keyboard: a cloud’s wrong key is said beside its field', no1)
+  await page.locator('#called').fill('heron'); await page.locator('#key').fill(good); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  await page.waitForFunction(() => /heron is ready, with 2 models/.test(document.querySelector('#toast').innerText)); const its = page.locator('.clouds .card', { hasText: 'heron' })
+  await page.waitForFunction(() => /Key ends in 1111/.test(document.querySelector('.clouds')?.innerText)); say(/2 models/.test(await its.innerText()) && !flown.length, 'keyboard: added a cloud, and nothing was asked of it', await its.innerText()); await check(page, 'Machines, with a cloud')
+  const as = { headers: { Authorization: 'Bearer ' + admin } }, its2 = await (await fetch(base + '/api/keys', { ...as, method: 'POST', body: '{"name":"heron test"}' })).json(), fly = () => fetch(base + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + its2.secret }, body: JSON.stringify({ model: 'heron/heron-1', messages: [{ role: 'user', content: 'Hello' }] }) })
+  const up = await fly(); say(up.ok && /Hello from above/.test(await up.text()) && flown.join() === 'heron-1', 'a tool can ask for its models', `${up.status} ${flown}`)
+  await page.goto(base + '/#/'); await page.waitForFunction(() => /heron\s+Cloud/.test(document.querySelector('.yard')?.innerText)); await page.locator('.machine', { hasText: 'heron' }).getByRole('button', { name: 'Choose a model…' }).click()
+  say(/heron-1-mini/.test(await page.locator('.options').innerText()), 'and they can be chosen for a name'); await press('Escape')
+  good = 'sk-made-up-by-the-test-3333'; await page.goto(base + '/#/machines'); await opens('New key for heron'); await page.keyboard.type(good); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  await page.waitForFunction(() => /Key ends in 3333/.test(document.querySelector('.clouds')?.innerText)); say((await fly()).ok, 'keyboard: gave it another key')
+  const shows = (await Promise.all(['/api/accounts', '/api/fleet', '/api/clouds', '/api/requests'].map(async (p) => (await fetch(base + p, as)).text()))).join() + await page.content(); say(!shows.includes(good) && !shows.includes('sk-a-wrong'), 'a cloud’s key is in nothing the page gets')
+  await opens('Remove heron'); await to(/^Remove it/); await press('Enter'); await page.waitForSelector('.clouds', { state: 'detached' }); say((await fly()).status === 404, 'keyboard: removed it, and its models are gone'); heron.closeAllConnections(); heron.close()
+  }
   say(!page.errors.length, 'no errors by keyboard', page.errors.join('\n    '))
 })().catch((e) => say(false, 'keyboard', e.message.split('\n')[0]))])
 await browser.close()

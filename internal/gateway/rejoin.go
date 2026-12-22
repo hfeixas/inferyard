@@ -45,8 +45,11 @@ func (f *fleet) remember() error {
 	kept, now := map[string]lastSeen{}, []string{}
 	f.mu.RLock()
 	for id, m := range f.machines {
+		if m.door != nil {
+			continue // kept with its key
+		}
 		was := lastSeen{Servers: m.Servers}
-		if time.Since(m.seen) > goneAfter && !f.expected(m) {
+		if m.away() && !f.expected(m) {
 			was.Seen = m.lastSeen()
 		}
 		kept[id] = was

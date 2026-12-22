@@ -19,6 +19,9 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
+- **Takes clouds too.** Paste a key for OpenAI, Anthropic, OpenRouter, Google Gemini or [another cloud](#clouds), and its models
+  stand beside your own: as a fallback behind a name, or asked for directly. Every tool can use every one of them, whatever
+  format each speaks.
 - **Knows which cloud models are yours.** A cloud lists everything it sells. Azure lists hundreds of models, and answers
   only for the ones you have set up. Inferyard finds out which those are, without paying for an answer, and offers only
   them. A cloud is used only when you or a tool ask for one of its models.
@@ -104,6 +107,21 @@ a stopped one too. Programs that aren't model servers are asked once or twice, a
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
 
+## Clouds
+
+**Add a cloud** on the Machines page takes a key for OpenAI, Anthropic, OpenRouter, Azure AI Foundry, Google Gemini, Mistral,
+DeepSeek, xAI, Moonshot, Groq, Cerebras, Together or Fireworks, or the address of any other that speaks OpenAI's format or
+Claude's. The gateway asks it directly, so no proxy has to run anywhere.
+
+- The key is checked before it is saved, with questions that cost nothing. A wrong one is refused with the reason.
+- Nothing else is sent there until a tool asks for one of its models, or a name leads to one.
+- The list of models is read again every half hour. When a cloud stops accepting its key, or the account has no money left,
+  the page says so and requests go to the next choice.
+- `openai/MODEL` asks for a model at that cloud and nowhere else, also when OpenRouter has one that is called the same.
+- Two accounts at the same cloud can stand beside each other, each under a name of its own.
+
+A cloud that is reached through a proxy on one of your machines, such as LiteLLM, is found there like any other server.
+
 ## Engines
 
 What the agent reads from each, besides its list of models. "Busy" is how many requests are running and waiting, and
@@ -178,7 +196,9 @@ Other machines must then use https. The files are read again when they change, s
 **If a tool's key gets out**, remove it on the Tools page. **If the admin key does**, or a browser you signed in is lost,
 the menu at the top right signs out every other browser and makes a new admin key.
 
-The gateway stores only a hash of each key. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
+The gateway stores only a hash of each of these keys. A cloud's key it has to send, so that is kept as it is, in
+`accounts.json` in the gateway's folder, which only the user it runs as can read. It goes to that cloud alone, never along when
+a cloud sends a request elsewhere, and is in no page, log or answer. Leave that file out of backups that others can read. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
 Keys that already work from there go on working. An agent passes on only requests to a model, and only to servers it found
 itself; the gateway can't use it to reach anything else on the machine.
 
@@ -264,6 +284,7 @@ front of the path, and opens only the addresses above. Pulling and deleting mode
 | `claude-*`, made as a name | Any model that starts that way, so a tool with fixed model names works too |
 | `DeepSeek-V4.1-Flash` | That model, on the least busy machine that has it |
 | `spark-01/DeepSeek-V4.1-Flash` | That model on that machine |
+| `openai/gpt-6.1-sol` | That model at that cloud |
 
 Send `X-Inferyard-Not: MODEL, MODEL` to have any model but those, for a second opinion that isn't the first one again. The
 same model under another name or quantisation counts as the same, as far as its name tells. When nothing else can answer,

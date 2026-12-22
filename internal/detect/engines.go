@@ -87,6 +87,9 @@ func EngineName(id string) string {
 	if e := known(id); e != nil {
 		return e.name
 	}
+	if p := ProviderOf(id); p != nil {
+		return p.Name
+	}
 	return "Unknown engine"
 }
 
@@ -619,7 +622,7 @@ func elsewhere(ctx context.Context, s *Server) (reply, bool) {
 
 // kinds are the words engines have for what a model does, and ours. What isn't here is told from the model's name.
 var kinds = map[string]string{
-	"llm": "chat", "vlm": "chat", "chat": "chat", "chat_completion": "chat", "embedding": "embedding", "embeddings": "embedding", "embed": "embedding",
+	"llm": "chat", "vlm": "chat", "chat": "chat", "chat_completion": "chat", "completion_chat": "chat", "embedding": "embedding", "embeddings": "embedding", "embed": "embedding",
 	"rerank": "rerank", "reranker": "rerank", "reranking": "rerank", "image": "image", "text-to-image": "image",
 	"text-to-speech": "speech", "tts": "speech", "audio_tts": "speech",
 	"automatic-speech-recognition": "transcription", "transcription": "transcription", "audio_stt": "transcription",

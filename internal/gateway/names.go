@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hfeixas/inferyard/internal/detect"
 )
 
 // How a name is doing.
@@ -205,8 +207,10 @@ func (f *fleet) missing(target string) string {
 					continue
 				}
 				switch {
-				case time.Since(m.seen) > goneAfter:
+				case m.away():
 					why = cmp.Or(why, m.Name+", which runs "+model.ID+", is offline.")
+				case s.State == detect.NeedsKey:
+					why = cmp.Or(why, s.Why)
 				case s.State == "loading":
 					return model.ID + " is still loading on " + m.Name + "."
 				case !f.store.shared(place(id, s.Port), !s.Cloud):

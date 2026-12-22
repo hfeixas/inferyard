@@ -159,7 +159,7 @@ var documented = []struct {
 		models: []Model{{ID: "gpt-5.5", Loaded: true, Kind: "chat", Made: 1700006400, Ends: 1763078400}, {ID: "ada-002", Loaded: true, Kind: "embedding", Made: 1671408000}, {ID: "gpt-5-codex", Loaded: true, Kind: "other"}, {ID: "gpt-image-2", Loaded: true, Kind: "image"}}},
 	{engine: Unknown, from: "one with a field that isn't what others have there",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"m","context_length":"8192","capabilities":{"vision":true},"status":"up","max_model_len":4096}]}`},
-		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Kind: "chat"}}},
+		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Vision: true, Kind: "chat"}}},
 }
 
 // Days are only worth something where they tell a cloud's models apart.

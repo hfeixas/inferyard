@@ -65,7 +65,7 @@ export function limits() {
     h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
       h('thead', h('tr', h('td'), inUse().map((k) => h('th', { scope: 'col' }, kinds[k].short)))),
       group('Tools', 'A tool that reaches a limit is told why, and when to ask again.', [row(each, 'For each one without a limit of its own'), ...keyRows().map((k) => row(k, k.use.refused ? `Turned away ${plural(k.use.refused, 'time')} today` : ''))]),
-      group('Machines', 'Requests go to the next choice, or wait their turn.', b.machines.map((m) => row({ ...m, kind: 'machine' }, m.here ? '' : 'Offline'))),
+      group('Machines', 'Requests go to the next choice, or wait their turn.', b.machines.map((m) => row({ ...m, kind: 'machine' }, m.id.startsWith('machine cloud:') ? 'A cloud' : m.here ? '' : 'Offline'))),
       group('Models', b.models.some((m) => m.paid) ? 'Those at a cloud can be limited in dollars.' : '', b.models.map((m) => row({ ...m, kind: 'model' }, !m.here ? 'Not running' : m.paid && (m.unpriced ? 'At a cloud, without a price' : 'At a cloud'))),
         others().length > 0 && h('button.plain', { type: 'button', onclick: (e) => another(e.currentTarget, others) }, icon('plus'), 'Another cloud model')))), priceNote())
 }

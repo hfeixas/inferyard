@@ -49,7 +49,7 @@ const (
 	lookEvery  = 24 * time.Hour
 	askAtOnce  = 6
 	rules      = 2
-	madeUp     = "inferyard-made-up-name"
+	madeUp     = detect.MadeUp
 )
 
 func newCatalogue(dir string) *catalogue {
@@ -151,12 +151,15 @@ func (f *fleet) clouds() (out []backend) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	for id, m := range f.machines {
-		if time.Since(m.seen) > goneAfter {
+		if m.away() {
 			continue
 		}
 		for _, s := range m.Servers {
+			if p := detect.ProviderOf(s.Engine); m.door != nil && p != nil && p.Whole {
+				continue // its list holds only what can be asked for
+			}
 			if at := place(id, s.Port); s.Cloud && s.Front == 0 && s.State == detect.Ready && len(s.Models) >= manyModels && f.store.shared(at, false) {
-				out = append(out, backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, transport: m.transport})
+				out = append(out, backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, transport: m.way()})
 			}
 		}
 	}
@@ -334,6 +337,9 @@ func (g *Gateway) checkCloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.catalogue.again(in.Place)
+	if name, is := strings.CutPrefix(machineAt(in.Place), accountID); is {
+		g.accounts.hurry(name)
+	}
 	w.WriteHeader(204)
 }
 

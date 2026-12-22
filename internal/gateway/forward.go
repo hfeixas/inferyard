@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hfeixas/inferyard/internal/detect"
 	"github.com/hfeixas/inferyard/internal/translate"
 )
 
@@ -729,6 +730,10 @@ func (a *attempt) verdict() (again bool, fault string, sure bool) {
 		return true, "It stopped answering.", true
 	case a.status == 200:
 		return false, "", false
+	case a.status == 402:
+		return true, "Its account is out of credit.", true
+	case a.status == 403 && a.b.cloud() && !detect.RefusesKey(a.status, a.body):
+		return true, "", false // it won't do this one: not this model, or not this text
 	case a.status == 401 || a.status == 403:
 		return true, "It no longer takes the key it was given.", true
 	case a.status == 404:
@@ -853,6 +858,8 @@ func (x *exchange) run(order []backend) string {
 				x.fail(502, []byte("The server for "+a.b.model.ID+" on "+a.b.name+" isn't answering."))
 			case a.err != nil:
 				x.fail(503, []byte(a.b.name+" stopped answering, and nothing else serves "+x.name+"."))
+			case fault != "" && (a.status == 401 || a.status == 403): // the client's own key is fine
+				x.fail(502, []byte("The key that "+a.b.name+" was given for "+a.b.model.ID+" is no longer accepted."))
 			case a.status == 404 && jobs[x.api].media:
 				x.fail(404, []byte(x.g.notFor(x.api, x.name, a.b)))
 			default:

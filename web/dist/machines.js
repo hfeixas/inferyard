@@ -2,6 +2,7 @@
 import { $, api, code, dialog, engine, h, icon, listed, offered, page, pane, plural, sheet, state, status, sure, toast, ago } from './ui.js'
 import { held, limitButton, rowOf } from './limits.js'
 import { how, share } from './models.js'
+import { cloudButton, clouds } from './clouds.js'
 
 const download = 'mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard'
 
@@ -17,7 +18,7 @@ async function newJoin() { state.join = (await api('POST', '/join')).key; page.r
 
 const add = () => sheet(() => pane({ title: 'Add a machine', sub: 'Inferyard finds the model servers already running there. It never starts, stops or changes them.', body: joining() }), { live: true, wide: true })
 
-export const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Inferyard finds the model servers already running there. It never starts, stops or changes them.'), h('.panel', joining()))
+export const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Inferyard finds the model servers already running there. It never starts, stops or changes them.'), h('.panel', joining()), h('.or', h('p.soft', 'Or start with a cloud, if you have a key for one.'), cloudButton()))
 
 const drop = (m) => sure(`Remove ${m.name}?`, [(m.online ? 'It is cut off at once, with any answer it is in the middle of.' : 'It is away now, and won’t be let in when it returns.') + ' Your other machines stay.',
   'The join key ends too, so it can’t come back by itself. To add a machine later, this one included, make a new join key.'], 'Remove it',
@@ -40,11 +41,12 @@ function server(m, s) {
 
 export function machines() {
   if (!state.machines.length) return welcome()
-  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.')), h('button.main', { onclick: add }, icon('plus'), 'Add a machine')),
-    h('.cards', state.machines.map((m) => {
+  const own = state.machines.filter((m) => !m.account)
+  return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.')), h('.buttons', cloudButton(), h('button.main', { onclick: add }, icon('plus'), 'Add a machine'))),
+    own.length ? h('.cards', { 'data-key': 'machines' }, own.map((m) => {
       const row = rowOf('machine ' + m.id)
       return h('section.panel.card', { 'data-key': 'machine ' + m.id, 'aria-label': m.name }, h('header', h('div', h('h2', m.name), h('p.small.soft', [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', '))), m.online ? status('ready', 'Online') : status('away', 'Away')),
         h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet.')),
         h('footer', h('span.small.soft', held(row) || `Agent ${m.version || 'unknown'}`), h('.acts', limitButton(row), h('button.plain.danger', { 'aria-label': 'Remove ' + m.name, onclick: () => drop(m) }, 'Remove'))))
-    })))
+    })) : h('p.soft', 'No machine has joined yet.'), clouds())
 }

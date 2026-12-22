@@ -177,7 +177,7 @@ var errTaken = errors.New("another machine has joined under this one's id. If th
 
 // Join lets a machine in with a key of its own.
 func (st *Store) Join(id, key string) error {
-	if id == "" || len(id) > 100 || len(key) < 40 || len(key) > 200 {
+	if id == "" || strings.HasPrefix(id, accountID) || len(id) > 100 || len(key) < 40 || len(key) > 200 {
 		return errors.New("that isn't a machine's id and key")
 	}
 	st.mu.Lock()
@@ -213,6 +213,15 @@ func (st *Store) DropMachine(id string) error {
 	}
 	st.s.Join = ""
 	delete(st.s.Limits, machineScope(id))
+	return st.save()
+}
+
+// dropAccount forgets what was set for a cloud that is removed.
+func (st *Store) dropAccount(id string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	delete(st.s.Limits, machineScope(id))
+	delete(st.s.Shared, place(id, accountPort))
 	return st.save()
 }
 

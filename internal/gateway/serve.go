@@ -65,6 +65,7 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 	go g.gatherOn(ctx)
 	go g.watch(ctx)
 	go g.stock(ctx)
+	go g.accounts.keepUp(ctx)
 	if own != nil {
 		handler = secureOnly(handler)
 	}

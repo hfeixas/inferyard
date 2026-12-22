@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"encoding/json"
 	"hash/fnv"
 	"net/http"
@@ -25,8 +26,20 @@ type machine struct {
 	began     map[string]time.Time // when each model was first ready, by port and name; zero if it was before we looked
 	pool      *tunnel.Pool
 	transport *http.Transport
-	last      time.Time // when it was seen by an earlier run of the gateway, if it was away already
-	due       bool      // it was here when the gateway stopped
+	last      time.Time         // when it was seen by an earlier run of the gateway, if it was away already
+	due       bool              // it was here when the gateway stopped
+	door      http.RoundTripper // of a cloud that the gateway asks itself: there is no agent and no tunnel
+}
+
+// away says that a machine has stopped reporting. A cloud never reports.
+func (m *machine) away() bool { return m.door == nil && time.Since(m.seen) > goneAfter }
+
+// way is how requests get there.
+func (m *machine) way() http.RoundTripper {
+	if m.door != nil {
+		return m.door
+	}
+	return m.transport
 }
 
 // fleet is every machine, what it serves, and what we have sent there.
@@ -75,7 +88,7 @@ func (f *fleet) report(r agent.Report) {
 		m = &machine{}
 		f.machines[r.ID] = m
 	}
-	back := time.Since(m.seen) > goneAfter
+	back := m.away()
 	was := shape(m.Servers)
 	for _, now := range r.Servers { // an engine whose own numbers move is alive
 		for _, s := range m.Servers {
@@ -127,6 +140,18 @@ func shape(all []detect.Server) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// seat puts a cloud's account in the fleet, or what has become of it.
+func (f *fleet) seat(id, name string, s detect.Server, door http.RoundTripper) {
+	f.mu.Lock()
+	m := f.machines[id]
+	news := m == nil || m.Name != name || shape(m.Servers) != shape([]detect.Server{s})
+	f.machines[id] = &machine{Report: agent.Report{ID: id, Name: name, Servers: []detect.Server{s}}, door: door}
+	f.mu.Unlock()
+	if news {
+		f.changed()
+	}
 }
 
 func (f *fleet) tunnel(id string) *tunnel.Pool {
@@ -187,7 +212,7 @@ func (f *fleet) backends() []backend {
 	defer f.mu.RUnlock()
 	var out []backend
 	for id, m := range f.machines {
-		if time.Since(m.seen) > goneAfter {
+		if m.away() {
 			continue
 		}
 		for _, s := range m.Servers {
@@ -200,7 +225,7 @@ func (f *fleet) backends() []backend {
 				busy = max(busy, s.Load.Running+s.Load.Waiting)
 			}
 			for _, model := range f.catalogue.there(at, s) {
-				b := backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.transport}
+				b := backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.way()}
 				if len(rules) > 0 {
 					b.limit = f.limit(server(rules, b))
 				}
@@ -363,10 +388,12 @@ func (f *fleet) why(name string) string {
 					switch {
 					case s.Cloud && f.catalogue.gone(place(id, s.Port), model.ID):
 						return model.ID + " is listed by the cloud behind " + m.Name + ", but isn't set up there. Once it is, choose Check again on the Models page."
-					case time.Since(m.seen) > goneAfter:
+					case m.away():
 						return m.Name + ", which serves " + model.ID + ", can't be reached."
 					case s.State == detect.Loading:
 						return model.ID + " on " + m.Name + " is still starting."
+					case s.State == detect.NeedsKey:
+						return s.Why
 					case s.State == detect.Failing:
 						return model.ID + " on " + m.Name + " isn't answering. " + s.Why
 					}
@@ -378,11 +405,16 @@ func (f *fleet) why(name string) string {
 }
 
 func serving(all []backend, name string) []backend {
-	var out []backend
+	var out, there []backend
 	for _, b := range all {
-		if strings.EqualFold(b.model.ID, name) || strings.EqualFold(b.name+"/"+b.model.ID, name) {
+		if strings.EqualFold(b.name+"/"+b.model.ID, name) {
+			there = append(there, b)
+		} else if strings.EqualFold(b.model.ID, name) {
 			out = append(out, b)
 		}
+	}
+	if len(there) > 0 { // OpenRouter calls OpenAI's models openai/…, and somebody who has both means the one they named
+		return there
 	}
 	return out
 }
@@ -514,7 +546,8 @@ type MachineView struct {
 	MemoryGB int          `json:"memoryGB,omitempty"`
 	Version  string       `json:"version"`
 	Online   bool         `json:"online"`
-	Seen     time.Time    `json:"seen,omitzero"` // when it last reported, if it is known
+	Account  bool         `json:"account,omitempty"` // it is a cloud that the gateway asks itself
+	Seen     time.Time    `json:"seen,omitzero"`     // when it last reported, if it is known
 	Servers  []ServerView `json:"servers"`
 }
 
@@ -524,7 +557,7 @@ func (f *fleet) view() []MachineView {
 	defer f.mu.RUnlock()
 	out := []MachineView{}
 	for id, m := range f.machines {
-		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.lastSeen().UTC(), Servers: []ServerView{}}
+		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: !m.away(), Account: m.door != nil, Seen: m.lastSeen().UTC(), Servers: []ServerView{}}
 		for _, s := range m.Servers {
 			at := place(id, s.Port)
 			models := f.catalogue.there(at, s)
@@ -581,7 +614,9 @@ func (f *fleet) view() []MachineView {
 		}
 		out = append(out, v)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b MachineView) int { // clouds come last
+		return cmp.Or(bit(a.Account)-bit(b.Account), strings.Compare(a.Name, b.Name))
+	})
 	return out
 }
 
@@ -589,7 +624,7 @@ func (f *fleet) online(id string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	m := f.machines[id]
-	return m != nil && time.Since(m.seen) <= goneAfter
+	return m != nil && !m.away()
 }
 
 func (f *fleet) forget(id string) {

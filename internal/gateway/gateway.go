@@ -40,6 +40,7 @@ type Gateway struct {
 	doors     *doors
 	watcher   *watcher
 	catalogue *catalogue
+	accounts  *accounts
 	log       *slog.Logger
 	version   string
 	// publicList is where public prices are looked up, when it isn't the usual place.
@@ -78,6 +79,9 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
 	g.fleet.recall(dir)
+	if g.accounts, err = openAccounts(dir, g); err != nil {
+		return nil, nil, err
+	}
 	return g, fresh, nil
 }
 
@@ -224,6 +228,10 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/clouds", g.reads(g.inClouds))
 	mux.HandleFunc("POST /api/clouds", g.admin(g.checkCloud))
+	mux.HandleFunc("GET /api/accounts", g.admin(g.accounts.list))
+	mux.HandleFunc("POST /api/accounts", g.admin(g.accounts.add))
+	mux.HandleFunc("PUT /api/accounts/{id}", g.admin(g.accounts.renew))
+	mux.HandleFunc("DELETE /api/accounts/{id}", g.admin(g.accounts.remove))
 	mux.HandleFunc("POST /api/join", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		key, err := g.store.NewJoin()
 		if bad(w, err) {

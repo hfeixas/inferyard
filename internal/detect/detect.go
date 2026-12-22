@@ -176,6 +176,8 @@ type listed struct {
 		ContextLength    int      `json:"context_length"`
 		ContextWindow    int      `json:"context_window"`
 		MaxContextWindow int      `json:"max_context_window"`
+		MaxInput         int      `json:"max_input_tokens"`
+		MaxContext       int      `json:"max_context_length"`
 		InputTypes       []string `json:"input_types"`
 		Architecture     struct {
 			Input []string `json:"input_modalities"`
@@ -189,6 +191,7 @@ type listed struct {
 		} `json:"status"`
 		Loaded       *bool    `json:"loaded"`
 		Type         string   `json:"model_type"`
+		Sort         string   `json:"type"`
 		Task         string   `json:"task"`
 		Labels       []string `json:"labels"`
 		Capabilities can      `json:"capabilities"`
@@ -237,6 +240,9 @@ func (c *can) UnmarshalJSON(data []byte) error {
 	if json.Unmarshal(data, &said) == nil {
 		*c = can{}
 		for w, v := range said {
+			if more, ok := v.(map[string]any); ok && more["supported"] != nil { // as Anthropic says it
+				v = more["supported"]
+			}
 			yes, isBool := v.(bool)
 			(*c)[strings.ToLower(w)] = yes || !isBool && v != nil
 		}
@@ -269,14 +275,14 @@ func (s *Server) models(list listed) (owner string) {
 		}
 		twice[m.ID] = true
 		owner = first(m.OwnedBy, owner)
-		x := Model{ID: m.ID, Loaded: true, Context: first(m.MaxModelLen, m.ContextLength, m.ContextWindow, m.MaxContextWindow, m.Meta.Ctx, m.Meta.CtxTrain)}
+		x := Model{ID: m.ID, Loaded: true, Context: first(m.MaxModelLen, m.ContextLength, m.ContextWindow, m.MaxContextWindow, m.MaxInput, m.MaxContext, m.Meta.Ctx, m.Meta.CtxTrain)}
 		if m.Status.Value != "" {
 			x.Loaded = m.Status.Value == "loaded"
 		} else if m.Loaded != nil {
 			x.Loaded = *m.Loaded
 		}
-		x.Vision = slices.Contains(m.InputTypes, "image") || slices.Contains(m.Architecture.Input, "image") || slices.Contains(m.Labels, "vision") || strings.EqualFold(m.Type, "vlm")
-		for _, word := range slices.Concat([]string{m.Type, m.Task}, m.Labels) {
+		x.Vision = slices.Contains(m.InputTypes, "image") || slices.Contains(m.Architecture.Input, "image") || slices.Contains(m.Labels, "vision") || strings.EqualFold(m.Type, "vlm") || m.Capabilities["vision"] || m.Capabilities["image_input"]
+		for _, word := range slices.Concat([]string{m.Type, m.Sort, m.Task}, m.Labels) {
 			x.Kind = first(x.Kind, kinds[strings.ToLower(word)])
 		}
 		for _, word := range slices.Sorted(maps.Keys(m.Capabilities)) {
@@ -285,8 +291,10 @@ func (s *Server) models(list listed) (owner string) {
 			}
 		}
 		x.Kind = first(x.Kind, KindOf(m.ID))
-		if chats, says := m.Capabilities["chat_completion"]; says && !chats && x.Kind == "chat" {
-			x.Kind = "other"
+		for _, word := range []string{"chat_completion", "completion_chat"} { // Azure's word, and Mistral's
+			if chats, says := m.Capabilities[word]; says && !chats && x.Kind == "chat" {
+				x.Kind = "other"
+			}
 		}
 		x.Price = m.Pricing.price()
 		x.Made, x.Ends = int64(first(m.CreatedAt, m.Created)), int64(first(m.Expires, m.Deprecation.Inference))

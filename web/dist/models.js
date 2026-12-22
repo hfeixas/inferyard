@@ -3,6 +3,7 @@ import { age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog,
 import { held, limit, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
 import { welcome } from './machines.js'
+import { called } from './clouds.js'
 import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
@@ -141,14 +142,14 @@ const sorts = { embedding: 'Embeddings', rerank: 'Ranks results', image: 'Makes 
 const unfolded = new Set()
 
 function running() {
-  const idle = state.machines.reduce((n, m) => n + (m.online ? m.servers.filter((s) => !s.front && !offered(m, s) && s.state !== 'loading').length : 0), 0)
+  const idle = state.machines.reduce((n, m) => n + (m.online && !m.account ? m.servers.filter((s) => !s.front && !offered(m, s) && s.state !== 'loading').length : 0), 0)
   return h('section.yard', { 'aria-label': 'Running' }, h('.over2', h('h2.lead', 'Models running now'), idle > 0 && h('a.small', { href: '#/machines' }, `${plural(idle, 'more server')} found, not in use`)), state.machines.map(machine))
 }
 
 function machine(m) {
   const servers = m.online ? m.servers.filter((s) => offered(m, s) || (s.shared && s.state === 'loading')) : [], row = rowOf('machine ' + m.id)
-  return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.name), h('span.small.soft', m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet'), !m.online && status('away'),
-    m.online && !servers.length && h('span.small.soft', 'No model is running'), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
+  return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.account ? called(m) : m.name), h('span.small.soft', m.account ? 'Cloud' : m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet'), !m.online && status('away'),
+    m.online && !servers.length && (m.account ? h('a.small', { href: '#/machines' }, m.servers[0].state === 'needs-key' ? 'Needs a new key' : 'Not in use') : h('span.small.soft', 'No model is running')), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
   servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
 }
 

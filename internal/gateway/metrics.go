@@ -129,6 +129,9 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 
 	machines, up, slots, busy, waiting := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for _, m := range g.fleet.view() {
+		if m.Account {
+			continue // a cloud has no agent
+		}
 		machines[labels("machine", m.Name)] = bit01(m.Online)
 		for _, s := range m.Servers {
 			if !s.Shared {

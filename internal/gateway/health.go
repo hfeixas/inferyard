@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -101,6 +103,13 @@ func (h *health) bad(key, why string, sure bool) bool {
 	begins := !p.waking
 	p.waking = true
 	return begins
+}
+
+// clear forgets what went wrong at a place.
+func (h *health) clear(place string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	maps.DeleteFunc(h.pulse, func(key string, _ *pulse) bool { return strings.HasPrefix(key, place+" ") })
 }
 
 // pause leaves a server alone for as long as it asked.
