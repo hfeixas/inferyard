@@ -38,6 +38,15 @@ for kind in gateway agent; do
 done
 until_true "the gateway answers again" up
 until_true "the agent has joined again" joined
+if [ "$(uname)" = Linux ]; then # systemd holds the port while the gateway is replaced
+  (n=0; while [ $n -lt 150 ]; do n=$((n + 1)); curl -fsS -m 10 "$at/health" >/dev/null 2>>"$work/refused" || echo refused >> "$work/refused"; sleep 0.02; done) &
+  asking=$!
+  for i in 1 2 3; do systemctl --user restart inferyard-gateway; sleep 0.5; done
+  wait $asking
+  if [ -s "$work/refused" ]; then echo "FAILED: refused while it restarted: $(sort "$work/refused" | uniq -c | head -3)"; exit 1; fi
+  echo "ok: nobody was refused while it restarted three times"
+  until_true "the agent is back after that" joined
+fi
 agent
 until_true "installing over itself works" joined
 "$it" uninstall agent >/dev/null; "$it" uninstall gateway >/dev/null

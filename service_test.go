@@ -27,6 +27,20 @@ func TestServiceFiles(t *testing.T) {
 	}
 }
 
+func TestThePortIsHeldWhileTheGatewayIsReplaced(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd's work")
+	}
+	for listen, want := range map[string]string{"100.64.0.10:4141": "\nListenStream=100.64.0.10:4141\n", ":4141": "\nListenStream=4141\n", "[::1]:4141": "\nListenStream=[::1]:4141\n", "yard.local:4141": "", "127.0.0.1:0": ""} {
+		if got := (service{kind: "gateway", args: []string{"--listen", listen}}).socket(); !strings.Contains(got, want) || (want == "") != (got == "") {
+			t.Errorf("%s: %s", listen, got)
+		}
+	}
+	if got := (service{kind: "agent"}).socket(); got != "" {
+		t.Error("an agent has no port:", got)
+	}
+}
+
 func TestInstallSaysWhatIsMissing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("INFERYARD_JOIN", "")

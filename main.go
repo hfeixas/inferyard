@@ -152,7 +152,10 @@ func runGateway(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	l, err := net.Listen("tcp", o.listen)
+	l, err := handed()
+	if l == nil && err == nil {
+		l, err = net.Listen("tcp", o.listen)
+	}
 	if err != nil {
 		return err
 	}
@@ -169,6 +172,17 @@ func runGateway(ctx context.Context, args []string) error {
 		own = &gateway.Files{Cert: o.cert, Key: o.key}
 	}
 	return g.Serve(ctx, l, own)
+}
+
+// handed is the port that systemd holds for this program, and goes on holding while another takes its place; nil when it
+// doesn't.
+func handed() (net.Listener, error) {
+	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
+		return nil, nil
+	}
+	f := os.NewFile(3, "socket")
+	defer f.Close()
+	return net.FileListener(f)
 }
 
 // openPage opens the web page in this machine's browser, signed in, and prints the link for a machine without one.

@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,36 @@ func (s service) path() string {
 		return filepath.Join(s.home, ".config", "systemd", "user", "inferyard-"+s.kind+".service")
 	}
 }
+
+// socket is the unit that has systemd hold the gateway's port, so that whoever connects while the program is being replaced
+// waits a moment instead of being refused. FreeBind lets it listen on the address of a network that isn't up yet. It is "" when
+// there is none: for an agent, or an address that systemd can't take.
+func (s service) socket() string {
+	if runtime.GOOS != "linux" || s.kind != "gateway" {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(parseGateway(s.args).listen)
+	if n, wrong := strconv.Atoi(port); err != nil || wrong != nil || n == 0 || (host != "" && net.ParseIP(host) == nil) {
+		return ""
+	}
+	at := port
+	if host != "" {
+		at = net.JoinHostPort(host, port)
+	}
+	return `[Unit]
+Description=Inferyard gateway's port
+
+[Socket]
+ListenStream=` + at + `
+FreeBind=yes
+Backlog=4096
+
+[Install]
+WantedBy=sockets.target
+`
+}
+
+func (s service) socketPath() string { return strings.TrimSuffix(s.path(), ".service") + ".socket" }
 
 func (s service) log() string { return filepath.Join(s.home, ".inferyard", s.kind+".log") }
 
@@ -86,11 +117,12 @@ func (s service) unit() string {
 Description=Inferyard ` + s.kind + `
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=` + strings.Join(args, " ") + `
 Restart=always
-RestartSec=5
+RestartSec=1
 
 [Install]
 WantedBy=` + wanted + "\n"
@@ -133,6 +165,9 @@ func install(ctx context.Context, args []string) error {
 	}
 	if show {
 		fmt.Print(text)
+		if socket := s.socket(); socket != "" {
+			fmt.Printf("\n# %s\n%s", filepath.Base(s.socketPath()), socket)
+		}
 		return nil
 	}
 	if _, err := exec.LookPath("systemctl"); err != nil && runtime.GOOS == "linux" {
@@ -162,7 +197,7 @@ func install(ctx context.Context, args []string) error {
 	if err := s.start(ctx); err != nil {
 		if before != nil { // leave nothing behind that wasn't there
 			s.stop(ctx)
-			os.Remove(s.path())
+			s.remove()
 		}
 		return err
 	}
@@ -194,7 +229,7 @@ func uninstall(ctx context.Context, args []string) error {
 		return fmt.Errorf("the %s isn't installed here", s.kind)
 	}
 	s.stop(ctx)
-	if err := os.Remove(s.path()); err != nil {
+	if err := s.remove(); err != nil {
 		return err
 	}
 	if runtime.GOOS == "linux" {
@@ -215,13 +250,30 @@ func (s service) domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 
 func (s service) start(ctx context.Context) error {
 	if runtime.GOOS == "linux" {
+		unit, socket := "inferyard-"+s.kind+".service", "inferyard-"+s.kind+".socket"
+		text, err := os.ReadFile(s.socketPath())
+		if s.socket() != string(text) || err != nil && s.socket() != "" { // the port changes hands, so for once it is let go of
+			s.systemctl(ctx, "disable", "--now", socket)
+			s.systemctl(ctx, "stop", unit)
+			os.Remove(s.socketPath())
+			if s.socket() != "" {
+				if err := os.WriteFile(s.socketPath(), []byte(s.socket()), 0o600); err != nil {
+					return err
+				}
+			}
+		}
 		if err := s.systemctl(ctx, "daemon-reload"); err != nil {
 			return err
 		}
-		if err := s.systemctl(ctx, "enable", "inferyard-"+s.kind); err != nil {
+		if s.socket() != "" {
+			if err := s.systemctl(ctx, "enable", "--now", socket); err != nil {
+				return err
+			}
+		}
+		if err := s.systemctl(ctx, "enable", unit); err != nil {
 			return err
 		}
-		return s.systemctl(ctx, "restart", "inferyard-"+s.kind)
+		return s.systemctl(ctx, "restart", unit)
 	}
 	s.stop(ctx)
 	var err error
@@ -234,9 +286,19 @@ func (s service) start(ctx context.Context) error {
 	return err
 }
 
+func (s service) remove() error {
+	if runtime.GOOS == "linux" {
+		os.Remove(s.socketPath())
+	}
+	return os.Remove(s.path())
+}
+
 func (s service) stop(ctx context.Context) {
 	if runtime.GOOS == "linux" {
-		s.systemctl(ctx, "disable", "--now", "inferyard-"+s.kind)
+		if _, err := os.Stat(s.socketPath()); err == nil {
+			s.systemctl(ctx, "disable", "--now", "inferyard-"+s.kind+".socket")
+		}
+		s.systemctl(ctx, "disable", "--now", "inferyard-"+s.kind+".service")
 	} else {
 		run(ctx, "launchctl", "bootout", s.domain()+"/"+s.label())
 	}

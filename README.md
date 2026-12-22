@@ -48,6 +48,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   its prompt should need, is left alone, and requests go to the next choice. It is tested, never while it is busy, and
   used again by itself once it answers. A long prompt is never cut off: another server is asked beside it, and the first
   to answer is used.
+- **Restarts without anyone noticing.** A request that comes while the gateway is being updated waits for the machine it needs
+  instead of failing or going to a cloud. On Linux the installed service keeps the port open meanwhile.
 - **Tells you when something is down.** Give it a webhook from Slack, Discord, Google Chat or Mattermost, or an ntfy.sh topic
   for your phone. [Prometheus](#watching-it) can read it too, and usage downloads as a file.
 
