@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -76,9 +77,13 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 	go both.run()
 	s.RegisterOnShutdown(g.events.end)
 	stopped := make(chan struct{})
+	var serving sync.WaitGroup
+	serving.Add(2)
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
+		both.stop()
+		serving.Wait() // now each connection that was taken is known to the server, which lets it finish
 		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if s.Shutdown(wait) != nil {
@@ -87,8 +92,8 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 		g.fleet.leave()
 	}()
 	ended := make(chan error, 2)
-	go func() { ended <- s.Serve(side{both, both.plain}) }()
-	go func() { ended <- s.ServeTLS(side{both, both.secure}, "", "") }()
+	go func() { defer serving.Done(); ended <- s.Serve(side{both, both.plain}) }()
+	go func() { defer serving.Done(); ended <- s.ServeTLS(side{both, both.secure}, "", "") }()
 	if err := <-ended; !errors.Is(err, http.ErrServerClosed) {
 		s.Close()
 		return err
@@ -117,9 +122,20 @@ func secureOnly(next http.Handler) http.Handler {
 type split struct {
 	net.Listener
 	plain, secure chan net.Conn
-	done          chan struct{}
-	once          sync.Once
+	done          chan struct{} // closed when no more connections will come, and err says why
 	err           error
+	stopping      atomic.Bool
+	unsorted      sync.WaitGroup
+}
+
+// unsaid is how long somebody who has connected may take to begin asking once the gateway is stopping.
+const unsaid = time.Second
+
+// stop takes no new connections, and returns when those already taken are with their server.
+func (s *split) stop() {
+	s.stopping.Store(true)
+	s.Listener.Close()
+	<-s.done
 }
 
 func (s *split) run() {
@@ -130,10 +146,21 @@ func (s *split) run() {
 				time.Sleep(20 * time.Millisecond) // it will pass
 				continue
 			}
-			s.once.Do(func() { s.err = err; close(s.done) })
+			if s.err = err; s.stopping.Load() {
+				s.err = http.ErrServerClosed
+				sorted := make(chan struct{})
+				go func() { s.unsorted.Wait(); close(sorted) }()
+				select {
+				case <-sorted:
+				case <-time.After(unsaid):
+				}
+			}
+			close(s.done)
 			return
 		}
+		s.unsorted.Add(1)
 		go func() {
+			defer s.unsorted.Done()
 			to := s.plain
 			switch first, err := peek(c); {
 			case err != nil:

@@ -175,3 +175,49 @@ func TestOnlyWhatWasHereIsWaitedFor(t *testing.T) {
 		t.Errorf("one that never comes back: %d after %v: %s", status, took, text)
 	}
 }
+
+// Those who had connected when the gateway was told to stop, and hadn't asked yet, are answered all the same. Nobody else
+// can: the connection is this program's.
+func TestAConnectionJustOpenedIsAnswered(t *testing.T) {
+	y := newYard(t)
+	at := strings.TrimPrefix(y.url, "http://")
+	var conns []net.Conn
+	for range 40 {
+		c, err := net.Dial("tcp", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		conns = append(conns, c)
+	}
+	silent, err := net.Dial("tcp", at) // one that never asks must not hold the stop up for long
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	time.Sleep(100 * time.Millisecond)
+	began, over := time.Now(), make(chan struct{})
+	go func() { y.stop(); close(over) }()
+	time.Sleep(100 * time.Millisecond)
+	if c, err := net.Dial("tcp", at); err == nil {
+		c.Close()
+		t.Error("it still takes new connections after it was told to stop")
+	}
+	lost := 0
+	for _, c := range conns {
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		fmt.Fprint(c, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+	}
+	for _, c := range conns {
+		if all, err := io.ReadAll(c); err != nil || !strings.HasPrefix(string(all), "HTTP/1.1 200") {
+			lost++
+		}
+	}
+	if lost > 0 {
+		t.Errorf("%d of %d who had connected were cut off", lost, len(conns))
+	}
+	<-over
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("stopping took %s for one that never asked anything", took)
+	}
+}

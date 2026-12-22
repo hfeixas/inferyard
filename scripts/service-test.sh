@@ -39,12 +39,16 @@ done
 until_true "the gateway answers again" up
 until_true "the agent has joined again" joined
 if [ "$(uname)" = Linux ]; then # systemd holds the port while the gateway is replaced
-  (n=0; while [ $n -lt 150 ]; do n=$((n + 1)); curl -fsS -m 10 "$at/health" >/dev/null 2>>"$work/refused" || echo refused >> "$work/refused"; sleep 0.02; done) &
-  asking=$!
-  for i in 1 2 3; do systemctl --user restart inferyard-gateway; sleep 0.5; done
-  wait $asking
+  askers=
+  for asker in 1 2 3 4; do
+    (until [ -e "$work/enough" ]; do curl -fsS -m 10 "$at/health" >/dev/null 2>>"$work/refused" && echo >> "$work/answered" || echo refused >> "$work/refused"; done) &
+    askers="$askers $!"
+  done
+  for i in 1 2 3 4 5 6; do systemctl --user restart inferyard-gateway; sleep 0.5; done
+  touch "$work/enough"
+  wait $askers
   if [ -s "$work/refused" ]; then echo "FAILED: refused while it restarted: $(sort "$work/refused" | uniq -c | head -3)"; exit 1; fi
-  echo "ok: nobody was refused while it restarted three times"
+  echo "ok: none of $(wc -l < "$work/answered" | tr -d " ") was refused while it restarted six times"
   until_true "the agent is back after that" joined
 fi
 agent
