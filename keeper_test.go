@@ -40,7 +40,11 @@ func started(t *testing.T, exe, dir, at string) (*exec.Cmd, string) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { c.Process.Signal(syscall.SIGTERM); c.Wait() })
+	t.Cleanup(func() { // also what a failed test leaves behind
+		c.Process.Signal(syscall.SIGTERM)
+		c.Wait()
+		exec.Command("pkill", "-KILL", "-f", settings(dir)).Run()
+	})
 	for range 200 {
 		if res, err := http.Get("http://" + at + "/health"); err == nil {
 			res.Body.Close()
@@ -56,9 +60,11 @@ func started(t *testing.T, exe, dir, at string) (*exec.Cmd, string) {
 
 // processes are those of this program that run with these settings.
 func processes(dir string) int {
-	out, _ := exec.Command("pgrep", "-f", "gateway --listen .* --data "+dir).Output()
+	out, _ := exec.Command("pgrep", "-f", settings(dir)).Output()
 	return len(strings.Fields(string(out)))
 }
+
+func settings(dir string) string { return "gateway --listen .* --data " + dir }
 
 func TestAServiceThatIsReplacedFinishesItsAnswers(t *testing.T) {
 	exe, dir := filepath.Join(t.TempDir(), "inferyard"), t.TempDir()
