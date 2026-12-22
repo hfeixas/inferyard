@@ -30,11 +30,14 @@ page.render = () => {
   if (top) { arrived = false; top.focus() } // so that a screen reader says where we are
 }
 
-let last = '', seen = ''
+let last = '', seen = '', asked = 0, shown = 0
 page.load = async () => {
+  const turn = ++asked
   const [f, board] = await Promise.all([api('GET', '/fleet'), api('GET', '/limits')])
   const clouds = f.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)).map((s) => [s.place, s.count, s.checked].join(' '))).join()
   if (clouds !== seen) { state.clouds = clouds ? await api('GET', '/clouds') : []; seen = clouds } // too many to send with the fleet each time
+  if (turn < shown) return // a later answer came first
+  shown = turn
   // Drawn again only when something a person can see has changed.
   const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, autoNow: f.autoNow, board: { ...board, each: board.each || {} } })

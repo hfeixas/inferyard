@@ -98,11 +98,20 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await row('claude-*').locator('.swap').click(); say(/^Used before\s+DeepSeek-V4.1-Flash/.test(await page.locator('.options').innerText()), 'the model it used before is first in the list', (await page.locator('.options').innerText()).slice(0, 80)); await page.keyboard.press('Escape')
   await undo(); say(await says('claude-*', 'DeepSeek-V4.1-Flash\\s+(No fallback|Full)'), 'and one click takes it back', await row('claude-*').innerText())
   await row('review').locator('.swap').click(); await page.locator('.option', { hasText: 'Qwen4-35B' }).click(); say(await says('review', 'Qwen4-35B-A3B-4bit\\s+Then Mistral-5-Nano'), 'a fallback that is put first changes places with the first', await row('review').innerText()); await undo(); await says('review', 'Then Qwen4')
+  // An answer that was long on its way must not put the page back to what was before.
+  let late, after = []
+  await page.route('**/api/fleet', async (r) => { if (!late) { late = () => 0; const old = await r.fetch(); late = () => r.fulfill({ response: old }) } else if (late.sent) after.push(r); else await r.continue() })
+  while (!late?.toString().includes('fulfill')) await page.waitForTimeout(50)
+  await row('claude-*').locator('.swap').click(); await page.locator('.option', { hasText: 'Mistral-5-Nano' }).click(); await says('claude-*', 'Mistral')
+  const free = late; late.sent = true; await free(); await page.waitForTimeout(300)
+  say(/Mistral/.test(await row('claude-*').innerText()), 'an old answer that comes late changes nothing', await row('claude-*').innerText())
+  await page.unroute('**/api/fleet'); for (const r of after) await r.continue().catch(() => 0)
+  await undo(); await says('claude-*', 'DeepSeek')
   // The same by pulling the end of the line.
   const from = await row('claude-*').locator('.plug').boundingBox(), to = await page.locator('.model', { hasText: 'Qwen4-35B-A3B-4bit' }).boundingBox()
   await page.mouse.move(from.x + 14, from.y + 14); await page.mouse.down(); await page.mouse.move(from.x + 80, from.y); await page.mouse.move(to.x + 200, to.y + 20, { steps: 5 })
   say(await page.locator('.model.hit', { hasText: 'Qwen4-35B' }).count() === 1, 'a line that is pulled shows where it would go'); await page.mouse.up()
-  say(await says('claude-*', 'Qwen4-35B-A3B-4bit') && !await page.locator('svg.pull').count(), 'and lands there', await row('claude-*').innerText()); await undo(); await says('claude-*', 'DeepSeek')
+  say(await says('claude-*', 'Qwen4-35B-A3B-4bit') && !await page.locator('svg.pull').count(), 'and lands there', await row('claude-*').innerText() + ' | ' + await page.locator('#toast').innerText()); await undo(); await says('claude-*', 'DeepSeek')
   await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type('claude mistr'); await page.keyboard.press('Enter'); say(await says('claude-*', 'Mistral'), 'it can be typed: a name and a model'); await undo(); await says('claude-*', 'DeepSeek')
   await row('claude-*').locator('.swap').click(); await page.keyboard.type('deepsek'); say((await page.locator('.option b').first().innerText()) === 'DeepSeek-V4.1-Flash', 'a slip of the keys still finds it')
   await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('nonsense'); await page.keyboard.press('Enter')
