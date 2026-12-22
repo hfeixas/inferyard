@@ -116,6 +116,9 @@ func (y *yard) send(method, path, body string, more ...string) (*http.Response, 
 		y.t.Fatal(err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusSwitchingProtocols { // it never ends by itself
+		return res, ""
+	}
 	data, _ := io.ReadAll(res.Body)
 	return res, string(data)
 }
