@@ -46,7 +46,10 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   no port is opened on its machine. A server's own API key stays on its machine as well.
 - **Made for coding agents.** A conversation goes back to the server that has it cached, even after the tool has shortened it
   if the tool names it (`X-Session-Affinity`, as opencode sends, or `prompt_cache_key`, as Codex does). A request can sit in a queue or
-  read a long prompt for as long as it needs, because the gateway keeps the connection alive.
+  read a long prompt for as long as it needs, because the gateway keeps the connection alive. Claude Code
+  begins every conversation with a line for Anthropic's billing that is never the same twice, which makes other models read
+  the whole prompt again. Inferyard leaves that line out for them: on a Mac Studio a new conversation began after 1.8
+  seconds instead of 6.
 - **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
   everything together, each tool, each machine and each model. Set them beside what is really used.
 - **Knows what clouds cost.** See what each tool, model and conversation spent, and set a limit in dollars for a day or a

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -269,5 +270,41 @@ func TestCountingTokens(t *testing.T) {
 	}
 	if got := n("nobody"); got < 1000 || got > 1040 {
 		t.Errorf("for a model nobody has, %d", got)
+	}
+}
+
+// Claude Code opens with a line for Anthropic's billing that is another one in each conversation. Only Claude's models get it.
+func TestTheBillingLineIsForClaudeAlone(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	var mu sync.Mutex
+	got := map[string]string{}
+	hears := func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var ask struct{ Model string }
+		json.Unmarshal(body, &ask)
+		mu.Lock()
+		got[ask.Model] = string(body)
+		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/messages") {
+			io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"Hi"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":1}}`)
+			return
+		}
+		spends(5, 0, 1, 0)(w, r)
+	}
+	y.made("one", "vllm", "chat", []string{"chat"}, []string{"plain"}, hears)
+	y.made("two", "vllm", "chat", []string{"chat", "messages"}, []string{"native"}, hears)
+	y.made("three", "", "chat", []string{"messages"}, []string{"claude-opus-9"}, hears)
+	for _, m := range []string{"plain", "native", "claude-opus-9"} {
+		res, text := y.post("/v1/messages", `{"model":"`+m+`","max_tokens":5,"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.355.6b9;"},{"type":"text","text":"You are here"}],"messages":[{"role":"user","content":"hi"}]}`)
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", m, res.StatusCode, text)
+		}
+		mu.Lock()
+		sent := got[m]
+		mu.Unlock()
+		if !strings.Contains(sent, "You are here") || strings.Contains(sent, "billing") != (m == "claude-opus-9") {
+			t.Errorf("%s was sent %s", m, sent)
+		}
 	}
 }

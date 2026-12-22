@@ -204,7 +204,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		if !jobs[api].form {
 			body = translate.OwnIDs(body)
 		}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, unbilled: sync.OnceValue(func() []byte { return translate.Unbilled(body) }), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
 		if x.path = alias; alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
 		} else if g.goesByAuto(name, "") {
@@ -328,7 +328,8 @@ type exchange struct {
 	name      string
 	top       map[string]json.RawMessage
 	body      []byte
-	mark      string // makes this answer's tool calls its own
+	unbilled  func() []byte // the body without what is for Anthropic alone
+	mark      string        // makes this answer's tool calls its own
 	stream    bool
 	rec       *Record
 	started   time.Time
@@ -463,14 +464,21 @@ func (x *exchange) fail(status int, text []byte) {
 	x.flush()
 }
 
+// claudes are Anthropic's own models, wherever they are.
+var claudes = regexp.MustCompile(`(?i)claude|anthropic|opus|sonnet|haiku|fable`)
+
 // with is the request's body for one server: the model by its own name there, and usage asked for.
 func (x *exchange) with(a *attempt) ([]byte, error) {
 	b := a.b
 	if jobs[x.api].form {
 		return remodel(x.r.Header.Get("Content-Type"), x.body, b.model.ID)
 	}
+	asked := x.body
+	if x.api == "messages" && !claudes.MatchString(b.model.ID) {
+		asked = x.unbilled()
+	}
 	if !a.native() {
-		body, err := x.body, error(nil)
+		body, err := asked, error(nil)
 		switch x.api {
 		case "rerank":
 			return translate.ToTEI(body)
@@ -493,7 +501,7 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 		return body, err
 	}
 	top := map[string]json.RawMessage{}
-	if err := json.Unmarshal(x.body, &top); err != nil {
+	if err := json.Unmarshal(asked, &top); err != nil {
 		return nil, err
 	}
 	top["model"], _ = json.Marshal(b.model.ID)
