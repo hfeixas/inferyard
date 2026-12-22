@@ -1,5 +1,5 @@
 // Models: each name your tools ask for, what is running, and the way from one to the other.
-import { answers, anyAuto, ago, api, count, dialog, engine, h, icon, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, toast } from './ui.js'
+import { answers, anyAuto, ago, api, count, dialog, engine, h, icon, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, still, toast } from './ui.js'
 import { held, limit, rowOf } from './limits.js'
 import { welcome } from './machines.js'
 import { colour, light, pull } from './map.js'
@@ -89,13 +89,17 @@ function trouble() {
 }
 
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'))
+let shown = new Set(), later
 function news() {
-  const rows = []
+  const rows = [], drawn = new Set(), open = document.querySelector('.home')
   for (const { m, s, x } of live()) {
     const id = `${s.place} ${x.id} ${x.since}`, done = () => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-50))); page.render() }
     if (!fresh(x) || x.kind !== 'chat' || s.cloud || dismissed.has(id) || state.aliases.some((a) => a.targets.some((t) => same(t, x.id)))) continue
+    if (open && !shown.has(id) && !still()) { clearTimeout(later); later = setTimeout(() => page.render(), 1100); continue }
+    drawn.add(id)
     rows.push(h('.notice', { 'data-key': 'new ' + id }, h('span.new', 'New'), h('p', h('b', x.id), ` started on ${m.name} ${ago(x.since)}.`), h('button', { onclick: (e) => useFor(e.currentTarget, x.id, done) }, 'Use it for…'), h('button.plain.only', { 'aria-label': `Dismiss ${x.id}`, onclick: done }, icon('close'))))
   }
+  shown = drawn
   return rows.length > 0 && h('.news', { 'data-key': 'news' }, rows)
 }
 

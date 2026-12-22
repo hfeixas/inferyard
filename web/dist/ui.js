@@ -88,6 +88,11 @@ export async function copy(text) {
 }
 export const code = (text, act = () => copy(text), word = 'Copy') => h('.code', h('pre', text), h('button', { type: 'button', onclick: act }, word))
 
+let stirred = 0, spot = ''
+addEventListener('pointermove', (e) => { const now = `${e.clientX} ${e.clientY}`; if (e.pointerType === 'mouse' && now !== spot) { spot = now; stirred = Date.now() } }, { passive: true })
+/** Whether the mouse rests. What would push the page down waits for that, or a click could land on something else. */
+export const still = () => Date.now() - stirred > 1000
+
 // Numbers and words ------------------------------------------------------------------------------------------------------
 
 export const count = (n) => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()

@@ -51,6 +51,7 @@ const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a mach
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
   ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', '.model h4 .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
 
+let mouseDone; const mouse = new Promise((r) => { mouseDone = r })
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(1280, scheme)
   for (const [name, at] of Object.entries(pages)) {
@@ -108,6 +109,17 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(await page.locator('dialog.menu').isVisible() && /anyway/.test(await page.locator('.option').innerText()), 'Enter never saves a model that doesn’t exist'); await page.keyboard.press('Escape')
   say(/Down/.test(await row('vision').innerText()) && /Muse-Glimmer-1.5-30B isn't running/.test(await row('vision').innerText()) && /vision is down/.test(await page.locator('.titled').innerText()), 'a name with nothing behind it says so, and why', await row('vision').innerText())
   const fresh = page.locator('.notice', { hasText: 'Gemma-5-27B' }); await fresh.waitFor(); say(await page.locator('.notice', { hasText: 'started on' }).count() === 1 && await gap() < 30, 'a model that has just started is offered, and only that one', `${await gap()} pixels under the heading`)
+  // A notice that comes pushes the page down, but not under a line that is being pulled, or a mouse on its way.
+  const names = (await (await page.request.get(base + '/api/fleet')).json()).aliases, put = async (n, targets) => { const r = await page.request.put(base + '/api/aliases', { data: { name: n, targets }, headers: { Origin: base } }); if (!r.ok()) say(false, `giving ${n} another model`, await r.text()) }, edge = () => page.evaluate(() => document.querySelector('.map').getBoundingClientRect().top)
+  await put('vision', ['Gemma-5-27B-it-Q6_K']); await fresh.waitFor({ state: 'detached' }); await page.waitForTimeout(1200)
+  const plug = await row('claude-*').locator('.plug').boundingBox(), qwen = await page.locator('.model', { hasText: 'Qwen4-35B-A3B-4bit' }).boundingBox(), high = await edge()
+  await page.mouse.move(plug.x + 14, plug.y + 14); await page.mouse.down(); await page.mouse.move(qwen.x + 200, qwen.y + 20, { steps: 5 })
+  await put('vision', ['Muse-Glimmer-1.5-30B']); await page.waitForTimeout(1500); await page.mouse.move(qwen.x + 201, qwen.y + 20)
+  say(await edge() === high, 'the page stays where it is while a line is pulled', `${high} became ${await edge()}`); await page.mouse.up()
+  say(await says('claude-*', 'Qwen4-35B-A3B-4bit'), 'so it lands where it was let go', await row('claude-*').innerText()); await undo(); await says('claude-*', 'DeepSeek'); await fresh.waitFor()
+  await put('vision', ['Gemma-5-27B-it-Q6_K']); await fresh.waitFor({ state: 'detached' }); await page.mouse.move(400, 500); await put('vision', ['Muse-Glimmer-1.5-30B'])
+  const steady = await edge(); for (let i = 0; i < 20; i++) { await page.mouse.move(400 + i, 500); await page.waitForTimeout(80) }
+  say(await edge() === steady, 'nor does it move under a mouse on its way', `${steady} became ${await edge()}`); await fresh.waitFor({ timeout: 4000 }); say(true, 'the notice comes once the mouse is still')
   await fresh.getByRole('button', { name: 'Use it for…' }).click(); say(await page.locator('.several button.main').isDisabled(), 'nothing is ticked for you'); await page.locator('.tick', { hasText: 'vision' }).click(); await page.locator('.tick', { hasText: 'fast' }).click(); await page.getByRole('button', { name: 'Switch 2 names' }).click()
   say(await says('vision', 'Gemma-5-27B-it-Q6_K') && await says('fast', 'Gemma-5-27B-it-Q6_K') && await fresh.waitFor({ state: 'detached' }).then(() => true), 'it can be put behind several names in one step')
   await undo(); say(await says('vision', 'Muse-Glimmer') && await says('fast', 'Qwen4'), 'and one click takes them all back')
@@ -141,7 +153,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.waitForSelector('.blocks .failing'); const n = await page.locator('.blocks tbody tr').count(), red = await page.locator('.blocks .failing').count()
   say(n > 5 && n === red, 'every failure of the month can be found, with its reason', `${n} rows, ${red} reasons`)
   say(!page.errors.length, 'no errors by mouse', page.errors.join('\n    '))
-})().catch((e) => say(false, 'by mouse', e.message.split('\n')[0])), (async () => { // the gateway comes back with other pages
+})().catch((e) => say(false, 'by mouse', e.message.split('\n')[0])).finally(mouseDone), (async () => { // the gateway comes back with other pages
   const page = await open(1280, 'light'); let hellos = 0, loads = 0
   page.on('load', () => loads++)
   await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 300\nevent: hello\ndata: {"page":"${++hellos < 3 ? 'old' : 'new'}"}\n\n` }))
@@ -213,6 +225,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
   await page.waitForFunction(() => !/of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); const again = await ask('fast'); say(again.ok, 'keyboard: took it off again', String(again.status)); await again.text()
   // A machine that is removed is gone, and stays gone, with its agent still running.
+  await mouse // which uses the model that tower runs
   await page.goto(base + '/#/machines'); await page.waitForSelector('.card'); await opens('Remove tower')
   await to(/^Remove it/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }); await page.waitForTimeout(6000)
   const left = await page.locator('.card h2').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())

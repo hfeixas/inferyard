@@ -14,7 +14,7 @@ const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replac
 
 let arrived = false // a page was gone to and its heading hasn't been drawn yet
 page.render = () => {
-  if (!state.machines) return
+  if (!state.machines || document.body.classList.contains('pulling')) return // nothing moves under a line that is being pulled
   $('top').hidden = false
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#/' + route() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
   document.title = (route() ? route().replace(/^./, (c) => c.toUpperCase()) + ', ' : '') + 'Inferyard'

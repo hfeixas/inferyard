@@ -1,5 +1,5 @@
 // The lines from each name to the models behind it, and switching one by dragging its end to another model.
-import { answers, isAuto, offered, state } from './ui.js'
+import { answers, isAuto, offered, page, state } from './ui.js'
 
 const NS = 'http://www.w3.org/2000/svg'
 const shape = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -81,7 +81,7 @@ export function pull(e, name, done, click) {
   svg.append(path, end)
   let hit = null, moved = false
   const over = (now) => { if (now !== hit) { hit?.classList.remove('hit'); hit = now } hit?.classList.add('hit') }
-  const finish = () => { stop.abort(); over(null); svg.remove(); document.body.classList.remove('pulling') }
+  const finish = () => { stop.abort(); over(null); svg.remove(); if (moved) { document.body.classList.remove('pulling'); page.render() } }
   const on = (what, act, to = plug) => to.addEventListener(what, act, { signal: stop.signal })
   plug.setPointerCapture(e.pointerId)
   on('pointermove', (m) => {
@@ -92,7 +92,7 @@ export function pull(e, name, done, click) {
     const h = hit?.getBoundingClientRect(), x2 = h ? h.left - box.left : m.clientX - box.left, y2 = h ? h.top + h.height / 2 - box.top : m.clientY - box.top, bend = Math.max(30, Math.abs(x2 - x1) / 2)
     path.setAttribute('d', `M${x1} ${y1}C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`); end.setAttribute('cx', x2); end.setAttribute('cy', y2)
   })
-  on('pointerup', () => { const id = hit?.dataset.model.replace(/^\S+ /, ''); finish(); moved ? id && done(id) : click() })
-  on('pointercancel', finish)
+  on('pointerup', () => { const id = hit?.dataset.model.replace(/^\S+ /, ''); finish(); moved ? id && done(id) : click() }, window) // the window, as the line's end may be gone by then
+  on('pointercancel', finish, window)
   on('keydown', (k) => { if (k.key === 'Escape') finish() }, window)
 }
