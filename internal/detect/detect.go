@@ -39,6 +39,8 @@ type Model struct {
 	Vision bool `json:"vision,omitempty"`
 	// Kind is what it is for: "chat", "embedding", "rerank", "image", "speech", "transcription" or "other".
 	Kind string `json:"kind"`
+	// Only is the one API this model answers in, when that isn't what its server's others do.
+	Only string `json:"only,omitempty"`
 }
 
 // Load is how busy a server is, as it says itself. Slots is 0 when it doesn't say.
@@ -396,7 +398,7 @@ var names = []struct {
 	{"transcription", regexp.MustCompile(`(?i)(^|[-_/.:])(whisper|parakeet|transcribe)([-_/.:]|$)`)},
 	{"speech", regexp.MustCompile(`(?i)(^|[-_/.:])(tts|kokoro)([-_/.:]|$)`)},
 	{"image", regexp.MustCompile(`(?i)(^|[-_/.:])(gpt-image|dall-e|flux|sdxl|stable-diffusion)([-_/.:]|$)`)},
-	{"other", regexp.MustCompile(`(?i)(^|[-_/.:])(realtime|sora|ocr)([-_/.:]|$)`)},
+	{"other", regexp.MustCompile(`(?i)(^|[-_/.:])(realtime|live|sora|ocr|parse)([-_/.:]|$)`)},
 }
 
 // KindOf tells what a model is for by its name.

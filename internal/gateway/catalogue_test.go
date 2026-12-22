@@ -22,7 +22,8 @@ type sky struct {
 	mu     sync.Mutex
 	there  []string
 	asked  map[string]int
-	refuse func(w http.ResponseWriter, model string) bool // its way of turning names down, when it isn't Azure's
+	refuse func(w http.ResponseWriter, model string) bool                        // its way of turning names down, when it isn't Azure's
+	first  func(w http.ResponseWriter, r *http.Request, model, body string) bool // what goes before all of this
 	wrote  int
 }
 
@@ -33,6 +34,9 @@ func (c *sky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &ask)
+	if c.first != nil && c.first(w, r, ask.Model, string(body)) {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(ask.Messages) == 0 && ask.Model != "" { // the agent sends {} to see which APIs there are

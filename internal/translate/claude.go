@@ -284,30 +284,25 @@ func arguments(input any) string {
 
 func chatID(id any) string {
 	if s := str(id); s != "" {
-		return "chatcmpl-" + strings.TrimPrefix(s, "msg_")
+		return "chatcmpl-" + strings.TrimPrefix(strings.TrimPrefix(s, "msg_"), "resp_")
 	}
 	return newID("chatcmpl-")
 }
 
-// ChatStream makes Claude's events into a streamed chat completion, one event's data at a time.
-type ChatStream struct {
+// chunks writes a streamed chat completion.
+type chunks struct {
 	model string
 	usage bool // the client wants it said at the end
 	id    string
 	at    int64
 	ended bool
-	stop  string
-	used  obj
-	calls int
-	open  obj  // the call being written
-	wrote bool // some of its arguments
 }
 
-func NewChatStream(model string, usage bool) *ChatStream {
-	return &ChatStream{model: model, usage: usage, at: time.Now().Unix(), used: obj{}}
+func newChunks(model string, usage bool) chunks {
+	return chunks{model: model, usage: usage, at: time.Now().Unix()}
 }
 
-func (s *ChatStream) chunk(out *bytes.Buffer, choices []any, usage any) {
+func (s *chunks) chunk(out *bytes.Buffer, choices []any, usage any) {
 	c := obj{"id": s.id, "object": "chat.completion.chunk", "created": s.at, "model": s.model, "choices": choices}
 	if usage != nil {
 		c["usage"] = usage
@@ -317,15 +312,52 @@ func (s *ChatStream) chunk(out *bytes.Buffer, choices []any, usage any) {
 	out.WriteString("\n\n")
 }
 
-func (s *ChatStream) delta(out *bytes.Buffer, delta obj, finish any) {
+func (s *chunks) delta(out *bytes.Buffer, delta obj, finish any) {
 	s.chunk(out, []any{obj{"index": 0, "delta": delta, "logprobs": nil, "finish_reason": finish}}, nil)
 }
 
-func (s *ChatStream) start(out *bytes.Buffer, id any) {
+func (s *chunks) start(out *bytes.Buffer, id any) {
 	if s.id == "" {
 		s.id = chatID(id)
 		s.delta(out, obj{"role": "assistant", "content": ""}, nil)
 	}
+}
+
+func (s *chunks) say(out *bytes.Buffer, as, text string) {
+	if text != "" {
+		s.delta(out, obj{as: text}, nil)
+	}
+}
+
+// finish says why the answer stopped and, if asked, what it used.
+func (s *chunks) finish(out *bytes.Buffer, why string, used obj) {
+	s.ended = true
+	s.delta(out, obj{}, why)
+	if s.usage {
+		s.chunk(out, []any{}, used)
+	}
+	out.WriteString("data: [DONE]\n\n")
+}
+
+func (s *chunks) fail(out *bytes.Buffer, said []byte) {
+	s.ended = true
+	out.WriteString("data: ")
+	out.Write(Error("chat", 500, said))
+	out.WriteString("\n\n")
+}
+
+// ChatStream makes Claude's events into a streamed chat completion, one event's data at a time.
+type ChatStream struct {
+	chunks
+	stop  string
+	used  obj
+	calls int
+	open  obj  // the call being written
+	wrote bool // some of its arguments
+}
+
+func NewChatStream(model string, usage bool) *ChatStream {
+	return &ChatStream{chunks: newChunks(model, usage), used: obj{}}
 }
 
 func (s *ChatStream) args(out *bytes.Buffer, text string) {
@@ -397,36 +429,21 @@ func (s *ChatStream) Data(data []byte) []byte {
 	case "message_stop":
 		return s.End()
 	case "error":
-		s.ended = true
-		out.WriteString("data: ")
-		out.Write(Error("chat", 500, data))
-		out.WriteString("\n\n")
+		s.fail(&out, data)
 	}
 	return out.Bytes()
 }
 
-func (s *ChatStream) say(out *bytes.Buffer, as, text string) {
-	if text != "" {
-		s.delta(out, obj{as: text}, nil)
-	}
-}
-
-// End says why the answer stopped and, if asked, what it used.
 func (s *ChatStream) End() []byte {
 	if s.ended {
 		return nil
 	}
-	s.ended = true
 	var out bytes.Buffer
 	s.start(&out, nil)
 	if s.stop == "tool_use" { // a call cut off by anything else isn't whole, and must not look it
 		s.close(&out)
 	}
-	s.delta(&out, obj{}, finishOf(s.stop))
-	if s.usage {
-		s.chunk(&out, []any{}, chatUsage(s.used))
-	}
-	out.WriteString("data: [DONE]\n\n")
+	s.finish(&out, finishOf(s.stop), chatUsage(s.used))
 	return out.Bytes()
 }
 

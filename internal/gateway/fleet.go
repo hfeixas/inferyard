@@ -140,6 +140,14 @@ type backend struct {
 
 func (b backend) cloud() bool { return b.server.Cloud }
 
+// has says whether the model answers in an API without translation.
+func (b backend) has(api string) bool {
+	if b.model.Only != "" {
+		return api == b.model.Only
+	}
+	return slices.Contains(b.server.APIs, api)
+}
+
 func (b backend) full() bool {
 	return b.limit != nil || b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
 }

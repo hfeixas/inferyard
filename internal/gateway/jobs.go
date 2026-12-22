@@ -59,10 +59,10 @@ func canServe(api string, b backend) bool {
 	switch api {
 	case "embeddings", "rerank": // engines answer the address for chat models too, and then refuse
 		return b.model.Kind == jobs[api].kind
-	case "chat", "messages", "responses": // each can be made of the first two
-		return slices.Contains(b.server.APIs, api) || (b.model.Kind == "chat" && (slices.Contains(b.server.APIs, "chat") || slices.Contains(b.server.APIs, "messages")))
+	case "chat", "messages", "responses": // each can be made of any other
+		return b.has(api) || b.model.Kind == "chat" && (b.has("chat") || b.has("messages") || b.has("responses"))
 	case "completions":
-		return slices.Contains(b.server.APIs, "chat")
+		return b.has("chat")
 	}
 	// Some chat models hear and draw, and few engines say so. One that can't says there is no such address.
 	return b.model.Kind == jobs[api].kind || b.model.Kind == "chat" || b.model.Kind == "other"
@@ -318,7 +318,7 @@ func (g *Gateway) askCount(ctx context.Context, b backend, top map[string]json.R
 	g.scales.mu.Lock()
 	cannot := g.scales.cannot[id]
 	g.scales.mu.Unlock()
-	if cannot || b.cloud() || !slices.Contains(b.server.APIs, "messages") || g.health.resting(b.key()) != "" {
+	if cannot || b.cloud() || !b.has("messages") || g.health.resting(b.key()) != "" {
 		return 0
 	}
 	top["model"], _ = json.Marshal(b.model.ID)

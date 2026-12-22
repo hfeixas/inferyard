@@ -173,7 +173,7 @@ func (g *Gateway) wake(place, model string) {
 // test asks a model for one word.
 func (g *Gateway) test(b backend) error {
 	path := jobs["chat"].paths[0]
-	if !slices.Contains(b.server.APIs, "chat") {
+	if !b.has("chat") {
 		path = jobs["messages"].paths[0]
 	}
 	body, _ := json.Marshal(map[string]any{"model": b.model.ID, "max_tokens": 1, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}})

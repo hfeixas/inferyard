@@ -34,7 +34,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
   You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
 - **Speaks each tool's format.** OpenAI's chat, Claude's Messages, Codex's Responses and Ollama's API all work with any chat
-  model, whether its server has OpenAI's format or only Claude's. Streaming, tool calls and pictures are included.
+  model, whether its server has OpenAI's chat, only Claude's format, or only Responses, as OpenAI's codex and pro models
+  do. Streaming, tool calls and pictures are included. A model that seals its thoughts gets them back at the next turn.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
   no port is opened on its machine. A server's own API key stays on its machine as well.
 - **Made for coding agents.** A conversation goes back to the server that has it cached, even after the tool has shortened it
@@ -291,6 +292,7 @@ them: `{"id": "machine spark-01", "tokens": 25000000, "atOnce": 4}`. The id is `
 
 - A server that has only Claude's format can't do plain completion (`/v1/completions`) or give several answers to one
   request (`n`). For a Claude model, `temperature`, `top_p` and `top_k` are left out, since the newer ones refuse them.
+  The same goes for a model that answers only in Responses.
 - Tools that run at OpenAI or Anthropic, such as their web search, are left out of requests to your own models.
 - Windows.
 

@@ -222,7 +222,7 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 }
 
 // inCloud are the models that are set up at the pretend cloud. It lists each of them with a dozen dates too, which aren't.
-var inCloud = strings.Fields("gpt-6.3-astra gpt-6.1-sol gpt-6-luna gpt-5.5 gpt-5.4-mini gpt-oss-120b grok-4.7 grok-4.6 DeepSeek-V4.1-Flash-1017 DeepSeek-V4-Pro Kimi-K3.1-Pro Kimi-K2.7-Code Mistral-Large-3 Llama-3.3-70B-Instruct Phi-4 text-embedding-3-large gpt-image-2 gpt-4o-mini-tts")
+var inCloud = strings.Fields("gpt-6.3-astra gpt-6.1-sol gpt-6-luna gpt-5.3-codex gpt-5.4-mini gpt-oss-120b grok-4.7 grok-4.6 DeepSeek-V4.1-Flash-1017 DeepSeek-V4-Pro Kimi-K3.1-Pro Kimi-K2.7-Code Mistral-Large-3 Llama-3.3-70B-Instruct Phi-4 text-embedding-3-large gpt-image-2 gpt-4o-mini-tts")
 
 func catalogue() (all []detect.Model) {
 	for _, id := range inCloud {
@@ -238,14 +238,29 @@ func cloud(w http.ResponseWriter, r *http.Request) {
 	var ask struct {
 		Model    string
 		Messages []any
+		Input    json.RawMessage
 		Stream   bool
 	}
 	json.NewDecoder(r.Body).Decode(&ask)
 	time.Sleep(30 * time.Millisecond)
+	secret, chat := strings.Contains(ask.Model, "codex"), r.URL.Path == "/v1/chat/completions"
 	switch {
 	case r.Method != "POST" || !slices.Contains(inCloud, ask.Model):
 		w.WriteHeader(404)
 		fmt.Fprint(w, `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`)
+	case secret && chat: // these answer in the Responses API alone
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":null,"message":"The requested operation is unsupported."}}`)
+	case secret && len(ask.Input) == 0:
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":"missing_required_parameter","message":"Missing required parameter: 'input'."}}`)
+	case secret:
+		whole := `{"id":"resp_1","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello from a pretend cloud."}]}],"usage":{"input_tokens":9,"output_tokens":7}}`
+		if ask.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			whole = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Hello from a pretend cloud.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":" + whole + "}\n\n"
+		}
+		fmt.Fprint(w, whole)
 	case len(ask.Messages) == 0:
 		w.WriteHeader(400)
 		fmt.Fprint(w, `{"error":{"code":"empty_array","message":"Invalid 'messages': empty array."}}`)

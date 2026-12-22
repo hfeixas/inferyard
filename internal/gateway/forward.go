@@ -403,12 +403,20 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 		case "rerank":
 			return translate.ToTEI(body)
 		case "messages":
-			return translate.Request(body, b.model.ID)
+			body, err = translate.Request(body, b.model.ID)
 		case "responses":
 			body, a.tools, err = translate.FromResponses(body, b.model.ID)
 		}
-		if err == nil && a.speaks == "messages" {
+		if err != nil {
+			return nil, err
+		}
+		switch a.speaks {
+		case "messages":
 			body, a.usage, err = translate.ToMessages(body, b.model.ID, b.model.Context)
+		case "responses":
+			var made translate.Asking
+			made, err = translate.ToResponses(body, b.model.ID, x.memory(a))
+			body, a.usage, a.recalled = made.Body, made.Usage, made.Recalled
 		}
 		return body, err
 	}
@@ -434,34 +442,44 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// memory is what this client's model wrote before, or nil when its server didn't take that back.
+func (x *exchange) memory(a *attempt) translate.Memory {
+	if a.afresh {
+		return nil
+	}
+	return memory{x.g.recalls, x.rec.Key + " " + a.b.key()}
+}
+
 // speaks is the API a server is asked in: the client's own if it has that. For Responses that is only when it must be:
 // what engines make of it differs (some refuse a request for merely listing a tool of OpenAI's), and the chat API they
 // agree on. A request that continues a conversation the server kept can go no other way.
 func (x *exchange) speaks(b backend) string {
-	has := func(api string) bool { return slices.Contains(b.server.APIs, api) }
 	switch x.api {
 	case "rerank":
 		if b.server.Engine == "tei" {
 			return "tei"
 		}
-	case "messages":
-		if !has("messages") {
-			return "chat"
-		}
 	case "responses":
-		if has("responses") && (!has("chat") || len(x.top["previous_response_id"]) > 4) {
+		if b.has("responses") && (!b.has("chat") || len(x.top["previous_response_id"]) > 4) {
 			return "responses"
 		}
-		if !has("chat") && has("messages") {
-			return "messages"
-		}
-		return "chat"
-	case "chat":
-		if !has("chat") {
-			return "messages"
+		return b.nearest()
+	case "messages", "chat":
+		if !b.has(x.api) {
+			return b.nearest()
 		}
 	}
 	return x.api
+}
+
+// nearest is the API to translate into for a model.
+func (b backend) nearest() string {
+	for _, api := range []string{"chat", "messages", "responses"} {
+		if b.has(api) {
+			return api
+		}
+	}
+	return "chat"
 }
 
 // attempt is the request at one server.
@@ -472,6 +490,8 @@ type attempt struct {
 	tools     translate.Tools
 	usage     bool // of a stream made into another API's: whether to say it
 	hideUsage bool // we asked for the usage; the client didn't
+	recalled  bool // it hands back what the model wrote, sealed thoughts and all
+	afresh    bool // it must not: the server couldn't open them
 	nth       int
 	began     time.Time
 	patience  time.Duration
@@ -507,7 +527,8 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 		a.patience = max(a.patience, mediaPatience)
 	}
 	ctx, cancel := context.WithCancel(x.r.Context())
-	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, x.address(a)), bytes.NewReader(body))
+	at := fmt.Sprintf("http://machine/s/%d%s", b.port, x.address(a))
+	req, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if jobs[x.api].form {
 		req.Header.Set("Content-Type", x.r.Header.Get("Content-Type"))
@@ -536,6 +557,14 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 			sent <- a
 		}
 		a.receive(b.transport.RoundTrip(req))
+		if a.recalled && a.status == 400 && bytes.Contains(a.body, []byte("encrypted")) { // sealed with a key it no longer has
+			a.afresh = true
+			if body, err := x.with(a); err == nil {
+				again, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
+				again.Header = req.Header
+				a.receive(b.transport.RoundTrip(again))
+			}
+		}
 		arrived <- a
 	}()
 	return a, nil
@@ -800,8 +829,11 @@ func (x *exchange) whole(a *attempt) {
 	}
 	x.rec.Tools = calls.Match(data)
 	if !a.native() {
-		if a.speaks == "messages" {
+		switch a.speaks {
+		case "messages":
 			data, err = translate.FromMessage(data, x.name)
+		case "responses":
+			data, err = translate.FromResponse(data, x.name, x.memory(a))
 		}
 		switch {
 		case err != nil:
@@ -811,6 +843,10 @@ func (x *exchange) whole(a *attempt) {
 			data, err = translate.ToResponse(data, x.name, a.tools)
 		case x.api == "messages":
 			data, err = translate.Answer(data, x.name)
+		}
+		if said := translate.Failure(""); errors.As(err, &said) {
+			x.fail(502, []byte(said))
+			return
 		}
 		if err != nil {
 			x.fail(502, []byte("The model's answer could not be read."))
@@ -871,13 +907,17 @@ func (x *exchange) pour(a *attempt) {
 		case "messages":
 			made = translate.NewStream(x.name)
 		}
-		if a.speaks == "messages" {
-			from := translate.NewChatStream(x.name, a.usage)
-			if made == nil {
-				made = from
-			} else {
-				made = translate.Through(from, made)
-			}
+		var from translate.Events
+		switch a.speaks {
+		case "messages":
+			from = translate.NewChatStream(x.name, a.usage)
+		case "responses":
+			from = translate.NewOnlyStream(x.name, a.usage, x.memory(a))
+		}
+		if made == nil {
+			made = from
+		} else if from != nil {
+			made = translate.Through(from, made)
 		}
 	}
 	finished, skipBlank := false, false
