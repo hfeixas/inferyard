@@ -25,7 +25,7 @@ main:focus,h1:focus{outline:0}
 /* The bar at the top */
 #top{position:sticky;top:0;z-index:5;display:flex;align-items:stretch;gap:0 24px;padding:0 max(16px,3vw,(100% - 1320px)/2);background:var(--panel);border-bottom:1px solid var(--rule)}
 .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px;text-decoration:none;letter-spacing:-.01em}
-.brand svg{width:28px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round}
+.brand svg{flex:none;width:28px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round}
 nav{display:flex}
 nav a{display:flex;align-items:center;min-height:50px;padding:0 12px;text-decoration:none;color:var(--soft);font-weight:500;font-size:14px;box-shadow:inset 0 0 0 var(--ink)}
 nav a:hover{color:var(--ink)}
@@ -350,9 +350,24 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
 #toast button{min-height:28px;padding:2px 10px;border-color:color-mix(in srgb,var(--bg) 34%,transparent);background:none;color:inherit;font-weight:600;margin-right:-6px}#toast button:hover{background:color-mix(in srgb,var(--bg) 16%,transparent)}
 .door{max-width:400px;margin:12vh auto 0;display:grid;gap:18px;padding:28px}
 
+/* Try: one question, up to four answers */
+textarea{font:inherit;font-weight:450;width:100%;padding:9px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--panel);color:var(--ink);resize:vertical;field-sizing:content;min-height:76px;max-height:40vh}
+textarea:hover{border-color:var(--off)}textarea::placeholder{color:var(--soft);opacity:1}
+.asker{display:grid;gap:10px;padding:16px 18px;margin-bottom:20px}.asker .more{margin:4px 0 0;padding:10px 0 0}.asker .more textarea{min-height:56px}.asker .short{max-width:220px}.asker .buttons p{margin-left:6px}
+.answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start}
+.answer{overflow:clip}.answer>header{display:flex;align-items:start;gap:4px 10px;padding:13px 10px 11px 18px}.answer>header>div{flex:1}.answer h2{overflow-wrap:anywhere}.answer>header .state{min-height:22px}.answer>header button{margin-top:-6px}
+.answer>:not(header):not(.pad){border-top:1px solid var(--rule)}.answer .pad{padding:0 18px 14px}.answer .pad.soft{max-width:none}
+.marks{display:flex;flex-wrap:wrap;margin:0;padding:9px 18px 11px;gap:6px 22px}.marks dt{font-size:12.5px;color:var(--soft)}.marks dd{margin:0;font-weight:600}.marks small{font-weight:450;font-size:12.5px;color:var(--soft);margin-left:2px}.marks .best{color:var(--good);font-weight:600}
+.marks+.pad{border-top:0}
+.said{display:grid;gap:10px;padding:14px 18px 16px;overflow-wrap:anywhere}.said p{white-space:pre-wrap;max-width:none}.said pre{margin:0;tab-size:2;padding:11px 13px;background:var(--raise);border-radius:9px;overflow-x:auto;overflow-wrap:normal}.said p code{background:var(--raise);border-radius:4px;padding:1px 4px}
+.thought{padding:8px 18px;font-size:13px;color:var(--soft)}.thought summary{cursor:pointer;min-height:24px}.thought p{white-space:pre-wrap;overflow-wrap:anywhere;padding:4px 0 6px;max-height:260px;overflow-y:auto}
+.answer footer{display:flex;gap:8px;padding:10px 18px}
+
 @media(max-width:920px){
  .gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.gauge:nth-child(odd){border-left:0}.gauge:nth-child(n+3){border-top:1px solid var(--rule)}.gauge{border-radius:0!important}
 }
+@media(min-width:701px) and (max-width:960px){#address code{display:none}#top{gap:0 12px}nav a{padding:0 9px}}
+@media(min-width:701px) and (max-width:760px){#top{gap:0 8px}nav a{padding:0 7px}}
 @media(max-width:1000px){ /* no room for lines: each name says where its model runs, and each model who uses it */
  .map{display:block}.names{margin-bottom:28px}.plug{display:none}.place{display:inline}.used{position:static;width:auto;height:auto;clip-path:none}
 }
@@ -362,7 +377,7 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
  .problems button{grid-template-columns:minmax(0,1fr) auto}.problems button>:nth-child(1){order:2}.problems button>:nth-child(3){order:3;grid-column:1/-1}.problems button>:nth-child(4){display:none}
  .filters select{flex:1 1 140px;max-width:none}.filters>p{margin:0;flex-basis:100%}
  main{padding-top:22px}
- #top{flex-wrap:wrap;gap:0 12px}.brand{min-height:50px}nav{order:3;width:calc(100% + 32px);margin:0 -16px;padding:0 6px;overflow-x:auto;border-top:1px solid var(--rule)}nav a{min-height:44px;padding:0 11px}
+ #top{flex-wrap:wrap;gap:0 12px}.brand{min-height:50px}nav{order:3;width:calc(100% + 32px);margin:0 -16px;padding:0 6px;overflow-x:auto;border-top:1px solid var(--rule)}nav a{min-height:44px;padding:0 9px}
  #me{inset:54px 16px auto auto}
  .pick{grid-template-columns:minmax(0,1fr)}
  .row{grid-template-columns:minmax(0,1fr) auto}.row>:nth-child(2):not(:last-child){grid-column:1/-1;grid-row:2}

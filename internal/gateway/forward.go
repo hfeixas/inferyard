@@ -57,11 +57,18 @@ func tag(r *http.Request, name string) string {
 }
 
 // ask serves one request for a model, in the client's API.
-func (g *Gateway) ask(api string) http.HandlerFunc {
+func (g *Gateway) ask(api string) http.HandlerFunc { return g.askAs(api, g.client) }
+
+// tryPage asks for whoever is signed in to the page. It has no key, so that none has to be made to try a model, but its
+// requests are counted, limited and listed like a tool's.
+func tryPage(*http.Request) (Key, string) { return Key{ID: "try", Name: "Try page"}, "" }
+
+// askAs is ask for a client that is known by other means than its key.
+func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		g.asking.Add(1)
 		defer g.asking.Add(-1)
-		client, wrong := g.client(r)
+		client, wrong := who(r)
 		if wrong != "" {
 			g.refuse(w, api, 401, wrong)
 			return
@@ -400,6 +407,7 @@ func (x *exchange) commit(contentType string) {
 	h.Set("X-Accel-Buffering", "no") // nginx would hold a stream back
 	h.Set("X-Inferyard-Model", x.rec.Model)
 	h.Set("X-Inferyard-Machine", x.rec.Machine)
+	h.Set("X-Inferyard-At", x.rec.At.Format(time.RFC3339Nano)) // as the log has it
 	if x.rec.Why != "" {
 		h.Set("X-Inferyard-Why", x.rec.Why)
 	}

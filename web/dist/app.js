@@ -8,9 +8,10 @@ import { models, palette } from './models.js'
 import { newer, readProblems, requests } from './requests.js'
 import { heard } from './talks.js'
 import { tools } from './tools.js'
+import { compare, tried } from './try.js'
 import { readUsage, usage } from './usage.js'
 
-const main = $('main'), pages = { '': models, requests, usage, limits, tools, machines }
+const main = $('main'), pages = { '': models, try: compare, requests, usage, limits, tools, machines }
 const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replace(/^connect$/, 'tools'); return r in pages ? r : '' }
 
 let arrived = false // a page was gone to and its heading hasn't been drawn yet
@@ -96,7 +97,7 @@ function start() {
     source.addEventListener('fleet', () => page.load().catch(() => {}))
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
-      heard(r)
+      heard(r); tried(r)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
       clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') newer(); if (r.error) readProblems() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting…' }

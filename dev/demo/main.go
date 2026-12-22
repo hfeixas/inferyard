@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -305,6 +306,15 @@ func cloud(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// What the pretend models say to someone who asks them something: always the same.
+var (
+	thoughts = map[string]string{"Mistral-5-Nano-Q4_K_M": "The user wants a string reversed. Going byte by byte would break anything that isn't ASCII, so runes at the least. "}
+	answers  = map[string]string{
+		"DeepSeek-V4.1-Flash": "An emoji can be several runes, so split the string where a reader sees one character end and the next begin:\n\n```go\nfunc Reverse(s string) string {\n\tvar out []string\n\tg := uniseg.NewGraphemes(s)\n\tfor g.Next() {\n\t\tout = append(out, g.Str())\n\t}\n\tslices.Reverse(out)\n\treturn strings.Join(out, \"\")\n}\n```\n\n`uniseg` is a small package for this. With runes alone, a family or a flag would fall apart.\n\n**This is a pretend model**, so it says the same whatever you ask.",
+		"Qwen4-35B-A3B-4bit":  "Turn it into runes and swap them from both ends:\n\n```go\nfunc Reverse(s string) string {\n\tr := []rune(s)\n\tslices.Reverse(r)\n\treturn string(r)\n}\n```\n\nThis keeps single emoji whole, but not those made of several runes, such as flags.\n\n**This is a pretend model**, so it says the same whatever you ask.",
+	}
+)
+
 func engine(p pretend, busy *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" { // the agent asking how busy it is, which the demo says itself
@@ -339,9 +349,25 @@ func engine(p pretend, busy *atomic.Int32) http.Handler {
 		cached := in * (60 + rand.IntN(38)) / 100
 		time.Sleep(time.Duration(300+rand.IntN(1500)) * time.Millisecond)
 		n := 60 + rand.IntN(240)
-		for range n {
-			say(`{"choices":[{"index":0,"delta":{"content":"word "}}]}`)
+		piece := func(kind, text string) {
+			words, _ := json.Marshal(text)
+			say(fmt.Sprintf(`{"choices":[{"index":0,"delta":{%q:%s}}]}`, kind, words))
 			time.Sleep(time.Second / time.Duration(p.write+rand.IntN(p.write/5+1)))
+		}
+		if strings.Contains(string(body), `"max_tokens":`) { // someone who asks something themselves, on the Try page say
+			in, cached, n = len(body)/4, 0, 0
+			for _, part := range [][2]string{{"reasoning_content", thoughts[p.model]}, {"content", cmp.Or(answers[p.model], "This is a pretend model, so it says the same whatever you ask. On your own machines the answer comes from the model itself, and the figures above say how soon it began and how fast it wrote.")}} {
+				for _, w := range strings.SplitAfter(part[1], " ") {
+					if w != "" {
+						piece(part[0], w)
+						n++
+					}
+				}
+			}
+		} else {
+			for range n {
+				piece("content", "word ")
+			}
 		}
 		say(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
 		say(fmt.Sprintf(`{"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`, in, n, cached))

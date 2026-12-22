@@ -28,6 +28,9 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   Or drag the end of its line to another model, or press Cmd K (Ctrl K) and type `coding qwen`. Its fallbacks stay as they
   were, and one click takes it back. When two machines run the same model under different names, it offers to put both
   behind yours.
+- **Lets you try before you switch.** Ask up to four models the same thing on the Try page. Their answers come side by side,
+  with how soon each began, how fast it wrote and what it cost, and one click puts the better one behind a name. Models on
+  the same machine take turns, so the figures are fair. What you ask is kept nowhere.
 - **Says what is wrong.** Each name shows whether its model is ready, full, down, or replaced by a fallback, and why. A
   model that has just started is offered at the top. Every failed request can be found, with its reason.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
@@ -265,6 +268,17 @@ it for a day, and says so in `X-Inferyard-Without` and beside the request on the
 exchanged where a model knows only one of them. Messages, tools, stop words and the form of the answer are never touched: if
 a model refuses those, the tool is told.
 
+### Trying models side by side
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/try-dark.png">
+  <img src="docs/try-light.png" alt="The Try page: one question at the top, and two models' answers beside each other, each with how soon it began, how fast it wrote and how long it took">
+</picture>
+
+The Try page asks for whoever is signed in, so it needs no key. The request log has its requests under "Try page", without
+what was said, and the limits for everything together and for each tool hold for it too. Before a cloud is asked, the page says
+the most that it can cost.
+
 ## Watching it
 
 **Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and
@@ -320,7 +334,7 @@ Any tool's key can read these, so another program can plan its work around what 
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`
-and `X-Inferyard-Machine`.
+and `X-Inferyard-Machine`, and `X-Inferyard-At` is the time by which the request log has it.
 An answer to `auto` also has `X-Inferyard-Why`, such as `code: it brings a coding tool, Bash`. To say the kind of work yourself,
 ask for `auto:code`, `auto:reasoning`, `auto:vision`, `auto:quick` or `auto:chat`.
 

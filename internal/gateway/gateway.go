@@ -180,6 +180,7 @@ func (g *Gateway) Handler() http.Handler {
 		done(w, g.store.SetLimits(in.ID, in.Rule))
 		g.events.say("fleet", nil)
 	}))
+	mux.HandleFunc("POST /api/try", g.admin(g.askAs("chat", tryPage)))
 	mux.HandleFunc("GET /api/prices", g.admin(g.prices))
 	mux.HandleFunc("PUT /api/prices", g.admin(g.setPrices))
 	mux.HandleFunc("POST /api/prices/public", g.admin(g.publicPrices))

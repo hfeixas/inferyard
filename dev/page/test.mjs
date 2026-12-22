@@ -45,11 +45,11 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
+const pages = { Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
-  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
+  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/try', 'button:has-text("Add a model")', 'picking a model to try'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
 let mouseDone; const mouse = new Promise((r) => { mouseDone = r })
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
@@ -75,6 +75,11 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     say(over <= 0, `${name} fits a phone`, `${over} pixels too wide`)
     const small = await page.evaluate(() => [...document.querySelectorAll('main button, nav a, main select, main input')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 24 }).map((e) => e.textContent || e.id))
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
+  }
+  for (const width of [710, 850, 970]) { // between a phone and a desk, where the bar at the top is tightest
+    await page.setViewportSize({ width, height: 800 }); await page.waitForTimeout(150)
+    const tight = await page.evaluate(() => { const all = [...document.querySelectorAll('.brand, nav a, .side>button')]; return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent) })
+    say(!tight.length, `the bar at the top has room at ${width} pixels`, tight.join(', '))
   }
 })(), (async () => { // many models on one server's disk
   const page = await open(1280, 'light'); await page.goto(base); await page.waitForSelector('.fold')
@@ -267,8 +272,33 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('#money').fill('50'); await saves(); await page.waitForFunction(() => !/keyboard test/.test(document.querySelector('.tight')?.innerText)); say(true, 'a higher limit takes it away again')
   await page.goto(base + '/#/usage'); await page.waitForSelector('.figures.four'); say(/Spent at clouds\s+\$\d/.test(await page.locator('.figures').innerText()), 'Usage says what was spent', await page.locator('.figures').innerText())
   await page.getByRole('button', { name: 'Dollars', exact: true }).focus(); await press('Enter'); await page.waitForFunction(() => /^Dollars over time/.test(document.querySelector('[aria-label="Over time"]').innerText)); say(/\$/.test(await page.locator('.plot .grid').first().innerText()), 'keyboard: and when, in dollars')
+  const alone = await open(1280, 'light'); await alone.route('**/api/fleet', async (r) => { const res = await r.fetch(), f = await res.json(); for (const m of f.machines) m.servers = m.servers.filter((s) => s.cloud); await r.fulfill({ response: res, json: f }) })
+  await alone.goto(base + '/#/try'); await alone.waitForSelector('.try'); await alone.waitForTimeout(500); say(!await alone.locator('.answer').count() && /Only cloud models can answer/.test(await alone.locator('.try').innerText()), 'a cloud is never picked for you', await alone.locator('.try').innerText()); await alone.close()
   // A machine that is removed is gone, and stays gone, with its agent still running.
   await mouse // which uses the model that tower runs
+  // Trying models side by side: three of them, two on one machine, and a name switched to one.
+  const asked = [], ends = (r) => { const a = asked.find((a) => a.r === r); if (a) a.end = Date.now() }
+  page.on('request', (r) => { if (r.url().endsWith('/api/try')) asked.push({ r, model: r.postDataJSON().model, start: Date.now(), end: 0 }) }); page.on('requestfinished', ends); page.on('requestfailed', ends)
+  await page.goto(base + '/#/try?with=tower%2FMistral-5-Nano-Q4_K_M'); await page.waitForSelector('.answer'); const cards = page.locator('.answer')
+  say(await cards.count() === 2 && /^Mistral-5-Nano-Q4_K_M\s+on tower/.test(await cards.first().innerText()) && !/a cloud/.test(await page.locator('.answers').innerText()), 'a model can be brought along to try, beside one that is in use and costs nothing', await page.locator('.answers').innerText())
+  await page.locator('#prompt').focus(); await page.keyboard.type('Reverse a string'); await to(/^Add a model/); await press('Enter'); await page.keyboard.type('gemma-5 tower'); await press('Enter'); await page.waitForFunction(() => document.querySelectorAll('.answer').length === 3)
+  await page.locator('#prompt').focus(); await to(/^Ask 3 models/); await press('Enter'); await page.waitForFunction(() => /Waits for tower/.test(document.querySelector('.answers').innerText)); say(await focused() === 'Stop', 'keyboard: asked three models, and the same button stops them', await focused())
+  await page.waitForFunction(() => document.querySelectorAll('.answer footer').length === 3 && [...document.querySelectorAll('.answer')].every((a) => /Done/.test(a.innerText)), null, { timeout: 30000 }).catch(() => {}); await page.waitForTimeout(400)
+  const said = await page.locator('.answers').innerText(), [one, two] = asked.filter((a) => a.model.startsWith('tower/')), other = asked.find((a) => a.model.startsWith('spark-01/'))
+  say(asked.length === 3 && one.end > 0 && two.start >= one.end, 'two models on one machine never run at once', JSON.stringify(asked.map(({ model, start, end }) => [model, start - asked[0].start, end - asked[0].start])))
+  say(other && other.start < one.end, 'one on another machine doesn’t wait for them')
+  say((said.match(/tok\/s/g) || []).length === 3 && (said.match(/tok\/s fastest/g) || []).length === 1 && (said.match(/s soonest/g) || []).length === 1 && /Thought for/.test(said), 'each says how soon and how fast it was, and the best is marked in words', said)
+  say(await page.locator('.said pre').count() === 1 && /func Reverse/.test(await page.locator('.said pre').innerText()), 'code is set apart'); await check(page, 'three answers side by side')
+  await page.locator('[aria-label^="Gemma-5-27B"] footer button').last().focus(); await press('Enter'); await page.waitForSelector('dialog[open]'); await page.locator('.tick', { hasText: 'review' }).locator('input').focus(); await press('Space'); await to(/^Switch/); await press('Enter')
+  await page.waitForFunction(() => /review now uses Gemma-5-27B/.test(document.querySelector('#toast').innerText)); const now = (await (await page.request.get(base + '/api/fleet')).json()).aliases.find((a) => a.name === 'review').targets
+  say(now.join() === 'Gemma-5-27B-it-Q6_K,Qwen4-35B-A3B-4bit', 'keyboard: the better one is put behind a name', now.join()); await page.locator('#toast button').click()
+  // Stopping, and a cloud, which says what it may cost before it is asked.
+  await page.locator('#prompt').focus(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(700); await to(/^Stop/); await press('Enter'); await page.waitForFunction(() => /Ask 3 models/.test(document.querySelector('.asker').innerText))
+  say(/Stopped/.test(await page.locator('.answers').innerText()) && asked.length < 6, 'keyboard: stopped, and what still waited was never asked', `${asked.length} asked`)
+  await page.goto(base + '/#/usage'); await page.goto(base + '/#/try'); say(await page.locator('#prompt').inputValue() === 'Reverse a string' && await cards.count() === 3, 'the question and the answers are still there after a look at another page')
+  await page.locator('[aria-label^="Take Gemma"]').click(); await page.getByRole('button', { name: 'Add a model' }).click(); await page.keyboard.type('grok 4.7'); await press('Enter'); await page.waitForFunction(() => /Costs at most \$\d/.test(document.querySelector('.asker').innerText)); say(true, 'what a cloud may cost is said before it is asked')
+  await page.getByRole('button', { name: 'Ask 3 models' }).click(); await page.waitForFunction(() => /Hello from a pretend cloud/.test(document.querySelector('.answers').innerText) && /Cost\s+\$0\.0/.test(document.querySelector('.answers').innerText), null, { timeout: 15000 }).catch(() => {})
+  say(/a cloud[\s\S]*Cost\s+\$0\.0/.test(await page.locator('.answers').innerText()), 'and what it did cost afterwards', await page.locator('.answers').innerText())
   await page.goto(base + '/#/machines'); await page.waitForSelector('.card'); await opens('Remove tower')
   await to(/^Remove it/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }); await page.waitForTimeout(6000)
   const left = await page.locator('.card h2').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())
