@@ -207,8 +207,80 @@ func TestDollarsCantBeSpentPastALimit(t *testing.T) {
 	if res, text = y.post("/v1/chat/completions", strings.Replace(body, "m0", "work", 1)); res.StatusCode != 200 || res.Header.Get("X-Inferyard-Model") != "m2" {
 		t.Errorf("the cheaper one: %d from %s: %s", res.StatusCode, res.Header.Get("X-Inferyard-Model"), text)
 	}
-	if err := y.g.store.SetLimits("model m0", Rule{Limits: Limits{Money: dollar}}); err == nil {
-		t.Error("a model took a limit in dollars that nothing would hold it to")
+	if err := y.g.store.SetLimits("machine studio", Rule{Limits: Limits{Money: dollar}}); err == nil {
+		t.Error("a machine took a limit in dollars that nothing would hold it to")
+	}
+}
+
+func TestOneCloudModelsDollars(t *testing.T) {
+	t.Parallel()
+	y, c := costly(t, 1000, 0, 100, 30*time.Millisecond)
+	y.g.gate.wait = 0
+	y.priced(map[string]*detect.Price{"m0": {Rates: detect.Rates{Read: 5, Written: 50}}, "m2": {Rates: detect.Rates{Read: 0.1, Written: 0.1}}}) // m0: $0.01 for each answer
+	y.rule("model m0", Limits{Money: 5 * dollar / 100})
+	id := y.g.store.Keys()[0].ID
+	body := `{"model":"work","max_tokens":100,"messages":[{"role":"user","content":"` + strings.Repeat("word ", 600) + `"}]}`
+	spent := func() Money { y.settled(id); u, _ := y.g.gate.today("model m0"); return u.Money }
+
+	// Whatever comes at once, the next choice takes what doesn't fit, and nobody is refused.
+	y.g.store.SetAlias(Alias{Name: "work", Targets: []string{"m0", "m2"}})
+	if got, said := y.together(30, body); got[200] != 30 {
+		t.Errorf("30 at once: %v %v", got, said)
+	}
+	for range 6 {
+		y.post("/v1/chat/completions", body)
+	}
+	if got := spent(); got > 5*dollar/100 || got < 3*dollar/100 || c.wrote != 36 {
+		t.Errorf("m0 spent %v of its $0.05, and the cloud wrote %d of 36 answers", got, c.wrote)
+	}
+	if res, _ := y.post("/v1/chat/completions", body); res.Header.Get("X-Inferyard-Model") != "m2" {
+		t.Error("m0 is still asked")
+	}
+	y.settled(id)
+	if r := y.last(); len(r.Path) != 1 || r.Path[0].Model != "m0" || !strings.Contains(r.Path[0].What, "m0 has") {
+		t.Errorf("why it went on: %+v", r.Path)
+	}
+	if near := y.g.tight(); len(near) != 1 || near[0].Of != "model m0" || near[0].Limit != "money" || near[0].State != limitFull || !strings.Contains(near[0].Text, "Requests that could go past that are sent to the next choice.") {
+		t.Errorf("what the owner is told with too little left: %+v", near)
+	}
+
+	// Asked for by its own name there is no other choice, and the tool is told why.
+	res, text := y.post("/v1/chat/completions", strings.Replace(body, "work", "m0", 1))
+	if res.StatusCode != 429 || res.Header.Get("X-Should-Retry") != "false" || !strings.Contains(text, "m0 has") || !strings.Contains(text, "$0.05") {
+		t.Errorf("what it is told: %d %s", res.StatusCode, text)
+	}
+	y.rule("model m0", Limits{Money: spent()})
+	if near := y.g.tight(); len(near) != 1 || near[0].State != limitFull || !strings.Contains(near[0].Text, "New requests go to the next choice.") {
+		t.Errorf("and with nothing left: %+v", near)
+	}
+	y.rule("model m0", Limits{Month: dollar / 100}) // a month's limit, spent long ago
+	if res, text = y.post("/v1/chat/completions", strings.Replace(body, "work", "m0", 1)); res.StatusCode != 429 || !strings.Contains(text, "has spent its $0.01 for this month") {
+		t.Errorf("the month's limit: %d %s", res.StatusCode, text)
+	}
+	names, _ := y.g.names()
+	if n := names[0]; n.State != nameFallback || n.Model != "m2" || n.Why != "m0 has spent its dollars for this month." {
+		t.Errorf("what is said about the name: %+v", n)
+	}
+
+	// The same model on a machine of your own costs nothing, so the limit isn't about it.
+	y.engine("studio", []string{"m0"}, 1, spends(5, 0, 5, 0))
+	if status, by, text := y.say("m0"); status != 200 || by != "studio" {
+		t.Errorf("on a machine here: %d from %s: %s", status, by, text)
+	}
+	// Without a price nothing can be held to it.
+	y.rule("model m1", Limits{Money: dollar})
+	if res, text = y.post("/v1/chat/completions", model("m1")); res.StatusCode != 403 || !strings.Contains(text, "m1 has no price") {
+		t.Errorf("without a price: %d %s", res.StatusCode, text)
+	}
+	_, text = y.send("GET", "/api/limits", "", y.admin()...)
+	var board struct{ Models []Row }
+	json.Unmarshal([]byte(text), &board)
+	said := map[string][2]bool{}
+	for _, r := range board.Models {
+		said[r.ID] = [2]bool{r.Paid, r.Unpriced}
+	}
+	if fmt.Sprint(said) != "map[model m0:[true false] model m1:[true true] model m2:[true false]]" {
+		t.Errorf("the board says %v", said)
 	}
 }
 

@@ -193,7 +193,7 @@ figure to limit it. A limit holds from the next request, and none is set until y
 |---|---|---|
 | Tokens a day | Anything | Read and written, until midnight in the gateway's time zone. Those read from a cache are free |
 | Tokens a day at clouds | Everything, tools | The same, but cached ones count too, because clouds charge for them. `0` means never a cloud |
-| Dollars a day, dollars a month | Everything, tools | What clouds ask, by [the prices you set](#what-clouds-cost). A month is a calendar month |
+| Dollars a day, dollars a month | Everything, tools, cloud models | What clouds ask, by [the prices you set](#what-clouds-cost). A month is a calendar month |
 | Requests at once | Anything | Those running now |
 | Requests a minute | Anything | Those begun in the last 60 seconds |
 | Models it may ask for | Tools | `claude-*` allows every name that starts so |
@@ -206,7 +206,7 @@ What happens when one is reached depends on whose it is:
 - **A tool's, or everything's:** the request waits up to a second for a place, then gets `429`, or `403` for a model or a
   cloud it may never use. The answer says which limit it was and when to ask again, with `Retry-After`.
 - **A machine's or a model's:** the request goes to the next choice for its name. When there is none, it waits its turn for
-  a place, first come first served, with the connection kept alive. If the day's tokens are used up it gets `429`.
+  a place, first come first served, with the connection kept alive. If the day's tokens or its dollars are used up it gets `429`.
 
 A running request holds as many tokens as it could come to, so many at the same moment can't slip through together. The
 last one let in may still finish, so a day can end up to one request over. At clouds nothing is let in that could go
@@ -224,6 +224,9 @@ use, unless there are only some for a data zone. Yours may differ, so check the 
 - Some models cost more once a prompt passes a certain length. Those rates are looked up and counted too.
 - Each request is counted at the price that held when it was made. A new price changes nothing about the past.
 - With a limit in dollars, a model without a price isn't used, because nobody could say what it spends. **Set prices** shows which have none.
+- A cloud model can have a limit in dollars of its own, for example $20 a month for the dearest one. Once it is spent, names
+  go on to their next choice, and the same model on a machine of yours can still be used. **Another cloud model** on the
+  Limits page sets one before a model's first use.
 - Before a request goes to a cloud, the most it could cost is held back. It is sent only if that fits in what is left.
 - Models on your own machines cost nothing here.
 

@@ -549,7 +549,7 @@ func (f *fleet) view() []MachineView {
 				}
 				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Resting: f.health.resting(at + " " + model.ID), Aliases: []string{}}
 				if len(rules) > 0 {
-					if stop := f.limit(server(rules, backend{machine: id, name: m.Name, model: model})); stop != nil && stop.quota {
+					if stop := f.limit(server(rules, backend{machine: id, name: m.Name, server: s, model: model})); stop != nil && stop.quota {
 						mv.Spent = stop.short
 					}
 				}

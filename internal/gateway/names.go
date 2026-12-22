@@ -137,7 +137,11 @@ func (g *Gateway) doing(a Alias, all []backend) NameView {
 			if rest := g.health.resting(b.key()); rest != "" {
 				why = cmp.Or(why, t+" on "+b.name+" isn't answering.")
 			} else if b.limit != nil && b.limit.quota {
-				why, spent = cmp.Or(why, t+" on "+b.name+" has used its tokens for today."), true
+				said := b.limit.short
+				if b.limit.kind == "tokens" {
+					said = t + " on " + b.name + " has used its tokens for today."
+				}
+				why, spent = cmp.Or(why, said), true
 			} else {
 				up, room, queue = append(up, b), room || !b.full(), queue || b.queued()
 			}

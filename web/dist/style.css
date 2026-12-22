@@ -194,6 +194,7 @@ dialog.menu h2{font-size:13px;font-weight:550;color:var(--soft);padding:11px 14p
 .board th:first-child{padding-left:18px}
 .board .group th{text-align:left;padding:9px 18px;font-size:13px;font-weight:600;background:var(--raise);border-block:1px solid var(--rule)}
 .board .group th small{display:inline;font-weight:400;margin-left:10px}
+.board .group button{float:right;margin:-7px -10px}
 .board tbody tr:not(.group)+tr:not(.group)>*{border-top:1px solid var(--rule)}
 .board tbody th{font-weight:450;text-align:left;padding:8px 12px 8px 18px;vertical-align:middle}
 .board tbody th small{display:block;color:var(--soft);line-height:1.45}
@@ -361,8 +362,8 @@ textarea:hover{border-color:var(--off)}textarea::placeholder{color:var(--soft);o
 .answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start}
 .answer{overflow:clip}.answer>header{display:flex;align-items:start;gap:4px 10px;padding:13px 10px 11px 18px}.answer>header>div{flex:1}.answer h2{overflow-wrap:anywhere}.answer>header .state{min-height:22px}.answer>header button{margin-top:-6px}
 .answer>:not(header):not(.pad){border-top:1px solid var(--rule)}.answer .pad{padding:0 18px 14px}.answer .pad.soft{max-width:none}
-.marks{display:flex;flex-wrap:wrap;margin:0;padding:9px 18px 11px;gap:6px 22px}.marks dt{font-size:12.5px;color:var(--soft)}.marks dd{margin:0;font-weight:600}.marks small{font-weight:450;font-size:12.5px;color:var(--soft);margin-left:2px}.marks .best{color:var(--good);font-weight:600}
-.marks+.pad{border-top:0}
+dl.marks{display:flex;flex-wrap:wrap;margin:0;padding:9px 18px 11px;gap:6px 22px}dl.marks dt{font-size:12.5px;color:var(--soft)}dl.marks dd{margin:0;font-weight:600}dl.marks small{font-weight:450;font-size:12.5px;color:var(--soft);margin-left:2px}dl.marks .best{color:var(--good);font-weight:600}
+dl.marks+.pad{border-top:0}
 .said{display:grid;gap:10px;padding:14px 18px 16px;overflow-wrap:anywhere}.said p{white-space:pre-wrap;max-width:none}.said pre{margin:0;tab-size:2;padding:11px 13px;background:var(--raise);border-radius:9px;overflow-x:auto;overflow-wrap:normal}.said p code{background:var(--raise);border-radius:4px;padding:1px 4px}
 .thought{padding:8px 18px;font-size:13px;color:var(--soft)}.thought summary{cursor:pointer;min-height:24px}.thought p{white-space:pre-wrap;overflow-wrap:anywhere;padding:4px 0 6px;max-height:260px;overflow-y:auto}
 .answer footer{display:flex;gap:8px;padding:10px 18px}
@@ -393,7 +394,7 @@ textarea:hover{border-color:var(--off)}textarea::placeholder{color:var(--soft);o
  .prices,.prices tbody{display:block}.prices thead{display:none}.prices tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule);padding:8px 0}.prices tbody tr>*{border:0;padding:2px}.prices tbody th{grid-column:1/-1}.prices td{width:auto}.prices td[data-of]::before{content:attr(data-of);display:block;font-size:12px;color:var(--soft)}
  .figures dd,.gauge .much{font-size:23px}.figures>div{padding:14px 12px}.figures>div:first-child{padding-left:18px}
  .board,.board tbody{display:block}.board thead,.board col{display:none}
- .board tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 8px 10px}.board tr.three{grid-template-columns:repeat(3,minmax(0,1fr))}.board tr.group{display:block;padding:0}.board .group th{display:block}.board .group th small{display:block;margin:0}
+ .board tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 8px 10px}.board tr.three{grid-template-columns:repeat(3,minmax(0,1fr))}.board tr.group{display:block;padding:0}.board .group th{display:block}.board .group th small{display:block;margin:0}.board .group button{float:none;margin:2px -10px -4px}
  .board tbody tr:not(.group)+tr:not(.group){border-top:1px solid var(--rule)}.board tbody tr:not(.group)+tr:not(.group)>*{border:0}
  .board tbody tr>th:first-child{grid-column:1/-1;padding:6px 10px}.board tr.group>th:first-child{padding:9px 18px}
  .board td{padding:0}.board td::before{content:attr(data-of);display:block;padding:4px 10px 0;font-size:13px;color:var(--soft)}.cell{min-height:36px;padding-top:0;align-content:start}.board td.no{display:none}.cell .set{display:none}.board td:last-child{padding:0}

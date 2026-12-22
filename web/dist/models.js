@@ -89,7 +89,7 @@ const button = (a) => document.querySelector(`[data-key="${CSS.escape('name ' + 
 /** Beside the heading, so that nothing on the page moves when a name goes down. */
 function trouble() {
   const out = byName().filter((a) => a.state === 'down' || a.state === 'spent')
-  return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(out.every((a) => a.state === 'spent') ? 'spent' : 'down', out.length > 2 ? `${out.length} names are down` : listed(out.map((a) => a.name)) + (out.length > 1 ? ' are' : ' is') + (out.every((a) => a.state === 'spent') ? ' stopped until midnight' : ' down'))))
+  return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(out.every((a) => a.state === 'spent') ? 'spent' : 'down', out.length > 2 ? `${out.length} names are down` : listed(out.map((a) => a.name)) + (out.length > 1 ? ' are' : ' is') + (out.every((a) => a.state === 'spent') ? ' stopped by a limit' : ' down'))))
 }
 
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'))

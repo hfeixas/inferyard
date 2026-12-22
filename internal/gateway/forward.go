@@ -623,7 +623,11 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 	waits := a.hold.waiting()
 	a.waits = waits
 	go func() {
-		if stop := a.hold.wait(-1, ctx.Done()); stop != nil {
+		stop := a.hold.wait(-1, ctx.Done())
+		if stop == nil && b.cloud() {
+			stop = a.hold.afford(x.name, b, x.g.priceFor(x.api, b), x.needs)
+		}
+		if stop != nil {
 			a.limit = stop
 			arrived <- a
 			return

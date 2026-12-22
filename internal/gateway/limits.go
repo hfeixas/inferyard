@@ -103,6 +103,7 @@ type scope struct {
 	Limits
 	who  string // in a sentence for the client: "this key"
 	name string // in the log: "Its key"
+	paid bool   // it is a model at a cloud, so it can't be used at all once its dollars are spent
 }
 
 const everything = "all"
@@ -116,7 +117,8 @@ func machineAt(place string) string  { return place[:max(0, strings.LastIndexByt
 // asker is what a request of a key counts for, wherever it goes.
 func (st *Store) asker(k Key) []scope {
 	all := st.Limits()
-	return []scope{{everything, all[everything].Limits, "this gateway", "The gateway"}, {keyScope(k.ID), k.Limits.or(all[eachKey].Limits), "this key", "Its key"}}
+	return []scope{{id: everything, Limits: all[everything].Limits, who: "this gateway", name: "The gateway"},
+		{id: keyScope(k.ID), Limits: k.Limits.or(all[eachKey].Limits), who: "this key", name: "Its key"}}
 }
 
 // countsTokens says whether a request of a key may count towards a limit of tokens somewhere.
@@ -135,7 +137,7 @@ func (st *Store) countsTokens(k Key) bool {
 // server is what a request counts for at one model on one machine.
 func server(rules map[string]Rule, b backend) []scope {
 	m, x := machineScope(b.machine), modelScope(b.model.ID)
-	return []scope{{m, rules[m].Limits, b.name, b.name}, {x, rules[x].Limits, b.model.ID, b.model.ID}}
+	return []scope{{id: m, Limits: rules[m].Limits, who: b.name, name: b.name}, {x, rules[x].Limits, b.model.ID, b.model.ID, b.cloud()}}
 }
 
 // refusal is a limit that was reached: whose, which one, and when it ends.
@@ -395,15 +397,20 @@ func (t *gate) tell(key string, stop *refusal) bool {
 	for _, id := range turnedBy(key, stop.on) {
 		t.of(id).day(dayOf(now)).Refused++
 	}
-	if stop.of != "" {
-		t.of(stop.on).shut[stop.of] = stop.shut
-	}
+	t.unfit(stop)
 	told, what := t.of(keyScope(key)).told, stop.on+" "+stop.kind
 	if now.Sub(told[what]) < time.Minute {
 		return false
 	}
 	told[what] = now
 	return true
+}
+
+// unfit remembers that a limit had too little left for a request, though it isn't all used. The gate is locked.
+func (t *gate) unfit(stop *refusal) {
+	if stop.of != "" {
+		t.of(stop.on).shut[stop.of] = stop.shut
+	}
 }
 
 // hold is a request's place in everything it counts for.
@@ -507,6 +514,13 @@ func (t *gate) check(on []scope) (stop *refusal, soon bool) {
 			return &refusal{status: 429, kind: "tokens", on: s.id, quota: true, again: endOf(now).Sub(now), short: s.name + " has used its tokens for today.",
 				message: fmt.Sprintf("%s has used its %s tokens for today. %s", startCase(s.who), commas(s.Tokens), later(now))}, false
 		}
+		if s.paid {
+			for _, l := range s.dollars(a, now) {
+				if l.used >= l.most {
+					return l.spent(s, now, ""), false
+				}
+			}
+		}
 		if stop != nil {
 			continue
 		}
@@ -584,6 +598,25 @@ func (h *hold) cloud(name string, n func() need) *refusal {
 	return nil
 }
 
+// purse is one limit in dollars, and what is spent of it.
+type purse struct {
+	most, used Money
+	kind, when string
+	term       int
+	ends       time.Time
+}
+
+// dollars are those that are set for a scope.
+func (s scope) dollars(a *account, now time.Time) []purse {
+	return slices.DeleteFunc([]purse{{s.Money, a.day(dayOf(now)).Money, "money", "today", dayOf(now), endOf(now)},
+		{s.Month, a.months[monthOf(now)], "month", "this month", monthOf(now), endOfMonth(now)}}, func(l purse) bool { return l.most <= 0 })
+}
+
+func (l purse) spent(s scope, now time.Time, only string) *refusal {
+	return &refusal{status: 429, kind: "money", on: s.id, quota: true, again: l.ends.Sub(now), short: s.name + " has spent its dollars for " + l.when + ".",
+		message: only + fmt.Sprintf("%s has spent its %v for %s. %s", s.who, l.most, l.when, until(now, l.ends))}
+}
+
 // pay asks for room for what a request could cost at one cloud. What isn't known can't be held to a limit, so where dollars
 // are limited, a model without a price isn't used.
 func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refusal {
@@ -605,19 +638,10 @@ func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refu
 	for _, s := range h.on {
 		a := h.t.of(s.id)
 		held := a.Money - h.bill
-		for _, l := range []struct {
-			most, used Money
-			kind, when string
-			term       int
-			ends       time.Time
-		}{{s.Money, a.day(dayOf(now)).Money, "money", "today", dayOf(now), endOf(now)}, {s.Month, a.months[monthOf(now)], "month", "this month", monthOf(now), endOfMonth(now)}} {
-			stop := &refusal{status: 429, kind: "money", on: s.id, quota: true, again: l.ends.Sub(now)}
+		for _, l := range s.dollars(a, now) {
+			stop := l.spent(s, now, only)
 			switch {
-			case l.most <= 0:
-				continue
 			case l.used >= l.most:
-				stop.short = s.name + " has spent its dollars for " + l.when + "."
-				stop.message = only + fmt.Sprintf("%s has spent its %v for %s. %s", s.who, l.most, l.when, until(now, l.ends))
 			case l.used+bill <= l.most && l.used+held+bill > l.most:
 				stop.quota, stop.again = false, 5*time.Second
 				stop.short = s.name + "'s running requests may cost the rest of its dollars for " + l.when + "."
@@ -652,6 +676,17 @@ func (h *hold) free() {
 		a := h.t.of(s.id)
 		a.load = a.load.plus(load{1, h.size, h.most, h.bill}, -1)
 	}
+}
+
+// afford asks for room for what a request could cost at the server it has a place at.
+func (h *hold) afford(name string, b backend, p *detect.Price, n func() need) *refusal {
+	stop := h.pay(name, b, p, n)
+	if stop != nil {
+		h.t.mu.Lock()
+		h.t.unfit(stop)
+		h.t.mu.Unlock()
+	}
+	return stop
 }
 
 // drop gives back a place at a server that didn't answer.
@@ -717,13 +752,16 @@ type Row struct {
 	Use Use `json:"use"`
 	// Here says that it can be asked now.
 	Here bool `json:"here"`
+	// Paid says that a model is at a cloud, so it can be limited in dollars. Unpriced: until it has a price, that keeps it from use.
+	Paid     bool `json:"paid,omitempty"`
+	Unpriced bool `json:"unpriced,omitempty"`
 }
 
 // limits shows everything that can have limits, with what it uses.
 func (g *Gateway) limits(w http.ResponseWriter, r *http.Request) {
 	rules := g.store.Limits()
 	use := func(id string) Use { u, _ := g.gate.today(id); return u }
-	names, here := map[string]string{}, map[string]bool{}
+	names, here, paid, unpriced := map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for id, name := range g.gate.seen("model") {
 		names[id] = name
 	}
@@ -739,12 +777,17 @@ func (g *Gateway) limits(w http.ResponseWriter, r *http.Request) {
 		if here[id] = true; names[id] != "" || (b.model.Loaded && !b.cloud()) {
 			names[id] = b.model.ID
 		}
+		if b.cloud() {
+			paid[id], unpriced[id] = true, unpriced[id] || g.price(b) == nil
+		}
 	}
 	rows := func(kind string) []Row {
 		out := []Row{}
 		for id, name := range names {
 			if strings.HasPrefix(id, kind+" ") {
-				out = append(out, Row{ID: id, Rule: Rule{name, rules[id].Limits}, Use: use(id), Here: here[id]})
+				r := Row{ID: id, Rule: Rule{name, rules[id].Limits}, Use: use(id), Here: here[id], Unpriced: unpriced[id]}
+				r.Paid = paid[id] || kind == "model" && (r.Money > 0 || r.Month > 0 || r.Use.Month > 0) // or it was, and is out of reach now
+				out = append(out, r)
 			}
 		}
 		slices.SortFunc(out, func(a, b Row) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })

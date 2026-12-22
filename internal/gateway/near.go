@@ -56,17 +56,21 @@ func (q quota) text(now time.Time) string {
 	if q.dollars() {
 		verb = "spent"
 	}
+	one := strings.HasPrefix(q.scope, "machine ") || strings.HasPrefix(q.scope, "model ")
 	said := fmt.Sprintf("%s has %s %s of its %s%s for %s.", q.name, verb, q.amount(q.used), q.amount(q.most), what, when)
 	if q.state() != limitFull {
 		return said
 	}
-	if q.used >= q.most {
+	switch {
+	case q.used >= q.most:
 		said = fmt.Sprintf("%s has %s all of its %s%s for %s.", q.name, verb, q.amount(q.most), what, when)
-	} else {
+		if one {
+			said += " New requests go to the next choice."
+		}
+	case one:
+		said += " Requests that could go past that are sent to the next choice."
+	default:
 		said += " A request that could have gone past that was refused."
-	}
-	if strings.HasPrefix(q.scope, "machine ") || strings.HasPrefix(q.scope, "model ") {
-		said += " New requests go to the next choice."
 	}
 	return said + " " + until(now, q.ends)
 }

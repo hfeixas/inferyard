@@ -1,6 +1,7 @@
 // Limits: what everything may use, on one board, and the panel that sets them.
 import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, money, page, pane, plural, sheet, state, toast } from './ui.js'
-import { priceNote } from './prices.js'
+import { menu } from './menu.js'
+import { cost, priceNote } from './prices.js'
 
 const nice = (from, to) => { const out = []; for (let d = from; d <= to; d *= 10) for (const m of [1, 1.5, 2, 3, 4, 5, 6, 8]) if (d * m <= to) out.push(d * m); return out }
 const tokens = nice(1e4, 5e8)
@@ -20,7 +21,7 @@ const shown = (kind, n) => kind === 'cloud' && n === 0 ? 'Never' : much(kind, n)
 
 /** These are about clouds alone, so they are left out where there is none, and no limit for one. */
 const away = ['cloud', 'money', 'month']
-const inUse = () => { const b = state.board, rows = [b.all, b.each, ...b.keys]; return Object.keys(kinds).filter((k) => !away.includes(k) || state.clouds.length > 0 || rows.some((r) => holds(r, k) !== undefined || (r.use && kinds[k].used(r.use) > 0))) }
+const inUse = () => { const b = state.board, rows = [b.all, b.each, ...b.keys, ...b.models]; return Object.keys(kinds).filter((k) => !away.includes(k) || state.clouds.length > 0 || rows.some((r) => holds(r, k) !== undefined || (r.use && kinds[k].used(r.use) > 0))) }
 
 /** What holds for a row: its own limit, or for a tool the one every tool has. */
 function holds(row, kind) {
@@ -56,7 +57,8 @@ export function limits() {
   if (!b) return h('p.soft', 'One moment…')
   const all = { ...b.all, name: 'Everything together' }, each = { ...b.each, id: 'each', name: 'Every tool', kind: 'each' }
   const left = Math.max(0, new Date(b.ends) - Date.now()), hours = Math.floor(left / 36e5), wait = hours ? `${plural(hours, 'hour')}` : plural(Math.max(1, Math.round(left / 6e4)), 'minute')
-  const group = (name, note, rows) => rows.length ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note))), rows) : null
+  const group = (name, note, rows, more) => rows.length || more ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note), more)), rows) : null
+  const others = () => cloudChat().filter((id) => !b.models.some((m) => m.id === 'model ' + id.toLowerCase()))
   return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Click any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`))),
     tight(b.near),
     h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', { style: { '--n': inUse().length } }, inUse().map((k) => gauge(all, k)))),
@@ -64,12 +66,19 @@ export function limits() {
       h('thead', h('tr', h('td'), inUse().map((k) => h('th', { scope: 'col' }, kinds[k].short)))),
       group('Tools', 'A tool that reaches a limit is told why, and when to ask again.', [row(each, 'For each one without a limit of its own'), ...keyRows().map((k) => row(k, k.use.refused ? `Turned away ${plural(k.use.refused, 'time')} today` : ''))]),
       group('Machines', 'Requests go to the next choice, or wait their turn.', b.machines.map((m) => row({ ...m, kind: 'machine' }, m.here ? '' : 'Offline'))),
-      group('Models', '', b.models.map((m) => row({ ...m, kind: 'model' }, m.here ? '' : 'Not running'))))), priceNote())
+      group('Models', b.models.some((m) => m.paid) ? 'Those at a cloud can be limited in dollars.' : '', b.models.map((m) => row({ ...m, kind: 'model' }, !m.here ? 'Not running' : m.paid && (m.unpriced ? 'At a cloud, without a price' : 'At a cloud'))),
+        others().length > 0 && h('button.plain', { type: 'button', onclick: (e) => another(e.currentTarget, others) }, icon('plus'), 'Another cloud model')))), priceNote())
 }
 
+/** A cloud model that nobody has used yet isn't on the board: there may be hundreds. */
+const another = (from, others) => menu(from, 'Limit a cloud model', { placeholder: 'Find a model', items: () => others().map((id) => { const x = state.clouds.find((c) => c.id === id); return { id, text: id, note: x?.price ? cost(x.price) : 'No price yet', act: () => limit({ id: 'model ' + id.toLowerCase(), name: id, kind: 'model', paid: true, unpriced: !x?.price, use: {} }) } }) })
+
+/** Dollars are for what costs money: a machine of yours doesn't, and a model only at a cloud. */
+const suits = (r, k) => !away.includes(k) || !(r.id.startsWith('machine ') || r.id.startsWith('model ')) || (r.paid && dollars(k))
+
 const rules = (r) => [r.models?.length && 'Only ' + listed(r.models), r.until && (over(r) ? 'Ended on ' : 'Until ') + lastDay(r.until)].filter(Boolean)
-const row = (r, note) => h('tr' + (r.kind === 'machine' || r.kind === 'model' ? '.three' : ''), { 'data-key': 'limits ' + r.id }, h('th', { scope: 'row' }, h('button.link', { 'aria-label': 'Limits for ' + r.name, onclick: () => limit(r) }, r.name), [...rules(r), note].filter(Boolean).map((t) => h('small', t))),
-  inUse().map((k) => away.includes(k) && (r.kind === 'machine' || r.kind === 'model') ? h('td.no', h('span.na', { title: 'Set it for a tool, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
+const row = (r, note) => h('tr' + (Object.keys(kinds).some((k) => !suits(r, k)) && !r.paid ? '.three' : ''), { 'data-key': 'limits ' + r.id }, h('th', { scope: 'row' }, h('button.link', { 'aria-label': 'Limits for ' + r.name, onclick: () => limit(r) }, r.name), [...rules(r), note].filter(Boolean).map((t) => h('small', t))),
+  inUse().map((k) => !suits(r, k) ? h('td.no', h('span.na', { title: 'Set it for a tool, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
 
 function cell(r, k) {
   const most = holds(r, k), what = kinds[k], used = r.use ? what.used(r.use) : undefined
@@ -104,7 +113,7 @@ export function amount(text, cents) {
 const written = (n) => n && n % 1e6 === 0 ? n / 1e6 + 'M' : n >= 1e6 && n % 1e5 === 0 ? n / 1e6 + 'M' : n && n % 1e3 === 0 ? n / 1e3 + 'K' : String(n)
 
 /** One limit: a slider among what is really used, and a field for an exact number. rest is what every tool has. */
-function dial(kind, own, use, rest, hits) {
+function dial(kind, own, use, rest, hits, one) {
   const what = kinds[kind], { stops } = what, end = stops.length
   let now = own === -1 ? -1 : own || (kind === 'cloud' && own === 0) ? own : undefined // undefined: none of its own, -1: none, though every tool has one
   const holding = () => now === undefined ? rest : now === -1 ? undefined : now
@@ -123,7 +132,7 @@ function dial(kind, own, use, rest, hits) {
     track.className = 'track' + (n === undefined ? ' free' : used > 0 && used >= n && kind !== 'atOnce' ? ' past' : '')
     if (!typing) { field.value = now === undefined ? '' : now === -1 ? 'No limit' : kind === 'cloud' && now === 0 ? 'Never' : dollars(kind) ? money(now) : written(now); err.textContent = ''; field.removeAttribute('aria-invalid') }
     same.hidden = rest === undefined || now === undefined
-    already.textContent = n > 0 && used >= n && (kind === 'tokens' || away.includes(kind)) ? `${dollars(kind) ? `${money(used)} is spent already, so this keeps it from clouds until ${kind === 'money' ? 'midnight' : 'the end of the month'}` : `${count(used)} are used already, so this stops it until midnight`}.${hits.length ? ` ${listed(hits)} ${hits.length === 1 ? 'uses' : 'use'} it now.` : ''}` : ''
+    already.textContent = n > 0 && used >= n && (kind === 'tokens' || away.includes(kind)) ? `${dollars(kind) ? `${money(used)} is spent already, so ${one ? 'nothing is sent to it' : 'this keeps it from clouds'} until ${kind === 'money' ? 'midnight' : 'the end of the month'}` : `${count(used)} are used already, so this stops it until midnight`}.${hits.length ? ` ${listed(hits)} ${hits.length === 1 ? 'uses' : 'use'} it now.` : ''}` : ''
   }
   range.oninput = () => { const i = +range.value; now = i === end ? (rest === undefined ? undefined : -1) : stops[i]; draw() }
   const read = () => {
@@ -151,14 +160,14 @@ function dial(kind, own, use, rest, hits) {
 
 const about = {
   all: 'Every request counts towards these, whichever tool it comes from.', each: 'For each tool that has no limit of its own.',
-  machine: 'When one is reached, requests go to the next choice. With no other choice they wait their turn, or are told when to ask again if the day’s tokens are used.',
+  machine: 'When one is reached, requests go to the next choice. With no other choice they wait their turn, or are told when to ask again if the day’s tokens or the dollars are used.',
 }
 
 /** The panel for one row. focus is the limit to start at. */
 export function limit(r, focus) {
   const isKey = r.kind === 'key', place = r.id.startsWith('machine ') || r.id.startsWith('model '), rest = isKey ? state.board.each : {}
   const hits = state.aliases.filter((a) => r.id === 'model ' + (a.model || '').toLowerCase() || (r.id.startsWith('machine ') && a.machine === r.name)).map((a) => a.name)
-  const dials = Object.keys(kinds).filter((k) => !away.includes(k) || !place && inUse().includes(k)).map((k) => dial(k, r[k], r.use, rest[k] || (k === 'cloud' && rest[k] === 0) ? rest[k] : undefined, hits))
+  const dials = Object.keys(kinds).filter((k) => away.includes(k) ? suits(r, k) && (r.paid || inUse().includes(k)) : true).map((k) => dial(k, r[k], r.use, rest[k] || (k === 'cloud' && rest[k] === 0) ? rest[k] : undefined, hits, place))
   const err = h('p.err', { role: 'alert' }), name = isKey && h('input', { id: 'called', value: r.name, autocomplete: 'off', maxlength: 60 })
   const only = isKey ? someModels(r.models || []) : null, until = isKey ? ending(r.until) : null
   const old = Object.fromEntries(['tokens', 'cloud', 'money', 'month', 'atOnce', 'perMinute', 'models', 'until'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))
@@ -173,7 +182,7 @@ export function limit(r, focus) {
       only?.add()
       send({ ...Object.fromEntries(dials.map((d) => [d.kind, d.value()])), ...(isKey ? { models: only.value(), until: until.value() } : {}) })
     },
-    body: [dials.map((d) => d.el), only?.el, until?.el, name && h('.block', h('label', 'Name', name))],
+    body: [r.unpriced && h('p.block.busy', 'It has no price yet. With a limit in dollars it isn’t used until you set one, under Set prices on this page.'), dials.map((d) => d.el), only?.el, until?.el, name && h('.block', h('label', 'Name', name))],
     foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), told(r).length ? h('button.plain.end', { type: 'button', onclick: () => send({}) }, 'Remove all limits') : null] }))
   if (focus) { $(focus).focus(); $(focus).select(); $(focus).closest('.dial').scrollIntoView({ block: 'nearest' }) }
 }

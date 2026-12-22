@@ -328,8 +328,10 @@ func (st *Store) SetLimits(id string, r Rule) error {
 		return errors.New("say what the limits are for")
 	case len(r.Models) > 0 || !r.Until.IsZero():
 		return errors.New("only a key can be limited to some models, or to a last day")
-	case one && (r.Cloud != nil || r.Money != 0 || r.Month != 0):
-		return errors.New("a limit for clouds goes on a key, or on everything")
+	case one && r.Cloud != nil:
+		return errors.New("a limit for all clouds goes on a key, or on everything")
+	case kind == "machine" && (r.Money != 0 || r.Month != 0):
+		return errors.New("a limit in dollars goes on a key, on a model at a cloud, or on everything")
 	}
 	if err := r.tidy(0); err != nil {
 		return err

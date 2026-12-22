@@ -110,7 +110,7 @@ export const engine = (s) => s.name + (s.version ? ' ' + s.version : '')
 const marks = {
   ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 1.5a5.5 5.5 0 1 0 .01 0M7 4.2v3l2 1.2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', spent: 'M7 3v5M7 11v0', fallback: 'M3 4v3a3 3 0 0 0 3 3h5M8.5 7.5 11 10l-2.5 2.5', full: 'M4 3v8M7 3v8M10 3v8', down: 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
 }
-const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', fallback: 'On fallback', full: 'Full', down: 'Down', off: 'Not in use', away: 'Offline' }
+const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up', fallback: 'On fallback', full: 'Full', down: 'Down', off: 'Not in use', away: 'Offline' }
 export function status(kind, word = words[kind]) {
   const s = h('span.state.' + kind)
   s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only

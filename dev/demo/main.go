@@ -145,6 +145,7 @@ func main() {
 	for _, rule := range []map[string]any{
 		{"id": "all", "tokens": 60_000_000, "atOnce": 16, "month": max(5, math.Ceil(spent*1.15))}, {"id": "each", "perMinute": 60, "cloud": 5_000_000},
 		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
+		{"id": "model grok-4.7", "name": "grok-4.7", "month": math.Ceil(spent * 1.6)},
 	} {
 		admin("PUT", "/api/limits", rule)
 	}
