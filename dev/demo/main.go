@@ -67,6 +67,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	gateway.SaveAddress(dir, at) // for "inferyard open"
 	go g.Serve(context.Background(), l, nil)
 	home := "http://" + at
 	fmt.Printf("%s\nadmin key %s\nor open it signed in: INFERYARD_DATA=%s inferyard open\n", home, fresh.Admin, data)
