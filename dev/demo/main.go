@@ -155,6 +155,7 @@ func main() {
 			key = tools[3]
 		}
 		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-Claude-Code-Session-Id", strconv.Itoa(i/60))
 		req.Header.Set("X-Inferyard-Run", "directive-"+strconv.Itoa(41+i%3))
 		req.Header.Set("X-Inferyard-Task", "card-"+strconv.Itoa(100+i%7))
 		if res, err := http.DefaultClient.Do(req); err == nil {
@@ -200,17 +201,29 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		asked, model, machine string
 		write                 int
 	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}}
+	type going struct{ n, left, in int } // each tool's conversation now
+	talks := make([]going, len(names))
 	for at := time.Now().AddDate(0, 0, -30); at.Before(time.Now().Add(-time.Minute)); {
 		share := 0.12 + 0.88*math.Exp(-math.Pow(float64(at.Hour())+float64(at.Minute())/60-15, 2)/18)
 		if d := at.Weekday(); d == time.Saturday || d == time.Sunday {
 			share *= 0.3
 		}
-		m, who, in, out := runs[rand.IntN(len(runs))], []int{0, 0, 0, 1, 1, 3}[rand.IntN(6)], 8000+rand.IntN(90000), 60+rand.IntN(900)
+		m, who, in, out := runs[rand.IntN(len(runs))], []int{0, 0, 0, 1, 1, 3}[rand.IntN(6)], 0, 60+rand.IntN(900)
 		if m.asked == "fast" && rand.IntN(2) == 0 {
 			who = 2
 		}
-		first := 300 + rand.IntN(1800)
-		r := gateway.Record{At: at.UTC(), Client: names[who], Key: ids[who], Asked: m.asked, Model: m.model, Machine: m.machine, Place: m.machine + ":0", In: in, Cached: in * (60 + rand.IntN(35)) / 100, Out: out, FirstMs: first, Ms: first + out*1000/m.write, Status: 200}
+		t := &talks[who]
+		if t.left == 0 {
+			*t = going{t.n + 1, 1 + rand.IntN(30), 0}
+		}
+		t.left--
+		cached := t.in // of what was said before, all but the newest part is still there
+		if t.in += 900 + rand.IntN(6000); cached == 0 {
+			t.in += 11000
+		}
+		in = t.in
+		first := 300 + (in-cached)/12 + rand.IntN(500)
+		r := gateway.Record{At: at.UTC(), Client: names[who], Key: ids[who], Asked: m.asked, Model: m.model, Machine: m.machine, Place: m.machine + ":0", Talk: fmt.Sprintf("s%d.%d", who, t.n), In: in, Cached: cached, Out: out, FirstMs: first, Ms: first + out*1000/m.write, Status: 200}
 		if rand.IntN(90) == 0 {
 			r.Status, r.Error, r.Out = 502, "The server said nothing for 60 seconds.", 0
 		}

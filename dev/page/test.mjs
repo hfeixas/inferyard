@@ -45,11 +45,11 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
+const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
-  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
+  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
 let mouseDone; const mouse = new Promise((r) => { mouseDone = r })
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
@@ -158,6 +158,13 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const took = await page.locator('.blocks tbody td:last-child').allInnerTexts(), ms = took.map((t) => { const m = t.match(/(?:(\d+) min )?([\d.]+) (ms|s)/); return (+(m[1] || 0) * 60 + +m[2]) * (m[3] === 'ms' ? 1 : 1000) }); say(ms.length > 5 && ms.every((n, i) => !i || n <= ms[i - 1] * 1.06), 'the longest come first', took.slice(0, 8).join(', '))
   await Promise.all([page.waitForResponse((r) => /requests\?(?!.*sort=)/.test(r.url())), page.getByRole('button', { name: 'When' }).click()]); await page.waitForTimeout(300); const rows = () => page.evaluate(() => [...document.querySelectorAll('.blocks tbody tr')].slice(0, 8).map((r) => r.innerText).join('\n')), top = await rows() // one that ends last may have begun earlier, so not only the first
   await page.waitForFunction(() => { const b = document.querySelector('.fresh'); return b && getComputedStyle(b).visibility === 'visible' }, null, { timeout: 20000 }); say(await rows() === top, 'new requests wait behind a button while you read'); await page.locator('.fresh').click()
+  // One task as one row, open while it goes on.
+  await page.goto(base + '/#/requests'); await page.getByRole('button', { name: 'Conversations' }).click(); await page.waitForFunction(() => /^\d+ conversations/.test(document.querySelector('.filters [role=status]')?.innerText))
+  const rowOf = () => page.locator('.blocks tbody tr', { hasText: 'Claude Code' }).first(), shownOf = async () => +(await page.locator('.pane header p').innerText()).match(/^([\d,]+) request/)[1].replace(',', '')
+  const inRow = +(await rowOf().locator('[data-of=Requests]').innerText()).replace(',', ''); await rowOf().click(); await page.waitForSelector('.turns li')
+  const first = await shownOf(), turns = await page.locator('.turns li').count(); say(first >= inRow && turns === Math.min(200, first), 'a conversation opens to its requests', `${inRow} in the row, ${first} said, ${turns} shown`)
+  await page.waitForFunction((n) => +document.querySelector('.pane header p').innerText.match(/^\d+/)[0] > n, first, { timeout: 20000 }); say(true, 'and grows while it goes on')
+  await page.locator('.turns button').first().click(); await page.waitForSelector('.way'); await page.getByRole('button', { name: 'Back to the conversation' }).click(); await page.waitForSelector('.turns li'); say(true, 'a request in it opens, and leads back'); await page.keyboard.press('Escape')
   let came = false; for (let i = 0; i < 40 && !(came = await rows() !== top); i++) await page.waitForTimeout(150); say(came, 'and come when asked for')
   await page.goto(base + '/#/usage'); await page.waitForSelector('.figures'); await page.getByRole('button', { name: 'Month' }).click(); await page.waitForFunction(() => /\d+ failed/.test(document.querySelector('.figures')?.innerText)); await page.waitForTimeout(500); await page.locator('.figures a').click()
   await page.waitForSelector('.blocks .failing'); const n = await page.locator('.blocks tbody tr').count(), red = await page.locator('.blocks .failing').count()

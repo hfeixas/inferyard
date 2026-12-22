@@ -30,6 +30,7 @@ type Gateway struct {
 	health    *health
 	scales    *scales
 	recalls   *recalls
+	talks     *talks
 	paths     paths
 	events    *events
 	doors     *doors
@@ -55,11 +56,12 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 		fresh.Join = trust.JoinKey(fresh.Join, identity.Print)
 	}
 	gate := newGate()
-	l, err := openLedger(dir, gate.remember)
+	talks := newTalks()
+	l, err := openLedger(dir, func(r Record) { gate.remember(r); talks.remember(r) })
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), recalls: newRecalls(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), recalls: newRecalls(), talks: talks, paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
@@ -120,6 +122,7 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usage", g.usage)
 	mux.HandleFunc("GET /api/usage.csv", g.usageFile)
 	mux.HandleFunc("GET /api/requests", g.requests)
+	mux.HandleFunc("GET /api/conversations", g.conversations)
 	mux.HandleFunc("GET /metrics", g.reads(g.metrics))
 	for _, how := range []string{"GET", "PUT", "POST"} {
 		mux.HandleFunc(how+" /api/tell", g.admin(g.tell))
@@ -488,30 +491,67 @@ func number(q url.Values, name string, least, usual int) int {
 	return usual
 }
 
-// requests lists single requests: the latest first, or the slowest to begin an answer.
+// period is what a question about the log is about: so many hours up to now, or yesterday.
+func period(q url.Values) (since, until time.Time) {
+	since, until = time.Now().Add(-time.Duration(number(q, "hours", 1, 24))*time.Hour), time.Now().Add(time.Hour)
+	if q.Get("day") == "yesterday" {
+		y, m, d := time.Now().Date()
+		since, until = time.Date(y, m, d-1, 0, 0, 0, 0, time.Local), time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	}
+	return since, until
+}
+
+// seen is what there is to choose from in a period: names, tools and models.
+type seen map[string]map[string]bool
+
+func newSeen() seen { return seen{"names": {}, "tools": {}, "models": {}} }
+
+func (s seen) add(names []string, tool string, models []string) {
+	for _, n := range names {
+		s["names"][n] = true
+	}
+	for _, m := range models {
+		s["models"][m] = true
+	}
+	s["tools"][tool] = true
+}
+
+func (s seen) into(out map[string]any) {
+	for k, all := range s {
+		delete(all, "")
+		out[k] = slices.Sorted(maps.Keys(all))
+	}
+}
+
+// shownAs is the name a person knows a request by: the one they made, when it ends in a star.
+func shownAs(aliases []Alias, asked string) string {
+	if a, ok := aliasFor(aliases, asked); ok {
+		return a.Name
+	}
+	return asked
+}
+
+// requests lists single requests: the latest first, or the slowest to begin an answer. Those of one conversation are
+// listed whenever they were.
 func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 	out, q := map[string]any{}, r.URL.Query()
 	only, ok := g.counts(w, r, out)
 	if !ok {
 		return
 	}
-	aliases, seen := g.store.Aliases(), map[string]map[string]bool{"names": {}, "tools": {}, "models": {}}
+	aliases, seen := g.store.Aliases(), newSeen()
 	found, failed := []Record{}, 0
 	is := func(k, v string) bool { return q.Get(k) == "" || q.Get(k) == v }
-	since, until := time.Now().Add(-time.Duration(number(q, "hours", 1, 24))*time.Hour), time.Now().Add(time.Hour)
-	if q.Get("day") == "yesterday" {
-		y, m, d := time.Now().Date()
-		since, until = time.Date(y, m, d-1, 0, 0, 0, 0, time.Local), time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	since, until := period(q)
+	if q.Get("conversation") != "" {
+		since = time.Time{}
 	}
 	g.ledger.back(since, func(x *Record) {
-		if (only != "" && x.Key != only) || !x.At.Before(until) {
+		if (only != "" && x.Key != only) || !x.At.Before(until) || !is("conversation", x.Talk) {
 			return
 		}
-		name := x.Asked
-		if a, ok := aliasFor(aliases, x.Asked); ok {
-			name = a.Name
-		}
-		seen["names"][name], seen["tools"][x.Client], seen["models"][x.Model] = true, true, true
+		name := shownAs(aliases, x.Asked)
+		seen.add([]string{name}, x.Client, []string{x.Model})
 		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) {
 			return
 		}
@@ -529,10 +569,7 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 	case "first": // by how long each took to begin
 		slices.SortStableFunc(found, func(a, b Record) int { return b.waited() - a.waited() })
 	}
-	for k, all := range seen {
-		delete(all, "")
-		out[k] = slices.Sorted(maps.Keys(all))
-	}
+	seen.into(out)
 	from := min(number(q, "from", 0, 0), len(found))
 	out["total"], out["failed"], out["requests"] = len(found), failed, found[from:min(len(found), from+min(200, number(q, "limit", 1, 50)))]
 	reply(w, out)

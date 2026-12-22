@@ -6,6 +6,7 @@ import { machines } from './machines.js'
 import { lines } from './map.js'
 import { models, palette } from './models.js'
 import { newer, readProblems, requests } from './requests.js'
+import { heard } from './talks.js'
 import { tools } from './tools.js'
 import { readUsage, usage } from './usage.js'
 
@@ -88,6 +89,7 @@ function start() {
     source.addEventListener('fleet', () => page.load().catch(() => {}))
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
+      heard(r)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
       clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') newer(); if (r.error) readProblems() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting…' }

@@ -27,6 +27,7 @@ type yard struct {
 	g   *Gateway
 	url string
 	key string
+	dir string
 	own *Fresh
 	// strict makes the engines answer test requests like any other, once they have joined.
 	strict atomic.Bool
@@ -36,7 +37,8 @@ type yard struct {
 
 func newYard(t *testing.T) *yard {
 	t.Helper()
-	g, fresh, err := New(t.TempDir(), "test", slog.New(slog.DiscardHandler))
+	dir := t.TempDir()
+	g, fresh, err := New(dir, "test", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func newYard(t *testing.T) *yard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &yard{t: t, g: g, url: "http://" + l.Addr().String(), key: key, own: fresh}
+	return &yard{t: t, g: g, url: "http://" + l.Addr().String(), key: key, dir: dir, own: fresh}
 }
 
 // engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel. One on a

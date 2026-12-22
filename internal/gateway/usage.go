@@ -25,6 +25,7 @@ type Record struct {
 	Run     string    `json:"run,omitempty"`
 	Task    string    `json:"task,omitempty"`
 	Agent   string    `json:"agent,omitempty"`
+	Talk    string    `json:"talk,omitempty"` // the conversation it is part of
 	In      int       `json:"in"`
 	Cached  int       `json:"cached"`
 	Out     int       `json:"out"`
@@ -150,12 +151,18 @@ func (l *ledger) latest(n int, keep func(Record) bool) []Record {
 	return out
 }
 
+// longestRun is how long a request may take. They are kept in the order they ended, so one that began before many others can
+// come after them.
+const longestRun = 24 * time.Hour
+
 // back visits the requests since a moment, the latest first. They aren't to be kept or changed.
 func (l *ledger) back(since time.Time, visit func(*Record)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for i := len(l.all) - 1; i >= 0 && l.all[i].At.After(since); i-- {
-		visit(&l.all[i])
+	for i := len(l.all) - 1; i >= 0 && l.all[i].At.After(since.Add(-longestRun)); i-- {
+		if l.all[i].At.After(since) {
+			visit(&l.all[i])
+		}
 	}
 }
 

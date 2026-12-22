@@ -88,7 +88,9 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		rec := Record{At: time.Now().UTC(), Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
-		if jobs[api].kind != "chat" {
+		if jobs[api].kind == "chat" {
+			rec.Talk = g.talks.of(client, r.Header, top)
+		} else {
 			rec.Job = api
 		}
 		nobody := func(status int, short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
@@ -237,7 +239,13 @@ func opening(h http.Header, top map[string]json.RawMessage) [][]byte {
 	if key := top["prompt_cache_key"]; len(key) > 4 {
 		return [][]byte{key}
 	}
-	out := [][]byte{top["system"]}
+	parts, _ := begins(top)
+	return parts
+}
+
+// begins is how a request's conversation opens, and whether the request goes on from there.
+func begins(top map[string]json.RawMessage) (out [][]byte, more bool) {
+	out = [][]byte{top["system"]}
 	var messages []json.RawMessage
 	raw := top["messages"]
 	if len(raw) == 0 {
@@ -249,8 +257,9 @@ func opening(h http.Header, top map[string]json.RawMessage) [][]byte {
 		if json.Unmarshal(messages[0], &first); (first.Role == "system" || first.Role == "developer") && len(messages) > 1 {
 			out = append(out, messages[1])
 		}
+		return out, len(messages) > len(out)-1
 	}
-	return out
+	return append(out, raw), false // all of it in one piece of text
 }
 
 // notHere says that nobody has a model, and what there is instead that the key may ask for.
