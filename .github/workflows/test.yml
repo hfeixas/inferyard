@@ -25,11 +25,12 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race ./...
-      - if: runner.os == 'Linux' # lets systemd run services for this user
+      - if: ${{ !cancelled() && runner.os == 'Linux' }} # lets systemd run services for this user
         run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
       - run: scripts/service-test.sh
+        if: ${{ !cancelled() }}
   page:
     runs-on: ubuntu-latest
     timeout-minutes: 10

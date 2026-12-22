@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,16 +42,14 @@ func (y *yard) restart(down time.Duration) {
 }
 
 func (y *yard) say(model string) (status int, by, text string) {
-	req, _ := http.NewRequest("POST", y.url+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, model)))
-	req.Header.Set("Authorization", "Bearer "+y.key)
-	for { // a tool tries again when nobody listens
-		res, err := http.DefaultClient.Do(req.Clone(context.Background()))
-		if err != nil {
-			if strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "reset") || strings.Contains(err.Error(), "EOF") {
-				time.Sleep(5 * time.Millisecond)
-				req.Body = io.NopCloser(strings.NewReader(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, model)))
-				continue
-			}
+	for until := time.Now().Add(20 * time.Second); ; {
+		req, _ := http.NewRequest("POST", y.url+"/v1/chat/completions", strings.NewReader(fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"hi"}]}`, model)))
+		req.Header.Set("Authorization", "Bearer "+y.key)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil && time.Now().Before(until) { // nobody listens for a moment: a tool tries again
+			time.Sleep(5 * time.Millisecond)
+			continue
+		} else if err != nil {
 			return 0, "", err.Error()
 		}
 		defer res.Body.Close()
