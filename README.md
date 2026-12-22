@@ -263,6 +263,10 @@ lines for `prometheus.yml`.
 
 The totals begin again when the gateway restarts, which Prometheus expects.
 
+**Conversations.** One task of a coding tool is dozens of requests. The Requests page can show them as one row, which
+opens to every turn, with how long each waited and wrote. Tools that name their session are taken at their word: Claude
+Code, opencode and Codex do. Others are told apart by how the conversation opens, of which only a hash is kept.
+
 **A file.** Download on the Usage page, or `GET /api/usage.csv?hours=24`, gives one line for each request, without a word of what
 was said. Its sums are the page's.
 
@@ -276,7 +280,8 @@ Any tool's key can read these, so another program can plan its work around what 
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
 | `GET /api/usage.csv?hours=24` | The same requests one by one, for a spreadsheet |
-| `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow` |
+| `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow`. `conversation=ID` gives those of one conversation |
+| `GET /api/conversations?hours=24` | The same, with one entry for each conversation: its requests, tokens, cache use, time, names and models. It can be narrowed in the same way |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`

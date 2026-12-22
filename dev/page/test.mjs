@@ -182,9 +182,9 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const to = async (what) => { for (let i = 0; i < 60; i++) { const f = await focused(); if (what.test(f)) return f; await press('Tab') } throw new Error(`Tab never reached ${what}`) }
   await page.goto(base); await page.waitForSelector('.door input')
   await page.waitForFunction(() => document.activeElement.tagName === 'INPUT').catch(() => press('Tab'))
-  await page.keyboard.type(admin); await press('Enter'); await page.waitForSelector('main h1')
+  await page.keyboard.type(admin); await press('Enter'); await page.waitForSelector('main .home h1') // the form to sign in has a heading too
   say(true, 'keyboard: signed in')
-  await page.reload(); await page.waitForSelector('main h1'); await to(/^Skip to the page/); await press('Enter')
+  await page.reload(); await page.waitForSelector('main .home h1'); await to(/^Skip to the page/); await press('Enter')
   say(await page.evaluate(() => document.activeElement.id === 'main'), 'keyboard: the menu can be skipped')
   await to(/^Add a name/); await press('Enter'); await page.waitForSelector('dialog[open]')
   await page.locator('#name').focus(); await page.keyboard.type('by-keyboard'); await press('Tab')

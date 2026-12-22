@@ -138,6 +138,10 @@ func TestConversationsNeitherMixNorSplit(t *testing.T) {
 	y.g.ledger.keep(Record{At: old, Client: "tests", Key: key.ID, Asked: "big", Model: "big", Status: 200, In: 7, Talk: "sold"})
 	y.g.ledger.keep(Record{At: old, Client: "tests", Key: key.ID, Asked: "big", Model: "big", Status: 200, In: 7, Talk: "slong"})
 	y.g.ledger.keep(Record{At: time.Now(), Client: "tests", Key: key.ID, Asked: "big", Model: "big", Status: 200, In: 7, Talk: "slong"})
+	y.g.ledger.keep(Record{At: time.Now(), Client: "tests", Key: key.ID, Asked: "big", Status: 503, Error: "nobody", Talk: "snobody"})
+	if res, all := y.send("GET", "/api/conversations?hours=1", ""); res.StatusCode != 200 || strings.Contains(all, "null") {
+		t.Error("a list that is null, which the page can't read:", all)
+	}
 	n := 0
 	for _, c := range ask("/api/conversations?hours=1").Conversations {
 		if n++; c.ID == "sold" || c.ID == "slong" && (c.Requests != 2 || c.Last.Sub(c.At) < 4*time.Hour) {

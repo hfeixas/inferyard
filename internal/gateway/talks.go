@@ -132,7 +132,7 @@ func (t *Talk) add(r *Record) {
 // most lists what was used, the most used first.
 func most(used map[string]int) []string {
 	delete(used, "")
-	return slices.SortedFunc(maps.Keys(used), func(a, b string) int { return cmp.Or(used[b]-used[a], cmp.Compare(a, b)) })
+	return slices.AppendSeq([]string{}, slices.Values(slices.SortedFunc(maps.Keys(used), func(a, b string) int { return cmp.Or(used[b]-used[a], cmp.Compare(a, b)) }))) // never null
 }
 
 // conversations lists those that went on in a period, each whole, the latest first.

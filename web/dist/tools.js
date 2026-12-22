@@ -2,10 +2,12 @@
 import { $, answers, api, ago, askable, capital, cloudChat, code, COSTS, copy, count, dialog, h, icon, isAuto, listed, meter, page, pane, plural, sheet, shut, span, state, status, sure, toast } from './ui.js'
 import { amount, keyRows, limit, over, told } from './limits.js'
 
+/** What Claude Code reads from its surroundings. It takes a model it doesn't know for one with room for a million tokens. */
+const claude = (u, k, m, ctx) => ({ ANTHROPIC_BASE_URL: u, ANTHROPIC_AUTH_TOKEN: k, ANTHROPIC_MODEL: m, ANTHROPIC_DEFAULT_HAIKU_MODEL: m, ...(ctx && ctx < 1e6 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(ctx) } : {}) })
 const settings = {
-  'Claude Code': (u, k, m) => [['Run it with these settings', `ANTHROPIC_BASE_URL=${u} \\\nANTHROPIC_AUTH_TOKEN=${k} \\\nANTHROPIC_MODEL=${m} \\\nANTHROPIC_DEFAULT_HAIKU_MODEL=${m} \\\nclaude`],
-    ['Or add this to ~/.claude/settings.json, to use it every time', JSON.stringify({ env: { ANTHROPIC_BASE_URL: u, ANTHROPIC_AUTH_TOKEN: k, ANTHROPIC_MODEL: m, ANTHROPIC_DEFAULT_HAIKU_MODEL: m } }, null, 2)]],
-  opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { inferyard: { npm: '@ai-sdk/openai-compatible', name: 'Inferyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)]],
+  'Claude Code': (...of) => [['Run it with these settings', Object.entries(claude(...of)).map(([k, v]) => `${k}=${v} \\\n`).join('') + 'claude'],
+    ['Or add this to ~/.claude/settings.json, to use it every time', JSON.stringify({ env: claude(...of) }, null, 2)]],
+  opencode: (u, k, m, ctx) => [['Add this to ~/.config/opencode/opencode.json', JSON.stringify({ provider: { inferyard: { npm: '@ai-sdk/openai-compatible', name: 'Inferyard', options: { baseURL: u + '/v1', apiKey: k }, models: { [m]: { name: m, ...(ctx ? { limit: { context: ctx, output: 32768 } } : {}) } } } } }, null, 2)], ['Then have it read its settings again: a part of it stays running', 'opencode service restart']],
   Codex: (u, k, m, ctx) => [['Add this to ~/.codex/config.toml', `model = "${m}"\nmodel_provider = "inferyard"${ctx ? `\nmodel_context_window = ${ctx}` : ''}\n\n[model_providers.inferyard]\nname = "Inferyard"\nbase_url = "${u}/v1"\nenv_key = "INFERYARD_KEY"\nwire_api = "responses"`], ['Then start it with the key', `INFERYARD_KEY=${k} codex`]],
   Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
   curl: (u, k, m) => [['OpenAI’s format', `curl ${u}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -d '{"model": "${m}", "messages": [{"role": "user", "content": "Hello"}]}'`], ['Claude’s format', `curl ${u}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -d '{"model": "${m}", "max_tokens": 200, "messages": [{"role": "user", "content": "Hello"}]}'`]],
