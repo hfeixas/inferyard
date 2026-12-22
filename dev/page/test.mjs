@@ -113,6 +113,15 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('.model', { hasText: 'Gemma-5-27B' }).getByRole('button', { name: /Use for/ }).click(); await page.locator('.tick', { hasText: 'vision' }).click(); await page.getByRole('button', { name: 'Switch', exact: true }).click(); await says('vision', 'Gemma')
   await page.getByRole('button', { name: 'Edit vision' }).click(); await page.getByRole('button', { name: 'Remove name' }).click(); await row('vision').waitFor({ state: 'detached' }); await undo()
   say(await says('vision', 'Gemma-5-27B-it-Q6_K'), 'a name that was removed can be brought back')
+  // Rows that come, go and change places take nobody's focus away.
+  const kept = await page.evaluate(async () => {
+    const { h, settle } = await import('/ui.js'), draw = (...keys) => h('div', h('p', 'Models'), keys.map((k) => h('section', { 'data-key': k }, h('button', { id: 'b-' + k }, k)))), out = []
+    for (const [was, now] of [['a', 'new a'], ['new a', 'a'], ['a b c', 'c a b'], ['a b c', 'b c'], ['x a y', 'y z a']]) {
+      const el = draw(...was.split(' ')), on = was.split(' ').findLast((k) => now.split(' ').includes(k)); document.body.append(el); el.querySelector('#b-' + on).focus()
+      settle(el, draw(...now.split(' '))); if (document.activeElement.id !== 'b-' + on || [...el.querySelectorAll('button')].map((b) => b.textContent).join(' ') !== now) out.push(`${was} to ${now}`); el.remove()
+    }
+    return out.join(', ')
+  }); say(!kept, 'rows that come and go leave the focus where it is', kept)
   // What is wrong is said beside it, and the buttons stay where they are.
   await page.getByRole('button', { name: 'Add a name' }).click(); await page.locator('#name').pressSequentially('my co'); say(await page.locator('#name').inputValue() === 'my-co', 'a space in a name becomes a hyphen'); await page.locator('#name').fill('coding')
   const save = page.getByRole('button', { name: 'Save' }), at = await save.boundingBox(); await save.click(); const now = await save.boundingBox()
@@ -122,11 +131,11 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(/2M tokens a day/.test(await page.locator('dialog').innerText()), 'a new key can have a limit from the start'); await page.keyboard.press('Escape')
   say(await page.locator('dialog').isVisible() && /won’t be shown again/.test(await page.locator('dialog footer').innerText()), 'a key nobody copied isn’t lost by closing the panel'); await page.getByRole('button', { name: 'Close anyway' }).click(); await page.waitForSelector('dialog', { state: 'hidden' })
   // Requests: sorted by a heading, and still while being read.
-  await page.goto(base + '/#/requests?hours=720'); await page.waitForSelector('.blocks'); await page.getByRole('button', { name: 'Took' }).click(); await page.waitForSelector('[aria-sort]')
+  await page.goto(base + '/#/requests?hours=720'); await page.waitForSelector('.blocks'); await Promise.all([page.waitForResponse((r) => /sort=slow/.test(r.url())), page.getByRole('button', { name: 'Took' }).click()]); await page.waitForTimeout(300)
   const took = await page.locator('.blocks tbody td:last-child').allInnerTexts(), ms = took.map((t) => { const m = t.match(/(?:(\d+) min )?([\d.]+) (ms|s)/); return (+(m[1] || 0) * 60 + +m[2]) * (m[3] === 'ms' ? 1 : 1000) }); say(ms.length > 5 && ms.every((n, i) => !i || n <= ms[i - 1] * 1.06), 'the longest come first', took.slice(0, 8).join(', '))
-  await page.getByRole('button', { name: 'When' }).click(); await page.waitForFunction(() => document.querySelector('[aria-sort]')?.innerText === 'When'); await page.waitForTimeout(500); const top = await page.locator('.blocks tbody tr').first().innerText()
-  await page.waitForFunction(() => { const b = document.querySelector('.fresh'); return b && getComputedStyle(b).visibility === 'visible' }, null, { timeout: 20000 }); say(await page.locator('.blocks tbody tr').first().innerText() === top, 'new requests wait behind a button while you read'); await page.locator('.fresh').click()
-  await page.waitForFunction((t) => document.querySelector('.blocks tbody tr').innerText !== t, top); say(true, 'and come when asked for')
+  await Promise.all([page.waitForResponse((r) => /requests\?(?!.*sort=)/.test(r.url())), page.getByRole('button', { name: 'When' }).click()]); await page.waitForTimeout(300); const rows = () => page.evaluate(() => [...document.querySelectorAll('.blocks tbody tr')].slice(0, 8).map((r) => r.innerText).join('\n')), top = await rows() // one that ends last may have begun earlier, so not only the first
+  await page.waitForFunction(() => { const b = document.querySelector('.fresh'); return b && getComputedStyle(b).visibility === 'visible' }, null, { timeout: 20000 }); say(await rows() === top, 'new requests wait behind a button while you read'); await page.locator('.fresh').click()
+  let came = false; for (let i = 0; i < 40 && !(came = await rows() !== top); i++) await page.waitForTimeout(150); say(came, 'and come when asked for')
   await page.goto(base + '/#/usage'); await page.waitForSelector('.figures'); await page.getByRole('button', { name: 'Month' }).click(); await page.waitForFunction(() => /\d+ failed/.test(document.querySelector('.figures')?.innerText)); await page.waitForTimeout(500); await page.locator('.figures a').click()
   await page.waitForSelector('.blocks .failing'); const n = await page.locator('.blocks tbody tr').count(), red = await page.locator('.blocks .failing').count()
   say(n > 5 && n === red, 'every failure of the month can be found, with its reason', `${n} rows, ${red} reasons`)

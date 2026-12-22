@@ -43,12 +43,14 @@ export function settle(old, fresh) {
   for (const k of new Set([...(old.does || []), ...(fresh.does || [])])) old[k] = fresh[k]
   old.does = fresh.does
   if (old.nodeName === 'svg') { if (old.innerHTML !== fresh.innerHTML) old.innerHTML = fresh.innerHTML; return }
+  const wanted = new Set([...fresh.childNodes].map(key))
+  for (const n of [...old.childNodes]) if (key(n) && !wanted.has(key(n))) n.remove() // first, so that what stays needn't move: moving takes the focus away
   const have = [...old.childNodes].filter((n) => !n.classList?.contains('apart')), kept = new Map(have.filter(key).map((n) => [key(n), n]))
   let at = 0
   for (const want of [...fresh.childNodes]) {
     let now = have[at]
     const same = key(want) && kept.get(key(want))
-    if (same && same !== now) { old.insertBefore(same, now || null); have.splice(have.indexOf(same), 1); have.splice(at, 0, same); now = same }
+    if (same && same !== now) { old[old.moveBefore ? 'moveBefore' : 'insertBefore'](same, now || null); have.splice(have.indexOf(same), 1); have.splice(at, 0, same); now = same }
     if (now && key(now) === key(want)) settle(now, want)
     else { old.insertBefore(want, now || null); have.splice(at, 0, want) } // something new: what was there moves along
     at++
