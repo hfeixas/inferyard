@@ -34,6 +34,7 @@ type Gateway struct {
 	recalls   *recalls
 	fussy     fussy
 	talks     *talks
+	again     *again
 	paths     paths
 	events    *events
 	doors     *doors
@@ -67,12 +68,12 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 		fresh.Join = trust.JoinKey(fresh.Join, identity.Print)
 	}
 	gate := newGate()
-	talks := newTalks()
-	l, err := openLedger(dir, func(r Record) { gate.remember(r); talks.remember(r) })
+	talks, again := newTalks(), newAgain()
+	l, err := openLedger(dir, func(r Record) { gate.remember(r); talks.remember(r); again.remember(r) })
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), recalls: newRecalls(), talks: talks, paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), recalls: newRecalls(), talks: talks, again: again, paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
@@ -580,6 +581,9 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		if x.failed() {
 			failed++
 		} else if q.Get("failed") != "" {
+			return
+		}
+		if q.Get("again") != "" && x.Again == nil {
 			return
 		}
 		found = append(found, *x)

@@ -51,6 +51,8 @@ type Record struct {
 	Without []string `json:"without,omitempty"`
 	// Trial says that a model on trial for the name was asked: trialNew when it answered, trialLost when another had to.
 	Trial string `json:"trial,omitempty"`
+	// Again is what it read once more though a server had it in its cache.
+	Again *Again `json:"again,omitempty"`
 }
 
 // failed says that it got no answer, or half of one. A client that left has changed its mind; nothing failed.
@@ -310,6 +312,7 @@ func overTime(all []Record, hours int, now time.Time) []Stretch {
 type meter struct {
 	in, cached, out int
 	saved           int    // of in, what was kept in a cache for later
+	tells           bool   // it says what came from a cache, if only that nothing did
 	cost            *Money // what a cloud says it asks for this answer
 }
 
@@ -320,7 +323,7 @@ func (m *meter) read(data []byte) {
 		return
 	}
 	type details struct {
-		Cached int `json:"cached_tokens"`
+		Cached *int `json:"cached_tokens"`
 	}
 	type usage struct {
 		Prompt        int             `json:"prompt_tokens"`
@@ -328,7 +331,7 @@ func (m *meter) read(data []byte) {
 		Details       details         `json:"prompt_tokens_details"`
 		Input         int             `json:"input_tokens"`
 		Output        int             `json:"output_tokens"`
-		CacheRead     int             `json:"cache_read_input_tokens"`
+		CacheRead     *int            `json:"cache_read_input_tokens"`
 		CacheWrite    int             `json:"cache_creation_input_tokens"`
 		ResponsesMore details         `json:"input_tokens_details"`
 		Total         int             `json:"total_tokens"` // all that some say for a prompt without an answer
@@ -342,14 +345,22 @@ func (m *meter) read(data []byte) {
 	if json.Unmarshal(data, &e) != nil {
 		return
 	}
+	from := func(n *int) int {
+		if n == nil {
+			return 0
+		}
+		m.tells = true
+		return *n
+	}
 	for _, u := range []*usage{e.Usage, e.Message.Usage, e.Response.Usage} {
 		if u == nil {
 			continue
 		}
+		read := from(u.CacheRead)
 		if u.Prompt > 0 {
-			m.in, m.cached = u.Prompt, u.Details.Cached
-		} else if u.Input+u.CacheRead+u.CacheWrite > 0 {
-			m.in, m.cached, m.saved = u.Input+u.CacheRead+u.CacheWrite, max(u.CacheRead, u.ResponsesMore.Cached), u.CacheWrite
+			m.in, m.cached = u.Prompt, from(u.Details.Cached)
+		} else if u.Input+read+u.CacheWrite > 0 {
+			m.in, m.cached, m.saved = u.Input+read+u.CacheWrite, max(read, from(u.ResponsesMore.Cached)), u.CacheWrite
 		} else if u.Completion+u.Output == 0 && u.Total > 0 {
 			m.in = u.Total
 		}

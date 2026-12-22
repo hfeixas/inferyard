@@ -1,6 +1,6 @@
 // Requests: every single one, the failed and the slow ones first when asked, and where each went.
 import { ago, api, count, h, icon, listed, page, pane, plural, rate, sheet, shut, span, state } from './ui.js'
-import { talk, talks } from './talks.js'
+import { againLong, againShort, talk, talks } from './talks.js'
 import { bill } from './prices.js'
 
 const today = (t) => new Date(t).toDateString() === new Date().toDateString()
@@ -41,17 +41,18 @@ export function requests() {
   const q = asked(), whole = q.get('by') === 'talk', kind = whole ? 'conversations' : 'requests', r = state.requests?.[kind] ? state.requests : null
   if (r?.key !== location.hash && wanted !== location.hash) { wanted = location.hash; readRequests() }
   const all = r?.[kind] || []
-  const show = q.get('failed') ? 'failed' : '', period = q.get('day') || +(q.get('hours') || 24), sort = q.get('sort') || ''
+  const show = q.get('failed') ? 'failed' : q.get('again') ? 'again' : '', period = q.get('day') || +(q.get('hours') || 24), sort = q.get('sort') || ''
+  const had = new URLSearchParams(r?.key?.split('?')[1] || ''), shown = had.get('failed') ? 'failed' : had.get('again') ? 'again' : '' // what is said about the rows is about those that are here
   const seg = (label, now, all, pick) => h('.seg', { role: 'group', 'aria-label': label }, all.map(([v, t]) => h('button', { 'aria-pressed': String(v === now), onclick: () => pick(v) }, t)))
   const choice = (k, label, all = []) => h('select', { 'aria-label': label, onchange: (e) => set({ [k]: e.target.value }) }, h('option', { value: '', selected: !q.get(k) }, label), [...new Set([...all, ...(q.get(k) ? [q.get(k)] : [])])].map((v) => h('option', { value: v, selected: v === q.get(k) }, v)))
   const filtered = ['name', 'tool', 'model', 'trial'].some((k) => q.get(k))
   return h('div', h('.head', h('h1', 'Requests'), seg('Period', period, [[1, 'Last hour'], [24, 'Last 24 h'], ['yesterday', 'Yesterday'], [168, 'Week'], [720, 'Month']], (n) => set(n === 'yesterday' ? { day: n, hours: 48 } : { day: '', hours: n === 24 ? '' : n }))),
-    h('.filters', seg('One row for each', whole ? 'talk' : '', [['', 'Requests'], ['talk', 'Conversations']], (v) => set({ by: v, sort: '' })), seg('Show', show, [['', 'All'], ['failed', 'Failed']], (v) => set({ failed: v && 1 })),
+    h('.filters', seg('One row for each', whole ? 'talk' : '', [['', 'Requests'], ['talk', 'Conversations']], (v) => set({ by: v, sort: '' })), seg('Show', show, [['', 'All'], ['failed', 'Failed'], ['again', 'Read again']], (v) => set({ failed: v === 'failed' && 1, again: v === 'again' && 1 })),
       choice('name', 'Every name', r?.names), choice('tool', 'Every tool', r?.tools), choice('model', 'Every model', r?.models),
       q.get('trial') && h('button', { title: 'Show the others too', onclick: () => set({ trial: '' }) }, `On trial for ${q.get('trial')}`, icon('close')),
       h('button.fresh', { style: { visibility: r?.more > 0 ? 'visible' : 'hidden' }, onclick: () => { scrollTo(0, 0); readRequests() } }, icon('up'), `${plural(Math.max(1, r?.more || 0), 'new one', 'new ones')}`),
-      r && h('p.small.soft', { role: 'status' }, show === 'failed' ? `${count(r.total)} ${whole ? 'with a failure' : 'failed'}` : [plural(r.total, whole ? 'conversation' : 'request'), r.failed > 0 && [', ', h('button.link', { onclick: () => set({ failed: 1 }) }, `${count(r.failed)} ${whole ? 'with a failure' : 'failed'}`)]])),
-    !r ? h('p.soft', 'Reading the log…') : h('section.panel', { 'aria-label': whole ? 'Conversations' : 'Requests' }, r.total ? (whole ? talks(all) : list(all, sort)) : h('p.nothing', show === 'failed' ? 'Nothing failed in this period.' : `No ${whole ? 'conversation' : 'request'}${filtered ? ' fits these filters' : 's in this period'}.`),
+      r && h('p.small.soft', { role: 'status' }, shown === 'failed' ? `${count(r.total)} ${whole ? 'with a failure' : 'failed'}` : shown === 'again' ? `${count(r.total)} read again what had been in a cache` : [plural(r.total, whole ? 'conversation' : 'request'), r.failed > 0 && [', ', h('button.link', { onclick: () => set({ failed: 1 }) }, `${count(r.failed)} ${whole ? 'with a failure' : 'failed'}`)]])),
+    !r ? h('p.soft', 'Reading the log…') : h('section.panel', { 'aria-label': whole ? 'Conversations' : 'Requests' }, r.total ? (whole ? talks(all) : list(all, sort)) : h('p.nothing', shown === 'failed' ? 'Nothing failed in this period.' : shown === 'again' ? 'Nothing was read again in this period, as far as the servers say what comes from their caches.' : `No ${whole ? 'conversation' : 'request'}${filtered ? ' fits these filters' : 's in this period'}.`),
       all.length < r.total && most < 200 && h('.foot', h('button.plain', { onclick: () => { most += 75; readRequests() } }, 'Show more'))))
 }
 
@@ -60,7 +61,7 @@ const sorts = { 'First token': 'first', Took: 'slow' }
 const list = (all, by) => table(['When', 'Asked for', 'By', '#Read', '#Written', '#First token', '#Took'], all.map((r) => [
   h('button.link', { 'aria-label': `Open the request at ${when(r.at)}`, onclick: (e) => { e.stopPropagation(); request(r) } }, when(r.at)), went(r),
   h('div', r.client, (r.run || r.task) && h('span.small', ` ${[r.run, r.task].filter(Boolean).join(', ')}`)),
-  count(r.in), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)]), '.blocks', (i) => request(all[i]),
+  h('div', count(r.in), r.again && h('.again', { title: againShort(r.again) }, `${count(r.again.tokens)} again`)), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)]), '.blocks', (i) => request(all[i]),
 (t) => t === 'When' ? { on: !by, act: () => set({ sort: '' }) } : sorts[t] && { on: by === sorts[t], act: () => set({ sort: by === sorts[t] ? '' : sorts[t] }) })
 const jobs = { embeddings: 'embeddings', rerank: 'ranking', speech: 'speech', transcription: 'transcription', translation: 'translation', image: 'a picture', 'image-edit': 'a picture' }
 const went = (r) => h('.went', h('b', r.asked), r.model && r.model !== r.asked && [icon('to'), h('span', r.model)], r.machine && h('span.small', 'on ' + r.machine), r.job && h('span.small', `for ${jobs[r.job] || r.job}`), r.trial === 'new' && h('span.small', 'on trial'), r.error && h('span.why' + (r.status === 499 ? '.soft' : '.failing'), r.error))
@@ -83,6 +84,6 @@ export function request(r, back) {
   const steps = [...(r.path || []).map((s) => h('li', h('b', s.model), s.machine && ` on ${s.machine}`, ` ${s.what}`, s.ms > 0 && !s.what.startsWith('said nothing') ? `, after ${span(s.ms)}` : '')),
     r.model ? h('li' + (r.error ? '.failing' : '.ready'), h('b', r.model), ` on ${r.machine} `, r.error ? 'failed. ' + r.error : 'answered', r.trial === 'new' && !r.error && `, which is on trial for ${r.asked}`, r.queued && !r.error ? ', though it was full, so it may have waited its turn' : '') : h('li.failing', r.error)]
   sheet(() => pane({ title: `${r.asked}, ${new Date(r.at).toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${clock(r.at)}`, sub: r.why ? ['auto took it for ', h('b', r.why.split(': ')[0]), ', because ' + r.why.split(': ').slice(1).join(': ') + '.'] : `Asked by ${r.client}`,
-    body: [h('.stack', h('h3', 'Where it went'), h('ol.way', steps)), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v))))],
+    body: [h('.stack', h('h3', 'Where it went'), h('ol.way', steps), r.again && h('p.busy', againLong(r))), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v))))],
     foot: [h('button.main', { type: 'button', onclick: shut }, 'Done'), (back || r.talk) && h('button.plain', { type: 'button', onclick: back || (() => talk(r.talk)) }, back ? 'Back to the conversation' : 'Its conversation')] }))
 }

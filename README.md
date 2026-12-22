@@ -47,7 +47,7 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Made for coding agents.** A conversation goes back to the server that has it cached, even after the tool has shortened it
   if the tool names it (`X-Session-Affinity`, as opencode sends, or `prompt_cache_key`, as Codex does). A request can sit in a queue or
   read a long prompt for as long as it needs, because the gateway keeps the connection alive. Claude Code
-  begins every conversation with a line for Anthropic's billing that is never the same twice, which makes other models read
+  begins its prompt with a line for Anthropic's billing that differs between conversations, which makes other models read
   the whole prompt again. Inferyard leaves that line out for them: on a Mac Studio a new conversation began after 1.8
   seconds instead of 6.
 - **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
@@ -335,6 +335,7 @@ lines for `prometheus.yml`.
 | `inferyard_server_slots`, `inferyard_server_running`, `inferyard_server_waiting` | How busy each server says it is |
 | `inferyard_requests_total` | Requests by tool, model, machine and how they ended: `answered`, `failed`, `limited`, or `left` by the tool |
 | `inferyard_tokens_total` | Tokens `read`, `cached` and `written`, by tool, model and machine |
+| `inferyard_read_again_tokens_total` | Tokens read once more though a server had them in its cache, by tool, model, machine and why: `changed`, `moved` or `gone` |
 | `inferyard_cost_dollars_total` | What clouds ask for the requests, by tool, model and machine, where the price is known |
 | `inferyard_limit`, `inferyard_limit_used` | Each limit for a day or a month, and what is used of it, in tokens or dollars |
 | `inferyard_first_token_seconds`, `inferyard_request_seconds` | How long answers took to begin and to end, as histograms by model and machine |
@@ -344,6 +345,18 @@ The totals begin again when the gateway restarts, which Prometheus expects.
 **Conversations.** One task of a coding tool is dozens of requests. The Requests page can show them as one row, which
 opens to every turn, with how long each waited and wrote. Tools that name their session are taken at their word: Claude
 Code, opencode and Codex do. Others are told apart by how the conversation opens, of which only a hash is kept.
+
+**Where a cache was lost.** A server keeps the prompt it has read, so the next turn reads only what is new. When that fails,
+a coding agent is suddenly slow, and at a cloud it costs money. **Read again** on the Requests page finds those turns, and
+each says how much was read again and why:
+
+- **The tool changed something it had sent before**, such as its instructions, its list of tools or an old message. A clock
+  at the start of the instructions does it on every turn.
+- **Another model or machine answered**, after a switch or because the first one was full or failing.
+- **The server no longer had it.** A larger prompt cache there would help, or fewer conversations at once.
+
+Turns that read fewer than about 2,000 tokens again aren't marked, nor are servers that don't report what comes from their
+cache. The comparison uses hashes that are only in memory, so the first turn after a restart of the gateway has none.
 
 **A file.** Download on the Usage page, or `GET /api/usage.csv?hours=24`, gives one line for each request, without a word of what
 was said. Its sums are the page's.
@@ -358,7 +371,7 @@ Any tool's key can read these, so another program can plan its work around what 
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, cost, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
 | `GET /api/usage.csv?hours=24` | The same requests one by one, for a spreadsheet |
-| `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow`. `conversation=ID` gives those of one conversation |
+| `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow`. `again=1` gives those that lost their cache, with the reason in `again`. `conversation=ID` gives those of one conversation |
 | `GET /api/conversations?hours=24` | The same, with one entry for each conversation: its requests, tokens, cache use, time, names and models. It can be narrowed in the same way |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add

@@ -214,6 +214,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			rec.Trial, rec.Why = trialNew, ""
 		}
 		defer x.at("")
+		said := g.again.reads(&rec, body)
 		rec.Path = append(rec.Path, without...)
 		if key := x.run(order); key != "" {
 			g.fleet.settle(talk, key)
@@ -227,6 +228,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			return
 		}
 		x.tally()
+		rec.Again = said(x.m.tells)
 		g.ledger.add(rec)
 		g.events.say("request", rec)
 		if x.broken {

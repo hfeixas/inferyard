@@ -40,13 +40,13 @@ func (h *histogram) add(v float64) {
 type tallies struct {
 	mu            sync.Mutex
 	requests      map[string]int
-	tokens        map[string]int
+	tokens, again map[string]int
 	cost          map[string]Money
 	first, length map[string]*histogram
 }
 
 func newTallies() *tallies {
-	return &tallies{requests: map[string]int{}, tokens: map[string]int{}, cost: map[string]Money{}, first: map[string]*histogram{}, length: map[string]*histogram{}}
+	return &tallies{requests: map[string]int{}, tokens: map[string]int{}, again: map[string]int{}, cost: map[string]Money{}, first: map[string]*histogram{}, length: map[string]*histogram{}}
 }
 
 func (t *tallies) add(r Record) {
@@ -69,6 +69,9 @@ func (t *tallies) add(r Record) {
 		if k.n > 0 {
 			t.tokens[labels("tool", r.Client, "model", r.Model, "machine", r.Machine, "kind", k.kind)] += k.n
 		}
+	}
+	if r.Again != nil {
+		t.again[labels("tool", r.Client, "model", r.Model, "machine", r.Machine, "why", r.Again.Why)] += r.Again.Tokens
 	}
 	if r.Cost > 0 {
 		t.cost[labels("tool", r.Client, "model", r.Model, "machine", r.Machine)] += r.Cost
@@ -187,6 +190,9 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	counters("inferyard_requests_total", "Requests since the gateway started, by how they ended.", t.requests)
 	counters("inferyard_tokens_total", "Tokens read, taken from a cache and written.", t.tokens)
+	if len(t.again) > 0 {
+		counters("inferyard_read_again_tokens_total", "Tokens read once more though a server had them in its cache, by why.", t.again)
+	}
 	spent := map[string]string{}
 	for l, m := range t.cost {
 		spent[l] = m.dollars()

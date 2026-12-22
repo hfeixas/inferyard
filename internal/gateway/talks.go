@@ -110,7 +110,9 @@ type Talk struct {
 	Out      int       `json:"out"`
 	Cost     Money     `json:"cost"`
 	Unpriced int       `json:"unpriced,omitempty"`
-	Ms       int       `json:"ms"` // that models worked on it
+	Ms       int       `json:"ms"`               // that models worked on it
+	Again    int       `json:"again,omitempty"`  // tokens it read once more, though a server had them in its cache
+	Losses   int       `json:"losses,omitempty"` // the requests in which that happened
 
 	names, models map[string]int
 }
@@ -132,6 +134,9 @@ func (t *Talk) add(r *Record) {
 	t.Client, t.Run, t.Task = r.Client, cmp.Or(t.Run, r.Run), cmp.Or(t.Task, r.Task)
 	t.In, t.Cached, t.Out, t.Ms = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out, t.Ms+r.Ms
 	t.Cost, t.Unpriced = t.Cost+r.Cost, t.Unpriced+r.unpriced()
+	if r.Again != nil {
+		t.Again, t.Losses = t.Again+r.Again.Tokens, t.Losses+1
+	}
 	t.names[r.Asked]++
 	t.models[r.Model]++
 }
@@ -182,6 +187,9 @@ func (g *Gateway) conversations(w http.ResponseWriter, r *http.Request) {
 		if t.Failed > 0 {
 			failed++
 		} else if q.Get("failed") != "" {
+			continue
+		}
+		if q.Get("again") != "" && t.Again == 0 {
 			continue
 		}
 		found = append(found, t)

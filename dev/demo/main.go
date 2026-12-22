@@ -237,8 +237,13 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		in = t.in
 		first := 300 + (in-cached)/12 + rand.IntN(500)
 		r := gateway.Record{At: at.UTC(), Client: names[who], Key: ids[who], Asked: m.asked, Model: m.model, Machine: m.machine, Place: m.machine + ":0", Talk: fmt.Sprintf("s%d.%d", who, t.n), In: in, Cached: cached, Out: out, FirstMs: first, Ms: first + out*1000/m.write, Status: 200}
+		if cached > 5000 && t.left%17 == 5 { // now and then a cache is lost
+			lost := []gateway.Again{{Why: "changed", What: "instructions"}, {Why: "gone", What: m.model + " on " + m.machine, After: 1500}, {Why: "changed", What: "message 4 of 31"}, {Why: "moved", What: "Qwen4-35B-A3B-4bit on studio"}}[t.n%4]
+			lost.Tokens = cached
+			r.Cached, r.Again, r.FirstMs, r.Ms = 0, &lost, r.FirstMs+cached/12, r.Ms+cached/12
+		}
 		if rand.IntN(90) == 0 {
-			r.Status, r.Error, r.Out = 502, "The server said nothing for 60 seconds.", 0
+			r.Status, r.Error, r.Out, r.Again = 502, "The server said nothing for 60 seconds.", 0, nil
 		}
 		if m.asked == "grok-4.7" {
 			r.Cloud, r.Priced = r.In+r.Out, true

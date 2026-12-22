@@ -156,6 +156,7 @@ func (g *Gateway) gather() {
 		g.ledger.add(r)
 		g.gate.remember(r)
 		g.talks.remember(r)
+		g.again.remember(r)
 		g.events.say("request", r)
 	}
 }
