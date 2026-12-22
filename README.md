@@ -259,6 +259,12 @@ the request is refused and says so.
 
 If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
 
+A tool sends the same settings whatever model is behind a name, and some models refuse one: a temperature, or `top_k`. Such a
+setting is left out for that model and the request asked again, so that switching a model breaks no tool. The gateway remembers
+it for a day, and says so in `X-Inferyard-Without` and beside the request on the page. `max_tokens` and `max_completion_tokens` are
+exchanged where a model knows only one of them. Messages, tools, stop words and the form of the answer are never touched: if
+a model refuses those, the tool is told.
+
 ## Watching it
 
 **Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and

@@ -47,6 +47,8 @@ type Record struct {
 	Priced  bool      `json:"priced,omitempty"` // whether that is known: a free model costs nothing
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
 	Path []Step `json:"path,omitempty"`
+	// Without are settings it came with that the model doesn't take, by their names.
+	Without []string `json:"without,omitempty"`
 }
 
 // failed says that it got no answer, or half of one. A client that left has changed its mind; nothing failed.

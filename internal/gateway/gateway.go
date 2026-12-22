@@ -32,6 +32,7 @@ type Gateway struct {
 	health    *health
 	scales    *scales
 	recalls   *recalls
+	fussy     fussy
 	talks     *talks
 	paths     paths
 	events    *events

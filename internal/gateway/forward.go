@@ -403,6 +403,9 @@ func (x *exchange) commit(contentType string) {
 	if x.rec.Why != "" {
 		h.Set("X-Inferyard-Why", x.rec.Why)
 	}
+	if len(x.rec.Without) > 0 {
+		h.Set("X-Inferyard-Without", strings.Join(x.rec.Without, ", "))
+	}
 	x.w.WriteHeader(200)
 }
 
@@ -543,10 +546,11 @@ type attempt struct {
 	api       string // the client's
 	speaks    string // the one the server is asked in
 	tools     translate.Tools
-	usage     bool // of a stream made into another API's: whether to say it
-	hideUsage bool // we asked for the usage; the client didn't
-	recalled  bool // it hands back what the model wrote, sealed thoughts and all
-	afresh    bool // it must not: the server couldn't open them
+	usage     bool     // of a stream made into another API's: whether to say it
+	hideUsage bool     // we asked for the usage; the client didn't
+	recalled  bool     // it hands back what the model wrote, sealed thoughts and all
+	afresh    bool     // it must not: the server couldn't open them
+	left      []string // settings that the model doesn't take
 	nth       int
 	began     time.Time
 	patience  time.Duration
@@ -581,6 +585,8 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 	if jobs[x.api].media {
 		a.patience = max(a.patience, mediaPatience)
 	}
+	fussy := b.key() + " " + a.speaks
+	body, a.left = x.g.fussy.trim(fussy, body)
 	ctx, cancel := context.WithCancel(x.r.Context())
 	at := fmt.Sprintf("http://machine/s/%d%s", b.port, x.address(a))
 	req, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
@@ -612,13 +618,35 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 			sent <- a
 		}
 		a.receive(b.transport.RoundTrip(req))
-		if a.recalled && a.status == 400 && bytes.Contains(a.body, []byte("encrypted")) { // sealed with a key it no longer has
-			a.afresh = true
-			if body, err := x.with(a); err == nil {
-				again, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
-				again.Header = req.Header
-				a.receive(b.transport.RoundTrip(again))
+		var learnt []string
+		for range 5 { // what it refuses for a reason that can be helped is asked again
+			if a.recalled && !a.afresh && a.status == 400 && bytes.Contains(a.body, []byte("encrypted")) { // sealed with a key it no longer has
+				a.afresh = true
+				made, err := x.with(a)
+				if err != nil {
+					break
+				}
+				body, a.left = x.g.fussy.trim(fussy, made)
+			} else {
+				field, always := refuses(a.status, a.body)
+				made, value := without(body, field)
+				if made == nil {
+					break
+				}
+				if body = made; otherName[field] == "" {
+					a.left = append(a.left, field)
+				}
+				if !always {
+					field += "=" + value
+				}
+				learnt = append(learnt, field)
 			}
+			again, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
+			again.Header = req.Header
+			a.receive(b.transport.RoundTrip(again))
+		}
+		if a.status == 200 && len(learnt) > 0 {
+			x.g.fussy.learn(fussy, learnt)
 		}
 		arrived <- a
 	}()
@@ -836,7 +864,7 @@ func (x *exchange) answer(a *attempt) string {
 		x.fail(a.status, a.body)
 		return ""
 	}
-	x.rec.Status = 200
+	x.rec.Status, x.rec.Without = 200, a.left
 	if a.raw != nil {
 		x.carry(a)
 	} else if a.stream != nil {

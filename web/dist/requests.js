@@ -1,5 +1,5 @@
 // Requests: every single one, the failed and the slow ones first when asked, and where each went.
-import { ago, api, count, h, icon, page, pane, plural, rate, sheet, shut, span, state } from './ui.js'
+import { ago, api, count, h, icon, listed, page, pane, plural, rate, sheet, shut, span, state } from './ui.js'
 import { talk, talks } from './talks.js'
 import { bill } from './prices.js'
 
@@ -78,7 +78,7 @@ export const table = (heads, rows, more = '', open, sort) => h('.scroll', { tabi
 export function request(r, back) {
   const facts = [['Asked for', r.asked], ['By', [r.client, r.agent].filter(Boolean).join(', ')], ['Run', r.run], ['Task', r.task],
     ['For', jobs[r.job]], ['Read', r.in ? `${count(r.in)} tokens${r.cached ? `, ${Math.round(r.cached / r.in * 100)}% from a cache` : ''}` : ''], ['Wrote', r.out ? `${count(r.out)} tokens${r.tools ? ', using tools' : ''}` : ''],
-    ['First token', r.firstMs ? 'after ' + span(r.firstMs) : ''], ['Took', span(r.ms)], ['Speed', r.out >= 24 && r.firstMs && r.ms > r.firstMs ? rate((r.out - 1) * 1000 / (r.ms - r.firstMs)) : ''], ['Cost', r.cloud || r.cost ? bill({ cost: r.cost, unpriced: !r.priced }) : '']]
+    ['First token', r.firstMs ? 'after ' + span(r.firstMs) : ''], ['Took', span(r.ms)], ['Left out', r.without && `${listed(r.without, 9)}, which this model doesn’t take`], ['Speed', r.out >= 24 && r.firstMs && r.ms > r.firstMs ? rate((r.out - 1) * 1000 / (r.ms - r.firstMs)) : ''], ['Cost', r.cloud || r.cost ? bill({ cost: r.cost, unpriced: !r.priced }) : '']]
   const steps = [...(r.path || []).map((s) => h('li', h('b', s.model), s.machine && ` on ${s.machine}`, ` ${s.what}`, s.ms > 0 && !s.what.startsWith('said nothing') ? `, after ${span(s.ms)}` : '')),
     r.model ? h('li' + (r.error ? '.failing' : '.ready'), h('b', r.model), ` on ${r.machine} `, r.error ? 'failed. ' + r.error : 'answered', r.queued && !r.error ? ', though it was full, so it may have waited its turn' : '') : h('li.failing', r.error)]
   sheet(() => pane({ title: `${r.asked}, ${new Date(r.at).toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${clock(r.at)}`, sub: r.why ? ['auto took it for ', h('b', r.why.split(': ')[0]), ', because ' + r.why.split(': ').slice(1).join(': ') + '.'] : `Asked by ${r.client}`,
