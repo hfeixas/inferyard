@@ -128,6 +128,9 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const fresh = page.locator('.notice', { hasText: 'Gemma-5-27B' }); await fresh.waitFor(); say(await page.locator('.notice', { hasText: 'started on' }).count() === 1 && await gap() < 30, 'a model that has just started is offered, and only that one', `${await gap()} pixels under the heading`)
   // A notice that comes pushes the page down, but not under a line that is being pulled, or a mouse on its way.
   const names = (await (await page.request.get(base + '/api/fleet')).json()).aliases, put = async (n, targets) => { const r = await page.request.put(base + '/api/aliases', { data: { name: n, targets }, headers: { Origin: base } }); if (!r.ok()) say(false, `giving ${n} another model`, await r.text()) }, edge = () => page.evaluate(() => document.querySelector('.map').getBoundingClientRect().top)
+  // The end of a line stays the same one whatever comes and goes above it, so a pull that has begun goes on.
+  const marks = () => row('claude-*').evaluate((n) => [...n.querySelectorAll('.plug, footer')].filter((e) => { const was = e.seen; e.seen = true; return was }).length); await marks()
+  await put('claude-*', ['Mistral-5-Nano-Q4_K_M']); await says('claude-*', 'Mistral'); const stayed = await marks(); await put('claude-*', ['DeepSeek-V4.1-Flash']); await says('claude-*', 'DeepSeek[^]*1 in 4'); say(stayed === 2 && await marks() === 2, 'the end of a line stays in place when a trial above it comes or goes', String(stayed))
   await put('vision', ['Gemma-5-27B-it-Q6_K']); await fresh.waitFor({ state: 'detached' }); await page.waitForTimeout(1200)
   const plug = await row('claude-*').locator('.plug').boundingBox(), qwen = await page.locator('.model', { hasText: 'Qwen4-35B-A3B-4bit' }).boundingBox(), high = await edge()
   await page.mouse.move(plug.x + 14, plug.y + 14); await page.mouse.down(); await page.mouse.move(qwen.x + 200, qwen.y + 20, { steps: 5 })

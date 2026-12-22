@@ -123,8 +123,8 @@ function name(a) {
     h('header', h('h3', a.name), status(a.state), !a.trial && h('button.plain', { 'aria-label': `Trial of another model for ${a.name}`, title: 'Give another model a share of its conversations', onclick: (e) => trial(e.currentTarget, a.name) }, 'Trial'), h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')),
     h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${own}`, onclick: (e) => swap(e.currentTarget, a) }, h('span', own), icon('open')),
     onTrial(a),
-    h('footer', h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), who(a, a.name)),
-    h('i.plug', { title: 'Drag to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)) }))
+    h('footer', { 'data-key': 'how' }, h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), who(a, a.name)),
+    h('i.plug', { 'data-key': 'plug', title: 'Drag to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)) }))
 }
 
 /** Where auto sends the most common kind of work. */
