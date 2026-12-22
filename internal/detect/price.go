@@ -2,6 +2,7 @@ package detect
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"slices"
 	"strconv"
@@ -44,9 +45,9 @@ type said struct {
 	Request    dollars `json:"request"`
 	Overrides  []struct {
 		said
-		Above int      `json:"min_prompt_tokens"`
-		From  *string  `json:"utc_start"` // these hold for some hours or days only
-		Days  []string `json:"utc_days"`
+		Above int             `json:"min_prompt_tokens"`
+		From  json.RawMessage `json:"utc_start"` // these hold for some hours or days only
+		Days  json.RawMessage `json:"utc_days"`
 	} `json:"overrides"`
 }
 
@@ -94,7 +95,7 @@ func (s *said) price() *Price {
 		p.Each = *s.Request.n
 	}
 	for _, o := range s.Overrides {
-		if o.Above > 0 && o.From == nil && len(o.Days) == 0 && (p.Long == nil || o.Above < p.Above) {
+		if o.Above > 0 && len(o.From)+len(o.Days) == 0 && (p.Long == nil || o.Above < p.Above) {
 			long, ok := o.said.rates()
 			if ok {
 				p.Above, p.Long = o.Above, &long
@@ -123,7 +124,8 @@ func PricesIn(data []byte) (out []Listed) {
 			Pricing *said  `json:"pricing"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(data, &list) != nil {
+	var odd *json.UnmarshalTypeError // a field that isn't as expected is left out, not the list with it
+	if err := json.Unmarshal(data, &list); err != nil && !errors.As(err, &odd) {
 		return nil
 	}
 	for _, m := range list.Data {

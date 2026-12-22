@@ -237,10 +237,11 @@ func TestTheMonthGoesOnAndEnds(t *testing.T) {
 func TestACloudsOwnPrices(t *testing.T) {
 	t.Parallel()
 	list := `{"data":[
-	 {"id":"maker/big-4.5","is_open_weight":false,"pricing":{"prompt":"0.000004","completion":"0.00002","input_cache_read":"0.0000002","input_cache_write":"0.000005","overrides":[{"min_prompt_tokens":272000,"prompt":"0.000008","completion":"0.00003"},{"utc_start":"01:00","prompt":"0","completion":"0"}]}},
+	 {"id":"maker/big-4.5","is_open_weight":false,"pricing":{"prompt":"0.000004","completion":"0.00002","input_cache_read":"0.0000002","input_cache_write":"0.000005","overrides":[{"min_prompt_tokens":272000,"prompt":"0.000008","completion":"0.00003"},{"utc_start":100,"utc_days":[1,2],"prompt":"0","completion":"0"}]}},
 	 {"id":"maker/big-4.5:batch","is_open_weight":false,"pricing":{"prompt":"0.000002","completion":"0.00001"}},
 	 {"id":"maker/open-1","is_open_weight":true,"pricing":{"prompt":"0.0000001","completion":"0.0000001"}},
 	 {"id":"router/auto","is_open_weight":false,"pricing":{"prompt":"-1","completion":"-1"}},
+	 {"id":"maker/stranger","is_open_weight":"yes","pricing":{"prompt":"0.1","completion":"0.1","overrides":"none"}},
 	 {"id":"maker/odd","is_open_weight":false,"pricing":{"prompt":"free","completion":[]}},
 	 {"id":"one/same","is_open_weight":false,"pricing":{"prompt":"0.000001","completion":"0.000001"}},
 	 {"id":"two/same","is_open_weight":false,"pricing":{"prompt":"0.000003","completion":"0.000001"}},
