@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -47,21 +48,29 @@ func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
 
 func TestARemovedMachineIsRefusedWhileOthersStay(t *testing.T) {
 	y := newYard(t)
-	started := make(chan struct{}, 1)
 	y.engine("lost", []string{"m"}, 4, func(w http.ResponseWriter, r *http.Request) {
 		sse(w, hello)
-		started <- struct{}{}
 		<-r.Context().Done()
 	})
 	y.engine("kept", []string{"other"}, 4, spends(10, 0, 5, 0))
 
 	// It is cut off in the middle of an answer.
+	req, _ := http.NewRequest("POST", y.url+"/v1/chat/completions", strings.NewReader(`{"model":"m","stream":true,"messages":[{"role":"user","content":"x"}]}`))
+	req.Header.Set("Authorization", "Bearer "+y.key)
+	answer, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	words := bufio.NewReader(answer.Body)
+	if first, _ := words.ReadString('\n'); !strings.HasPrefix(first, "data:") {
+		t.Fatal(first)
+	}
 	ended := make(chan string, 1)
 	go func() {
-		_, body := y.post("/v1/chat/completions", `{"model":"m","stream":true,"messages":[{"role":"user","content":"x"}]}`)
-		ended <- body
+		rest, _ := io.ReadAll(words)
+		ended <- string(rest)
 	}()
-	<-started
 	if res, body := y.send("DELETE", "/api/machines/lost", "", y.admin()...); res.StatusCode != 204 {
 		t.Fatal(res.StatusCode, body)
 	}
