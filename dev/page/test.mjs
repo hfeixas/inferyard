@@ -92,8 +92,8 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
 })(), (async () => { // what the first page is for, with the mouse
   const page = await open(1440, 'light'); await page.goto(base); await page.waitForSelector('svg.lines g')
   const row = (n) => page.locator(`[data-key="name ${n}"]`), says = async (n, what) => page.waitForFunction(([n, w]) => new RegExp(w).test(document.querySelector(`[data-key="name ${n}"]`)?.innerText), [n, what], { timeout: 5000 }).then(() => true, () => false)
-  // Where a name's lines end: the models it leads to, the one that answers now first.
-  const lines = (n) => page.evaluate((n) => [...document.querySelectorAll('svg.lines g')].filter((g) => g.dataset.from === n).sort((a, b) => b.querySelector('path').getAttribute('stroke-width') - a.querySelector('path').getAttribute('stroke-width')).map((g) => g.dataset.to.replace(/^\S+ /, '')), n)
+  // Where a name's lines end: the models it leads to, the one that answers now first. It is drawn last, and others are as thick while they are used.
+  const lines = (n) => page.evaluate((n) => [...document.querySelectorAll('svg.lines g')].filter((g) => g.dataset.from === n).reverse().sort((a, b) => b.querySelector('path').getAttribute('stroke-width') - a.querySelector('path').getAttribute('stroke-width')).map((g) => g.dataset.to.replace(/^\S+ /, '')), n)
   const leads = (n, to) => page.waitForFunction(([n, to]) => [...document.querySelectorAll('svg.lines g')].some((g) => g.dataset.from === n && g.dataset.to.endsWith(' ' + to) && g.querySelector('path').getAttribute('stroke-width') === '4'), [n, to], { timeout: 5000 }).then(() => true, () => false)
   const undo = () => page.locator('#toast button').click(), gap = () => page.evaluate(() => { const y = (q) => document.querySelector(q).getBoundingClientRect(); return y('.news,.map').top - y('.head').bottom })
   say((await lines('review')).join() === 'Mistral-5-Nano-Q4_K_M,Qwen4-35B-A3B-4bit', 'a line runs from a name to the model that answers, and another to its fallback', (await lines('review')).join())
