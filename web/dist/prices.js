@@ -21,9 +21,10 @@ export async function prices() {
   const look = h('button', { type: 'button', onclick: async () => {
     look.disabled = true; said.textContent = 'Looking…'
     try {
-      const found = (await api('POST', '/prices/public')).prices, filled = rows.filter((r) => found[r.m.id] && r.fill(found[r.m.id])), without = rows.filter((r) => !r.price()).length
+      const { prices: found, from, missing } = await api('POST', '/prices/public'), filled = rows.filter((r) => found[r.m.id] && r.fill(found[r.m.id], from[r.m.id])), without = rows.filter((r) => !r.price() && !r.m.listed).length
+      const some = (who) => filled.filter((r) => from[r.m.id].startsWith(who)).length, parts = [some('Azure') && `${some('Azure')} from Azure’s own list, for global use`, some('openrouter') && `${some('openrouter')} from openrouter.ai, which has what the makers ask`].filter(Boolean)
       show(filled.some((r) => rest.includes(r)) || !body.childElementCount)
-      said.textContent = (filled.length ? `Filled in ${plural(filled.length, 'price')} that openrouter.ai lists. Your cloud may ask something else, so check the ones you use, then save.` : 'Nothing new was found.') + (without ? ` ${plural(without, 'model')} still ${without === 1 ? 'has' : 'have'} none. An open model has no one price: each cloud sets its own.` : '')
+      said.textContent = (filled.length ? `Filled in ${plural(filled.length, 'price')}: ${parts.join(', and ')}. Yours may differ, so check the ones you use, then save.` : 'Nothing new was found.') + (without ? ` ${plural(without, 'model')} still ${without === 1 ? 'has' : 'have'} none.` : '') + missing.map((m) => ` ${m}.`).join('')
     } catch (e) { said.textContent = e.message }
     look.disabled = false
   } }, icon('find'), 'Look up public prices')
@@ -44,7 +45,7 @@ function line(m) {
   let kept = m.own // with what has no field: other rates for long prompts
   const names = fields(m.kind), start = m.own || {}
   const inputs = Object.fromEntries(names.map(([k, t]) => [k, h('input', { inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', 'aria-label': `${m.id}, ${t}`, placeholder: m.listed?.[k] ?? (k === 'cached' || k === 'saved' ? 'as read' : ''), value: start[k] ?? '' })]))
-  const long = h('span')
+  const long = h('span'), source = h('span')
   const extra = () => long.replaceChildren(...(kept?.long ? [h('small', `Above ${count(kept.above)} tokens: ${cost(kept.long)} `, h('button.link', { type: 'button', 'aria-label': `Leave out other rates for long prompts to ${m.id}`, onclick: () => { const { above, long, ...plain } = kept; kept = plain; extra() } }, 'Leave out'))] : []))
   extra()
   const text = (k) => inputs[k].value.trim().replace(/^\$/, ''), empty = () => names.every(([k]) => !text(k))
@@ -57,12 +58,12 @@ function line(m) {
   }
   const about = [m.names && `Used by ${listed([...new Set(m.names)])}`, m.asked && `asked ${plural(m.asked, 'time')} this month`, !m.here && 'not there now', m.listed && `its cloud says ${cost(m.listed)}`].filter(Boolean).join(', ')
   return { m, price,
-    fill(p) { if (!empty() || m.listed) return false; kept = p; for (const [k] of names) inputs[k].value = p[k] ?? ''; extra(); return !empty() },
+    fill(p, from) { if (!empty() || m.listed) return false; kept = p; source.replaceChildren(h('small', from.startsWith('Azure') ? `From Azure’s list${from.slice(5)}` : `From ${from}`)); for (const [k] of names) inputs[k].value = p[k] ?? ''; extra(); return !empty() },
     wrong() {
       for (const [k, t] of names) if (text(k) && !(+text(k) >= 0 && +text(k) <= 1e5)) return { field: inputs[k], says: `${m.id}: write what “${t}” costs as a number, such as 2 or 0.25.` }
       if (names.length > 1 && !empty()) for (const k of ['read', 'written']) if (!text(k)) return { field: inputs[k], says: `${m.id}: say what both reading and writing cost. Write 0 if it is free.` }
     },
-    el: h('tr', h('th', { scope: 'row' }, m.id, about && h('small', about.replace(/^./, (c) => c.toUpperCase())), long), names.map(([k, t]) => h('td', { 'data-of': t }, inputs[k])), names.length < 4 && h('td.rest', { colspan: 4 - names.length }, names[0][0] === 'each' ? 'for each request' : '')) }
+    el: h('tr', h('th', { scope: 'row' }, m.id, about && h('small', about.replace(/^./, (c) => c.toUpperCase())), source, long), names.map(([k, t]) => h('td', { 'data-of': t }, inputs[k])), names.length < 4 && h('td.rest', { colspan: 4 - names.length }, names[0][0] === 'each' ? 'for each request' : '')) }
 }
 
 /** What there is to pay for, and how much of it has a price. */

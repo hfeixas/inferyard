@@ -209,9 +209,10 @@ over, judged by the length of the prompt and the longest answer it asks for. Cou
 ### What clouds cost
 
 Press **Set prices** on the Limits page and fill in what your cloud asks for a million tokens: read, read from a cache, put
-into a cache, and written. **Look up public prices** fills in what the makers of the models ask, from the list that
-openrouter.ai publishes. The gateway fetches that list only when you press the button, and sends nothing about you. Your
-cloud may ask something else, and open models have no one price, so check the ones you use.
+into a cache, and written. **Look up public prices** fills them in and says where each came from: for models at Azure, from
+Azure's own price list, open models included; for the rest, from the list of makers' prices that openrouter.ai publishes. The
+gateway fetches these lists only when you press the button, and sends nothing about you. Azure's prices are those for global
+use, unless there are only some for a data zone. Yours may differ, so check the ones you use.
 
 - A cloud that lists its own prices, as OpenRouter does, needs none from you. One that says what an answer cost is believed.
 - Some models cost more once a prompt passes a certain length. Those rates are looked up and counted too.

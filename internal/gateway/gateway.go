@@ -42,6 +42,7 @@ type Gateway struct {
 	version   string
 	// publicList is where public prices are looked up, when it isn't the usual place.
 	publicList string
+	azureList  string
 	// identity is what agents know this gateway by.
 	identity trust.Identity
 	// Finish is how long answers under way may still take once Serve's context has ended. Left is told as soon as another

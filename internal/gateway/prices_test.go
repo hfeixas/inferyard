@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -315,5 +316,81 @@ func TestAClientThatLeavesPaysForWhatItAsked(t *testing.T) {
 	y.settled(y.g.store.Keys()[0].ID)
 	if r := y.last(); r.Cost < dollar/100 || r.Cost > 6*dollar/100 || !r.Priced {
 		t.Errorf("it cost %v: %+v", r.Cost, r)
+	}
+}
+
+// Azure's own list goes before what the makers ask, but doesn't say from which length a prompt is long. It comes in pages,
+// is busy at times, and must not send the gateway elsewhere.
+func TestAzuresOwnPrices(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	makers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"data":[{"id":"o/gpt-6-luna","is_open_weight":false,"pricing":{"prompt":"0.0000002","completion":"0.000001","overrides":[{"min_prompt_tokens":272000,"prompt":"0.0000004","completion":"0.000002"}]}},
+		 {"id":"o/gpt-chat-latest","is_open_weight":false,"pricing":{"prompt":"0.000001","completion":"0.000001"}}]}`)
+	}))
+	t.Cleanup(makers.Close)
+	line := func(product, name string, n float64) string {
+		return fmt.Sprintf(`{"productName":%q,"meterName":%q,"unitOfMeasure":"1M","retailPrice":%v}`, product, name, n)
+	}
+	var asked atomic.Int32
+	var next string
+	azure := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case asked.Add(1) == 1:
+			w.WriteHeader(429)
+		case r.URL.Path == "/2":
+			fmt.Fprintf(w, `{"Items":[%s,%s,%s],"NextPageLink":null}`, line("Azure Deepseek Models", "V4.1 Flash Output Glbl 1M Tokens", 1.2), line("Azure Grok Models", "4.7 Inp DZ 1M Tokens", 2.2), line("Azure Grok Models", "4.7 Outp DZ 1M Tokens", 6.6))
+		default:
+			fmt.Fprintf(w, `{"Items":[%s,%s,%s,%s,%s,%s,%s,%s,%s],"NextPageLink":%q}`, line("Azure Deepseek Models", "V4.1 Flash Input Glbl 1M Tokens", 0.3),
+				line("Azure OpenAI GPT6", "6-luna ShortCo Inp Std Gl 1M Tokens", 0.1), line("Azure OpenAI GPT6", "6-luna ShortCo Opt Std Gl 1M Tokens", 0.5), line("Azure OpenAI GPT6", "6-luna LongCo Inp Std Gl 1M Tokens", 0.2), line("Azure OpenAI GPT6", "6-luna LongCo Opt Std Gl 1M Tokens", 0.75),
+				line("Azure Grok Models", "4.6 Inp glbl 1M Tokens", 2), line("Azure Grok Models", "4.6 Outp glbl 1M Tokens", 6), line("Azure Grok Models", "4.6 Inp glbl L 1M Tokens", 4), line("Azure Grok Models", "4.6 Outp glbl L 1M Tokens", 12), next)
+		}
+	}))
+	t.Cleanup(azure.Close)
+	next = azure.URL + "/2"
+	y.g.publicList, y.g.azureList = makers.URL, azure.URL+"/1"
+	at, _ := strconv.Atoi(azure.URL[strings.LastIndexByte(azure.URL, ':')+1:])
+	y.g.store.Share(place("proxy", at), true)
+	y.shape = func(s *detect.Server) {
+		*s = detect.Server{Port: at, State: detect.Ready, Engine: "azure", Base: azure.URL, APIs: []string{"chat"}, Cloud: true}
+		for _, id := range []string{"DeepSeek-V4.1-Flash", "gpt-6-luna", "gpt-chat-latest", "grok-4.6", "grok-4.7", "mystery"} {
+			s.Models = append(s.Models, detect.Model{ID: id, Loaded: true, Kind: "chat"})
+		}
+	}
+	y.engine("proxy", nil, 0, nil)
+	y.shape = nil
+	look := func() (got struct {
+		Prices  map[string]detect.Price
+		From    map[string]string
+		Missing []string
+	}) {
+		t.Helper()
+		res, body := y.send("POST", "/api/prices/public", "", y.admin()...)
+		if json.Unmarshal([]byte(body), &got); res.StatusCode != 200 {
+			t.Errorf("%d %s", res.StatusCode, body)
+		}
+		return got
+	}
+	got := look()
+	if p := got.Prices["DeepSeek-V4.1-Flash"]; p.Read != 0.3 || p.Written != 1.2 || got.From["DeepSeek-V4.1-Flash"] != "Azure" {
+		t.Errorf("DeepSeek costs %+v, says %q", p, got.From["DeepSeek-V4.1-Flash"])
+	}
+	if p := got.Prices["gpt-6-luna"]; p.Read != 0.1 || p.Above != 272000 || p.Long == nil || p.Long.Written != 0.75 || got.From["gpt-6-luna"] != "Azure" {
+		t.Errorf("luna costs %+v, says %q", p, got.From["gpt-6-luna"])
+	}
+	if p := got.Prices["grok-4.7"]; p.Read != 2.2 || got.From["grok-4.7"] != "Azure, for a data zone" {
+		t.Errorf("grok-4.7 costs %+v, says %q", p, got.From["grok-4.7"])
+	}
+	if _, ok := got.Prices["grok-4.6"]; ok || len(got.Prices) != 4 || got.From["gpt-chat-latest"] != "openrouter.ai" || len(got.Missing) != 0 {
+		t.Errorf("found %+v", got)
+	}
+	// Half a list is none, and the other one still counts.
+	next = strings.Replace(azure.URL, "127.0.0.1", "localhost", 1) + "/2"
+	before := asked.Load()
+	if got = look(); len(got.Prices) != 2 || got.From["gpt-6-luna"] != "openrouter.ai" || len(got.Missing) != 1 || !strings.Contains(got.Missing[0], "Azure") {
+		t.Errorf("without Azure's list it found %+v", got)
+	}
+	if n := asked.Load() - before; n != 1 {
+		t.Errorf("it went where the list sent it: %d requests", n)
 	}
 }

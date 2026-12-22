@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,10 +9,12 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/detect"
@@ -148,8 +151,12 @@ func (g *Gateway) prices(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]any{"models": append([]*PriceView{}, out...)})
 }
 
-// publicList has the prices that many model makers ask. It is read only when the owner asks for it, and told nothing.
-const publicList = "https://openrouter.ai/api/v1/models"
+// These lists are read only when the owner asks for it, and told nothing. The first has the prices that many model makers ask,
+// the second what Azure does. Its prices for global use are the same everywhere, so one region will do.
+const (
+	publicList = "https://openrouter.ai/api/v1/models"
+	azureList  = "https://prices.azure.com/api/retail/prices?%24filter=serviceName%20eq%20%27Foundry%20Models%27%20and%20armRegionName%20eq%20%27eastus2%27%20and%20priceType%20eq%20%27Consumption%27"
+)
 
 var dated = regexp.MustCompile(`-20\d\d-?\d\d-?\d\d$`)
 
@@ -159,24 +166,14 @@ func bare(id string) string {
 	return strings.ReplaceAll(dated.ReplaceAllString(id, ""), ".", "-")
 }
 
-// publicPrices looks up what the makers of the models at clouds ask for them. A model that anyone may run has no one price,
-// so it is left out.
-func (g *Gateway) publicPrices(w http.ResponseWriter, r *http.Request) {
-	client := http.Client{Timeout: 20 * time.Second}
-	res, err := client.Get(first(g.publicList, publicList))
+// makersPrices are what the makers of models ask. A model that anyone may run has no one price, so it is left out.
+func makersPrices(ctx context.Context, from string) (map[string]detect.Price, error) {
+	data, err := readList(ctx, from)
 	if err != nil {
-		http.Error(w, "openrouter.ai can't be reached from the gateway", 502)
-		return
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
-	list := detect.PricesIn(data)
-	if err != nil || res.StatusCode != 200 || len(list) == 0 {
-		http.Error(w, "openrouter.ai gave no list of prices", 502)
-		return
+		return nil, err
 	}
 	known, twice := map[string]detect.Price{}, map[string]bool{}
-	for _, m := range list {
+	for _, m := range detect.PricesIn(data) {
 		k := bare(m.ID)
 		if m.Open || strings.Contains(m.ID, ":") || strings.HasPrefix(m.ID, "~") { // a variant, or a name that moves on
 			continue
@@ -186,13 +183,131 @@ func (g *Gateway) publicPrices(w http.ResponseWriter, r *http.Request) {
 		}
 		known[k] = m.Price
 	}
-	out := map[string]detect.Price{}
+	maps.DeleteFunc(known, func(k string, _ detect.Price) bool { return twice[k] })
+	if len(known) == 0 {
+		return nil, errors.New("gave no list of prices")
+	}
+	return known, nil
+}
+
+// azurePrices are what Azure asks, for its own models and others'. The list comes in pages.
+func azurePrices(ctx context.Context, from string) (map[string]detect.AzurePrice, error) {
+	start, err := url.Parse(from)
+	if err != nil {
+		return nil, err
+	}
+	var all []detect.AzureMeter
+	for range 20 {
+		data, err := readList(ctx, from)
+		if err != nil {
+			return nil, err
+		}
+		var page struct {
+			Items []detect.AzureMeter
+			Next  string `json:"NextPageLink"`
+		}
+		if err := json.Unmarshal(data, &page); err != nil {
+			return nil, errors.New("gave no list of prices")
+		}
+		all = append(all, page.Items...)
+		next, err := url.Parse(page.Next)
+		if page.Next == "" {
+			break
+		} else if err != nil || next.Scheme != start.Scheme || next.Hostname() != start.Hostname() {
+			return nil, errors.New("gave half a list of prices")
+		}
+		from = page.Next
+	}
+	known := detect.AzurePrices(all)
+	if len(known) == 0 {
+		return nil, errors.New("gave no list of prices")
+	}
+	return known, nil
+}
+
+// readList gets a public list. Azure's asks for patience now and then.
+func readList(ctx context.Context, from string) ([]byte, error) {
+	for try := 0; ; try++ {
+		req, err := http.NewRequestWithContext(ctx, "GET", from, nil)
+		if err != nil {
+			return nil, err
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, errors.New("can't be reached from the gateway")
+		}
+		data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+		res.Body.Close()
+		switch {
+		case res.StatusCode == 429 && try < 3:
+			select {
+			case <-time.After(time.Duration(try+1) * time.Second):
+				continue
+			case <-ctx.Done():
+			}
+			return nil, errors.New("is busy")
+		case err != nil || res.StatusCode != 200:
+			return nil, errors.New("gave no list of prices")
+		}
+		return data, nil
+	}
+}
+
+// publicPrices looks up what the models at clouds cost. Azure's own list goes before what a model's maker asks, for models
+// there. Where long prompts cost more, only the maker says from which length.
+func (g *Gateway) publicPrices(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	var clouds []backend
+	azure := false
 	for _, b := range g.fleet.backends() {
-		if p, ok := known[bare(b.model.ID)]; b.cloud() && ok && !twice[bare(b.model.ID)] {
-			out[b.model.ID] = p
+		if b.cloud() {
+			clouds = append(clouds, b)
+			azure = azure || b.server.Engine == "azure"
 		}
 	}
-	reply(w, map[string]any{"prices": out})
+	var (
+		makers    map[string]detect.Price
+		atAzure   map[string]detect.AzurePrice
+		err, err2 error
+		wait      sync.WaitGroup
+	)
+	wait.Go(func() { makers, err = makersPrices(ctx, first(g.publicList, publicList)) })
+	if azure {
+		wait.Go(func() { atAzure, err2 = azurePrices(ctx, first(g.azureList, azureList)) })
+	}
+	wait.Wait()
+	missing := []string{}
+	if err != nil {
+		missing = append(missing, "openrouter.ai "+err.Error())
+	}
+	if err2 != nil {
+		missing = append(missing, "Azure's price list "+err2.Error())
+	}
+	if err != nil && atAzure == nil {
+		http.Error(w, strings.Join(missing, ", and "), 502)
+		return
+	}
+	prices, from := map[string]detect.Price{}, map[string]string{}
+	for _, b := range clouds {
+		id := b.model.ID
+		p, ok := makers[bare(id)]
+		if ok {
+			prices[id], from[id] = p, "openrouter.ai"
+		}
+		a, sold := atAzure[detect.AzureName(id, "")]
+		if b.server.Engine != "azure" || !sold || b.model.Kind != "chat" && b.model.Kind != "embedding" || a.Long != nil && p.Long == nil {
+			continue
+		}
+		prices[id], from[id] = detect.Price{Rates: a.Rates, Long: a.Long}, "Azure"
+		if a.Long != nil {
+			prices[id] = detect.Price{Rates: a.Rates, Long: a.Long, Above: p.Above}
+		}
+		if a.Zone {
+			from[id] = "Azure, for a data zone"
+		}
+	}
+	reply(w, map[string]any{"prices": prices, "from": from, "missing": missing})
 }
 
 // setPrices changes some prices; null takes one away.
