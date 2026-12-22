@@ -146,7 +146,9 @@ type refusal struct {
 	short   string // for the log
 	message string // for the client
 	again   time.Duration
-	quota   bool // asking again soon is no use
+	quota   bool   // asking again soon is no use
+	of      string // the limit that has too little left for this request, though it isn't all used
+	shut    shut
 }
 
 func (r *refusal) headers(h http.Header) {
@@ -202,6 +204,7 @@ type account struct {
 	starts           []time.Time // in the last minute
 	peak, peakMinute int
 	told             map[string]time.Time
+	shut             map[string]shut // by the kind of limit
 }
 
 func dayOf(t time.Time) int { y, m, d := t.Date(); return y*10000 + int(m)*100 + d }
@@ -253,7 +256,7 @@ func endOfMonth(t time.Time) time.Time {
 func (t *gate) of(id string) *account {
 	a := t.all[id]
 	if a == nil {
-		a = &account{days: map[int]*Day{}, months: map[int]Money{}, told: map[string]time.Time{}}
+		a = &account{days: map[int]*Day{}, months: map[int]Money{}, told: map[string]time.Time{}, shut: map[string]shut{}}
 		t.all[id] = a
 	}
 	return a
@@ -354,6 +357,9 @@ func (t *gate) tell(key string, stop *refusal) bool {
 	now := t.now()
 	for _, id := range turnedBy(key, stop.on) {
 		t.of(id).day(dayOf(now)).Refused++
+	}
+	if stop.of != "" {
+		t.of(stop.on).shut[stop.of] = stop.shut
 	}
 	told, what := t.of(keyScope(key)).told, stop.on+" "+stop.kind
 	if now.Sub(told[what]) < time.Minute {
@@ -526,9 +532,12 @@ func (h *hold) cloud(name string, n func() need) *refusal {
 		case used >= limit:
 			return &refusal{status: 429, kind: "cloud", on: s.id, quota: true, again: endOf(now).Sub(now), short: s.name + " has used its cloud tokens for today.",
 				message: only + fmt.Sprintf("%s has used its %s cloud tokens for today. %s", s.who, commas(limit), later(now))}
-		case used+a.heldCloud+most > limit:
-			return &refusal{status: 429, kind: "cloud", on: s.id, quota: true, again: endOf(now).Sub(now), short: "It could go past the cloud tokens " + strings.Replace(s.name, "Its", "its", 1) + " has for today.",
-				message: only + fmt.Sprintf("this request could take %s tokens. %s has %s of its %s cloud tokens left for today. %s", commas(most), startCase(s.who), commas(max(0, limit-used-a.heldCloud)), commas(limit), later(now))}
+		case used+most <= limit && used+a.heldCloud+most > limit:
+			return &refusal{status: 429, kind: "cloud", on: s.id, again: 5 * time.Second, short: s.name + "'s running requests may use the rest of its cloud tokens for today.",
+				message: only + fmt.Sprintf("the requests %s has running may use the rest of its %s cloud tokens for today. Ask again when they are done.", s.who, commas(limit))}
+		case used+most > limit:
+			return &refusal{status: 429, kind: "cloud", on: s.id, quota: true, of: "cloud", shut: shut{dayOf(now), int64(limit)}, again: endOf(now).Sub(now), short: "It could go past the cloud tokens " + strings.Replace(s.name, "Its", "its", 1) + " has for today.",
+				message: only + fmt.Sprintf("this request could take %s tokens. %s has %s of its %s cloud tokens left for today. %s", commas(most), startCase(s.who), commas(max(0, limit-used)), commas(limit), later(now))}
 		}
 	}
 	h.most = most
@@ -561,9 +570,10 @@ func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refu
 		held := a.heldMoney - h.bill
 		for _, l := range []struct {
 			most, used Money
-			when       string
+			kind, when string
+			term       int
 			ends       time.Time
-		}{{s.Money, a.day(dayOf(now)).Money, "today", endOf(now)}, {s.Month, a.months[monthOf(now)], "this month", endOfMonth(now)}} {
+		}{{s.Money, a.day(dayOf(now)).Money, "money", "today", dayOf(now), endOf(now)}, {s.Month, a.months[monthOf(now)], "month", "this month", monthOf(now), endOfMonth(now)}} {
 			stop := &refusal{status: 429, kind: "money", on: s.id, quota: true, again: l.ends.Sub(now)}
 			switch {
 			case l.most <= 0:
@@ -571,9 +581,14 @@ func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refu
 			case l.used >= l.most:
 				stop.short = s.name + " has spent its dollars for " + l.when + "."
 				stop.message = only + fmt.Sprintf("%s has spent its %v for %s. %s", s.who, l.most, l.when, until(now, l.ends))
-			case l.used+held+bill > l.most:
+			case l.used+bill <= l.most && l.used+held+bill > l.most:
+				stop.quota, stop.again = false, 5*time.Second
+				stop.short = s.name + "'s running requests may cost the rest of its dollars for " + l.when + "."
+				stop.message = only + fmt.Sprintf("the requests %s has running may cost the rest of its %v for %s. Ask again when they are done.", s.who, l.most, l.when)
+			case l.used+bill > l.most:
+				stop.of, stop.shut = l.kind, shut{l.term, int64(l.most)}
 				stop.short = "It could cost more than " + strings.Replace(s.name, "Its", "its", 1) + " has left for " + l.when + "."
-				stop.message = only + fmt.Sprintf("this request could cost %v. %s has %v of its %v left for %s. %s", bill, startCase(s.who), max(0, l.most-l.used-held), l.most, l.when, until(now, l.ends))
+				stop.message = only + fmt.Sprintf("this request could cost %v. %s has %v of its %v left for %s. %s", bill, startCase(s.who), max(0, l.most-l.used), l.most, l.when, until(now, l.ends))
 			default:
 				continue
 			}
@@ -704,7 +719,7 @@ func (g *Gateway) limits(w http.ResponseWriter, r *http.Request) {
 	}
 	_, ends := g.gate.today(everything)
 	reply(w, map[string]any{"ends": ends, "all": Row{ID: everything, Rule: rules[everything], Use: use(everything), Here: true}, "each": rules[eachKey].Limits,
-		"keys": keys, "machines": rows("machine"), "models": rows("model")})
+		"keys": keys, "machines": rows("machine"), "models": rows("model"), "near": g.tight()})
 }
 
 // client is the key a request came with, or what is wrong with it.

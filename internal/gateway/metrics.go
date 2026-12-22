@@ -163,6 +163,18 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 	lines("inferyard_name_on_fallback", "gauge", "Whether a name's first choice can't answer and another does.", back)
 	lines("inferyard_name_running", "gauge", "Requests to a name that are running now.", now)
 
+	used, most := map[string]string{}, map[string]string{}
+	for _, q := range g.quotas(g.gate.now()) {
+		of, _, _ := strings.Cut(q.scope, " ")
+		l := labels("of", map[string]string{everything: "everything", "key": "tool", "machine": "machine", "model": "model"}[of], "name", q.name, "limit", map[string]string{"tokens": "tokens_a_day", "cloud": "cloud_tokens_a_day", "money": "dollars_a_day", "month": "dollars_a_month"}[q.kind])
+		used[l], most[l] = strconv.FormatInt(q.used, 10), strconv.FormatInt(q.most, 10)
+		if q.dollars() {
+			used[l], most[l] = Money(q.used).dollars(), Money(q.most).dollars()
+		}
+	}
+	lines("inferyard_limit", "gauge", "The limits for a day or a month that are set.", most)
+	lines("inferyard_limit_used", "gauge", "What has been used of each of them since the day or month began.", used)
+
 	t := g.ledger.tallies
 	t.mu.Lock()
 	defer t.mu.Unlock()

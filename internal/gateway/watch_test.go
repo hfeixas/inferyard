@@ -281,12 +281,19 @@ func TestMetrics(t *testing.T) {
 		t.Errorf("a key with limits read everyone's figures: %d", res.StatusCode)
 	}
 	y.limited(Limits{})
+	y.g.store.SetLimits(everything, Rule{Limits: Limits{Tokens: 5000}})
+	y.g.store.SetLimits(machineScope("mac"), Rule{Name: "mac", Limits: Limits{Tokens: 4000}})
 	res, text := y.send("GET", "/metrics", "")
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain; version=0.0.4") {
 		t.Fatalf("%d %v", res.StatusCode, res.Header)
 	}
 	got := reading(t, text)
+	if n := got[`inferyard_limit_used{of="everything",name="Everything together",limit="tokens_a_day"}`]; n != 135 {
+		t.Errorf("%v tokens of the day's limit are used, not 135", n)
+	}
 	for k, want := range map[string]float64{
+		`inferyard_limit{of="everything",name="Everything together",limit="tokens_a_day"}`:  5000,
+		`inferyard_limit{of="machine",name="mac",limit="tokens_a_day"}`:                     4000,
 		`inferyard_info{version="test"}`:                                                    1,
 		`inferyard_machine_up{machine="mac"}`:                                               1,
 		`inferyard_name_up{name="coding"}`:                                                  1,

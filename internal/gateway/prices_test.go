@@ -38,7 +38,7 @@ func TestWhatARequestCosts(t *testing.T) {
 			t.Errorf("%+v costs %s, not %s", c.u, got, c.want)
 		}
 	}
-	for m, want := range map[Money]string{0: "$0.00", 5 * dollar: "$5.00", 1234567890: "$1.23", 12300000: "$0.012", 4200: "$0.000004", 98 * dollar / 1000: "$0.098"} {
+	for m, want := range map[Money]string{0: "$0", 5 * dollar: "$5", 12345 * dollar: "$12,345", 1234567890: "$1.23", 12300000: "$0.012", 4200: "$0.000004", 98 * dollar / 1000: "$0.098"} {
 		if m.String() != want {
 			t.Errorf("%d is written %s, not %s", m, m, want)
 		}

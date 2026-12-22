@@ -15,10 +15,10 @@ async function save(test) {
   wrong = ''; busy = true; again()
   const was = at
   try {
-    at = await api('PUT', '/tell', { url: $('tellurl').value.trim(), models: $('tellmodels').checked })
+    at = await api('PUT', '/tell', { url: $('tellurl').value.trim(), models: $('tellmodels').checked, noLimits: !$('telllimits').checked })
     if (test) { at = await api('POST', '/tell'); toast('Sent. It should be there now.') } else {
       dialog.close()
-      toast(at.url ? 'Saved' : 'Alerts are off', was.url && was.url !== at.url ? async () => { at = await api('PUT', '/tell', { url: was.url, models: was.models }); bell() } : undefined)
+      toast(at.url ? 'Saved' : 'Alerts are off', was.url && was.url !== at.url ? async () => { at = await api('PUT', '/tell', { url: was.url, models: was.models, noLimits: was.noLimits }); bell() } : undefined)
     }
   } catch (e) { wrong = e.message; await readAlerts().catch(() => {}) }
   busy = false; again()
@@ -28,11 +28,12 @@ const scrape = (key) => `scrape_configs:\n  - job_name: inferyard${location.prot
 
 function draw() {
   const last = at.last
-  return pane({ title: 'Alerts', sub: 'Hear it when a name can’t answer or is on its fallback, and when it is back.', save: () => save(),
+  return pane({ title: 'Alerts', sub: 'Hear it when a name can’t answer or is on its fallback, when it is back, and when a limit is nearly used up.', save: () => save(),
     body: [
       h('.stack.close', h('label', 'Send a message to', h('input', { id: 'tellurl', type: 'url', value: at.url, placeholder: 'https://hooks.slack.com/services/…', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'tellhint tellerr', 'aria-invalid': wrong ? 'true' : false })),
         h('p.err', { id: 'tellerr', role: 'alert' }, wrong || (last?.error ? `The last message didn’t arrive (${ago(last.at)}): ${last.error}.` : '')),
         h('p.small.soft', { id: 'tellhint' }, 'A webhook from Slack, Discord, Google Chat or Mattermost, or a topic on ntfy.sh for your phone. Any other address gets the changes as JSON.'),
+        h('label.check', h('input', { id: 'telllimits', type: 'checkbox', checked: !at.noLimits }), h('span', 'Tell me about limits', h('small.soft', { style: { display: 'block' } }, 'Once when four fifths of a day’s or a month’s limit are used, once when it is reached, and three days before a key ends.'))),
         h('label.check', h('input', { id: 'tellmodels', type: 'checkbox', checked: at.models }), h('span', 'Tell me about every model too', h('small.soft', { style: { display: 'block' } }, 'Also those that no name uses. One you stop using here isn’t news.'))),
         h('p.small.soft', 'A change has to last 30 seconds before anyone is told, so a restart makes no noise.', last && !last.error ? ` The last message was sent ${ago(last.at)}.` : '')),
       h('details.more', { 'data-key': 'prometheus' }, h('summary', 'Graphs with Prometheus'), h('.stack.close', h('p.small.soft', 'Requests, tokens, waiting times and what is up, at ', h('code', '/metrics'), '. Add this to prometheus.yml. Any key without limits can read it.'),

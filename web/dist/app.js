@@ -18,6 +18,10 @@ page.render = () => {
   if (!state.machines || document.body.classList.contains('pulling')) return // nothing moves under a line that is being pulled
   $('top').hidden = false
   for (const a of document.querySelectorAll('nav a')) a.getAttribute('href') === '#/' + route() ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
+  const tight = state.board.near, mark = document.querySelector('nav a[href="#/limits"]')
+  mark.classList.toggle('near', tight.length > 0)
+  mark.classList.toggle('full', tight.some((n) => n.state === 'full'))
+  tight.length ? mark.setAttribute('aria-label', `Limits, ${tight.length} nearly used up`) : mark.removeAttribute('aria-label')
   document.title = (route() ? route().replace(/^./, (c) => c.toUpperCase()) + ', ' : '') + 'Inferyard'
   const fresh = pages[route()]()
   fresh.dataset.key = 'page-' + route()

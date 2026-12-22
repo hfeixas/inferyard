@@ -23,14 +23,16 @@ import (
 type Tell struct {
 	URL    string `json:"url"`
 	Models bool   `json:"models"` // every model too, not only names
+	// NoLimits leaves out limits that are nearly reached, and keys that end soon.
+	NoLimits bool `json:"noLimits,omitempty"`
 }
 
 // Change is one thing that is told.
 type Change struct {
-	Kind    string    `json:"kind"` // name or model
+	Kind    string    `json:"kind"` // name, model, limit or key
 	Name    string    `json:"name"`
 	Machine string    `json:"machine,omitempty"`
-	State   string    `json:"state"` // ready, fallback or down
+	State   string    `json:"state"` // ready, fallback or down; near or full
 	Text    string    `json:"text"`
 	Since   time.Time `json:"since"`
 }
@@ -52,9 +54,12 @@ type thing struct {
 	Owner   string `json:"owner,omitempty"`
 	Machine string `json:"machine,omitempty"`
 	Told    string `json:"told"`
+	Most    int64  `json:"most,omitempty"` // of a limit: how high it is, and the day or month it was told of
+	Term    int    `json:"term,omitempty"`
 
-	state, text string
-	since       time.Time // when it stopped being as told
+	state, text  string
+	scope, limit string    // whose limit it is, and which
+	since        time.Time // when it stopped being as told
 }
 
 type watcher struct {
@@ -113,7 +118,7 @@ func (g *Gateway) lookAt(now time.Time) {
 	if to.URL == "" {
 		return
 	}
-	if said := g.watcher.look(now, g.signs(to.Models)); len(said) > 0 {
+	if said := g.watcher.look(now, g.signs(to)); len(said) > 0 {
 		select {
 		case g.watcher.post <- said:
 		default:
@@ -122,8 +127,9 @@ func (g *Gateway) lookAt(now time.Time) {
 	}
 }
 
-// signs says how each name is doing, and each model that was seen to answer, unless someone took it away on purpose.
-func (g *Gateway) signs(models bool) map[string]thing {
+// signs says how each name is doing, how near each limit is, and each model that was seen to answer, unless someone took it
+// away on purpose.
+func (g *Gateway) signs(to Tell) map[string]thing {
 	all, out := g.fleet.backends(), map[string]thing{}
 	for _, a := range g.store.Aliases() {
 		v := g.doing(a, all)
@@ -141,7 +147,10 @@ func (g *Gateway) signs(models bool) map[string]thing {
 		}
 		out["name "+a.Name] = t
 	}
-	if !models {
+	if !to.NoLimits {
+		g.nearing(g.gate.now(), out)
+	}
+	if !to.Models {
 		return out
 	}
 	for _, b := range all {
@@ -191,7 +200,13 @@ func (w *watcher) look(now time.Time, signs map[string]thing) (said []Change) {
 			t.Told = told
 			was, w.all[id], changed = &t, &t, true
 		}
-		if is.state == was.Told {
+		quiet := is.state == was.Told
+		if is.Kind == "limit" || is.Kind == "key" {
+			var again bool
+			quiet, again = was.settled(is)
+			changed = changed || again
+		}
+		if quiet {
 			was.since = time.Time{}
 			continue
 		}
@@ -332,7 +347,7 @@ func (g *Gateway) tell(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "There is no address yet.", 400)
 			return
 		}
-		if err := g.send(r.Context(), to.URL, []Change{{Kind: "test", State: nameReady, Text: "Inferyard can reach you here. You will hear when a name can't answer, and when it is back.", Since: time.Now().UTC().Truncate(time.Second)}}); err != nil {
+		if err := g.send(r.Context(), to.URL, []Change{{Kind: "test", State: nameReady, Text: "Inferyard can reach you here. You will hear when a name can't answer, when it is back, and when a limit is nearly used up.", Since: time.Now().UTC().Truncate(time.Second)}}); err != nil {
 			http.Error(w, "It didn't arrive: "+err.Error()+".", 502)
 			return
 		}

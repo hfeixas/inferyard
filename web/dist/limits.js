@@ -42,6 +42,13 @@ export const rowOf = (id) => [...(state.board?.machines || []), ...(state.board?
 export const limitButton = (row) => row && h('button.plain', { type: 'button', 'aria-label': 'Limits for ' + row.name, onclick: () => limit(row) }, 'Limits')
 export const held = (row) => { const all = row ? told(row) : []; return all.length ? h('span.held', icon('limit'), capital(all.join(', '))) : null }
 
+/** Opens the limit that something on the board's list of near ones is about. */
+const open = (n) => {
+  const b = state.board, r = n.of === 'all' ? { ...b.all, name: 'Everything together' } : n.of.startsWith('key ') ? keyRows().find((k) => 'key ' + k.id === n.of) : rowOf(n.of)
+  if (r) limit(n.of.startsWith('machine ') || n.of.startsWith('model ') ? { ...r, kind: n.of.split(' ')[0] } : r, kinds[n.limit] && n.limit)
+}
+const tight = (all) => all.length > 0 && h('ul.panel.tight', { 'aria-label': 'Nearly used up' }, all.map((n) => h('li.' + n.state, { 'data-key': n.of + n.limit }, icon('limit'), h('span', n.text), h('button.link', { type: 'button', 'aria-label': 'Change this limit: ' + n.text, onclick: () => open(n) }, 'Change'))))
+
 // The board --------------------------------------------------------------------------------------------------------------
 
 export function limits() {
@@ -51,6 +58,7 @@ export function limits() {
   const left = Math.max(0, new Date(b.ends) - Date.now()), hours = Math.floor(left / 36e5), wait = hours ? `${plural(hours, 'hour')}` : plural(Math.max(1, Math.round(left / 6e4)), 'minute')
   const group = (name, note, rows) => rows.length ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note))), rows) : null
   return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Click any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`))),
+    tight(b.near),
     h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', { style: { '--n': inUse().length } }, inUse().map((k) => gauge(all, k)))),
     h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
       h('thead', h('tr', h('td'), inUse().map((k) => h('th', { scope: 'col' }, kinds[k].short)))),

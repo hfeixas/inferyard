@@ -26,11 +26,14 @@ func (m Money) dollars() string { return strconv.FormatFloat(float64(m)/float64(
 
 // String is how a person reads it. Small amounts keep two figures that say something.
 func (m Money) String() string {
-	d, digits := float64(m)/float64(dollar), 2
-	if m > 0 && m < dollar/10 {
-		digits = min(6, 1-int(math.Floor(math.Log10(d))))
+	d := float64(m) / float64(dollar)
+	if m >= 1000*dollar {
+		return "$" + commas(int(math.Round(d)))
 	}
-	return "$" + strconv.FormatFloat(d, 'f', digits, 64)
+	if m > 0 && m < dollar/10 {
+		return "$" + strings.TrimRight(strconv.FormatFloat(d, 'f', min(6, 1-int(math.Floor(math.Log10(d)))), 64), "0")
+	}
+	return "$" + strings.TrimSuffix(strconv.FormatFloat(d, 'f', 2, 64), ".00")
 }
 
 func (m Money) MarshalJSON() ([]byte, error) { return []byte(m.dollars()), nil }

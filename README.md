@@ -261,7 +261,8 @@ If a server fails before it has begun to answer, the next one is tried. Once an 
 ## Watching it
 
 **Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and
-when it is back; if you like, the same of every model. Each change is told once, and only after it has lasted 30 seconds,
+when it is back; if you like, the same of every model. It also hears when four fifths of a day's or a month's limit are used,
+when a limit is reached, and three days before a key ends. Each change is told once, and only after it has lasted 30 seconds,
 so a restart makes no noise. A message that doesn't arrive is tried three more times over two and a half minutes.
 
 Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any other address gets a `POST` like this:
@@ -271,7 +272,8 @@ Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any ot
  "changes": [{"kind": "name", "name": "coding", "state": "fallback", "text": "…", "since": "2026-12-21T21:40:07Z"}]}
 ```
 
-`kind` is `name` or `model`, a model also has its `machine`, and `state` is `ready`, `fallback` or `down`.
+`kind` is `name` or `model`, a model also has its `machine`, and `state` is `ready`, `fallback` or `down`. For a `limit` or a
+`key` it is `near` or `full`.
 
 **Prometheus** reads `/metrics` with any tool's key that has no limits. The panel behind the bell makes one and gives you the
 lines for `prometheus.yml`.
@@ -284,6 +286,7 @@ lines for `prometheus.yml`.
 | `inferyard_requests_total` | Requests by tool, model, machine and how they ended: `answered`, `failed`, `limited`, or `left` by the tool |
 | `inferyard_tokens_total` | Tokens `read`, `cached` and `written`, by tool, model and machine |
 | `inferyard_cost_dollars_total` | What clouds ask for the requests, by tool, model and machine, where the price is known |
+| `inferyard_limit`, `inferyard_limit_used` | Each limit for a day or a month, and what is used of it, in tokens or dollars |
 | `inferyard_first_token_seconds`, `inferyard_request_seconds` | How long answers took to begin and to end, as histograms by model and machine |
 
 The totals begin again when the gateway restarts, which Prometheus expects.

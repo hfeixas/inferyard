@@ -41,6 +41,9 @@ var trouble atomic.Bool
 // late starts a few seconds after the rest, as a model does that someone has just begun to try.
 const late = "Gemma-5-27B-it-Q6_K"
 
+// spent is what the pretend past of this month cost, for a limit that is nearly reached.
+var spent float64
+
 func main() {
 	at := "127.0.0.1:4142"
 	if len(os.Args) > 2 && os.Args[2] == "trouble" {
@@ -138,7 +141,7 @@ func main() {
 	}
 	admin("POST", "/api/share", map[string]any{"place": "studio:8899", "on": true})
 	for _, rule := range []map[string]any{
-		{"id": "all", "tokens": 60_000_000, "atOnce": 16, "month": 150}, {"id": "each", "perMinute": 60, "cloud": 5_000_000},
+		{"id": "all", "tokens": 60_000_000, "atOnce": 16, "month": max(5, math.Ceil(spent*1.15))}, {"id": "each", "perMinute": 60, "cloud": 5_000_000},
 		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
 	} {
 		admin("PUT", "/api/limits", rule)
@@ -236,6 +239,9 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		}
 		if m.asked == "grok-4.7" {
 			r.Cloud, r.Priced = r.In+r.Out, true
+			if at.Month() == time.Now().Month() {
+				spent += (float64(in-cached)*grok["read"] + float64(cached)*grok["cached"] + float64(r.Out)*grok["written"]) / 1e6
+			}
 			r.Cost = gateway.Money(float64(in-cached)*grok["read"]*1000 + float64(cached)*grok["cached"]*1000 + float64(r.Out)*grok["written"]*1000)
 		}
 		line, _ := json.Marshal(r)
