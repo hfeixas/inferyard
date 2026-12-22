@@ -57,7 +57,7 @@ func started(t *testing.T, find func() []detect.Server) (*Agent, func() Report) 
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for range 200 {
+	for range 1000 {
 		if ok() {
 			return
 		}

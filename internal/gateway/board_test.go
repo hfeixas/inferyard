@@ -31,6 +31,7 @@ func (y *yard) last() Record {
 }
 
 func TestAMachinesLimitMakesRequestsWaitTheirTurn(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	var now, most atomic.Int32
 	y.engine("box", []string{"m", "n"}, 50, func(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +160,7 @@ func TestAFullOrSpentServerIsPassedOver(t *testing.T) {
 }
 
 func TestOneLimitForEverything(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	var paid atomic.Int32
 	y.engine("box", []string{"m"}, 50, spends(30, 20, 100, 100*time.Millisecond))
@@ -215,6 +217,7 @@ func TestEachKeysLimitUnlessItHasItsOwn(t *testing.T) {
 }
 
 func TestSoManyAMinute(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	y.g.gate.wait = 0
 	y.engine("box", []string{"m"}, 50, spends(10, 0, 5, 0))

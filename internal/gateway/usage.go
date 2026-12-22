@@ -36,6 +36,7 @@ type Record struct {
 	Queued  bool      `json:"queued,omitempty"`
 	Tools   bool      `json:"tools,omitempty"` // the model used a tool
 	Why     string    `json:"why,omitempty"`   // what auto took the request for
+	Job     string    `json:"job,omitempty"`   // what it was for, when that isn't chat
 	Error   string    `json:"error,omitempty"`
 	Limit   string    `json:"limit,omitempty"` // the limit that turned it away
 	By      string    `json:"by,omitempty"`    // whose limit that was, by its scope
@@ -292,6 +293,7 @@ func (m *meter) read(data []byte) {
 		CacheRead     int     `json:"cache_read_input_tokens"`
 		CacheWrite    int     `json:"cache_creation_input_tokens"`
 		ResponsesMore details `json:"input_tokens_details"`
+		Total         int     `json:"total_tokens"` // all that some say for a prompt without an answer
 	}
 	var e struct {
 		Usage    *usage `json:"usage"`
@@ -309,6 +311,8 @@ func (m *meter) read(data []byte) {
 			m.in, m.cached = u.Prompt, u.Details.Cached
 		} else if u.Input+u.CacheRead+u.CacheWrite > 0 {
 			m.in, m.cached = u.Input+u.CacheRead+u.CacheWrite, max(u.CacheRead, u.ResponsesMore.Cached)
+		} else if u.Completion+u.Output == 0 && u.Total > 0 {
+			m.in = u.Total
 		}
 		m.out = max(m.out, u.Completion, u.Output)
 	}

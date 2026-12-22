@@ -419,7 +419,11 @@ func (a *Agent) plainly(err error) error {
 }
 
 // passed are the addresses the gateway may ask of a server here.
-var passed = map[string]bool{"/v1/chat/completions": true, "/v1/completions": true, "/v1/messages": true, "/v1/messages/count_tokens": true, "/v1/responses": true, "/v1/embeddings": true}
+var passed = map[string]bool{
+	"/v1/chat/completions": true, "/v1/completions": true, "/v1/messages": true, "/v1/messages/count_tokens": true, "/v1/responses": true,
+	"/v1/embeddings": true, "/v1/rerank": true, "/rerank": true,
+	"/v1/audio/speech": true, "/v1/audio/transcriptions": true, "/v1/audio/translations": true, "/v1/images/generations": true, "/v1/images/edits": true,
+}
 
 // ServeHTTP answers the gateway: /s/<port>/v1/… goes to the server on that port, if it is one we found.
 func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {

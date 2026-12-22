@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,8 @@ type yard struct {
 	own *Fresh
 	// strict makes the engines answer test requests like any other, once they have joined.
 	strict atomic.Bool
+	// shape changes the next engine's server before it joins.
+	shape func(*detect.Server)
 }
 
 func newYard(t *testing.T) *yard {
@@ -56,6 +59,7 @@ func newYard(t *testing.T) *yard {
 // machine called "cloud" stands for a paid one elsewhere, and is offered.
 func (y *yard) engine(name string, models []string, slots int, handle http.HandlerFunc) *httptest.Server {
 	y.t.Helper()
+	speaks := []string{"chat"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" { // the agent asking how busy it is
 			w.WriteHeader(404)
@@ -63,7 +67,7 @@ func (y *yard) engine(name string, models []string, slots int, handle http.Handl
 		}
 		body, _ := io.ReadAll(r.Body)
 		if string(body) == "{}" { // the agent asking which APIs it speaks
-			w.WriteHeader(map[bool]int{true: 400, false: 404}[r.URL.Path == "/v1/chat/completions"])
+			w.WriteHeader(map[bool]int{true: 400, false: 404}[slices.Contains(speaks, apiAt(r.URL.Path))])
 			return
 		}
 		if strings.Contains(string(body), `"max_tokens":1,`) && !y.strict.Load() {
@@ -81,6 +85,10 @@ func (y *yard) engine(name string, models []string, slots int, handle http.Handl
 	}
 	for _, m := range models {
 		s.Models = append(s.Models, detect.Model{ID: m, Loaded: true, Kind: "chat", Context: 1000})
+	}
+	if y.shape != nil {
+		y.shape(&s)
+		speaks = s.APIs
 	}
 	gw, _ := url.Parse(y.url)
 	ctx, stop := context.WithCancel(context.Background())
@@ -220,6 +228,7 @@ func TestTheNextOneAnswersWhenTheFirstCant(t *testing.T) {
 }
 
 func TestSpillAndStay(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	hold := make(chan struct{})
 	answer := func(w http.ResponseWriter, r *http.Request) {

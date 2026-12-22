@@ -188,6 +188,22 @@ A running request holds as many tokens as it could come to, so many at the same 
 last one let in may still finish, so a day can end up to one request over. At clouds nothing is let in that could go
 over, judged by the length of the prompt and the longest answer it asks for. Counts survive a restart.
 
+## What can be asked
+
+| Address | What it does |
+|---|---|
+| `POST /v1/chat/completions`, `/v1/completions` | OpenAI's chat, and plain completion |
+| `POST /v1/messages`, `/v1/messages/count_tokens` | Claude's. Tokens are counted by the server itself when it can, or else judged by what the model made of earlier requests |
+| `POST /v1/responses` | OpenAI's Responses, which Codex uses |
+| `POST /v1/embeddings` | Embeddings |
+| `POST /v1/rerank`, `/v2/rerank` | Reranking, as Jina's and Cohere's clients ask for it. It is put into TEI's own format where TEI answers |
+| `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Text to speech, and speech to text. Sound is passed on as it is made |
+| `POST /v1/images/generations`, `/v1/images/edits` | Pictures |
+| `GET /v1/models` | The names and models there are |
+
+Names, fallbacks, limits and the request log work the same for all of them. A name such as `whisper-1` can point at your own
+model, so a tool with that name built in needs no change.
+
 ## Asking for a model
 
 | Ask for | You get |

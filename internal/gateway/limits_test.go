@@ -78,6 +78,7 @@ func (y *yard) settled(id string) Use {
 const ask = `{"model":"m","messages":[{"role":"user","content":"Hello"}],"max_tokens":100}`
 
 func TestAtOnceHoldsWhenAllAskTogether(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	y.g.gate.wait = 50 * time.Millisecond
 	var now, most atomic.Int32
@@ -117,6 +118,7 @@ func TestAtOnceHoldsWhenAllAskTogether(t *testing.T) {
 }
 
 func TestADaysTokensHoldWhenAllAskTogether(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	y.g.gate.wait = 50 * time.Millisecond
 	y.engine("box", []string{"m"}, 50, spends(30, 20, 100, 300*time.Millisecond)) // 110 tokens each: what came from a cache is free
@@ -195,6 +197,7 @@ func TestLeavingEarlyIsNotFree(t *testing.T) {
 }
 
 func TestCloudsAreNeverUsedPastALimit(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	var paid atomic.Int32
 	y.engine("cloud", []string{"big"}, 0, func(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +309,7 @@ func TestAKeyForSomeModels(t *testing.T) {
 }
 
 func TestAKeyEnds(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	y.engine("box", []string{"m"}, 4, spends(10, 0, 5, 0))
 	id := y.limited(Limits{Until: time.Now().Add(400 * time.Millisecond)})

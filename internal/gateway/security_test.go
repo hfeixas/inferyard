@@ -47,6 +47,7 @@ func within(t *testing.T, limit time.Duration, what string, ok func() bool) {
 }
 
 func TestARemovedMachineIsRefusedWhileOthersStay(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	y.engine("lost", []string{"m"}, 4, func(w http.ResponseWriter, r *http.Request) {
 		sse(w, hello)
@@ -181,6 +182,7 @@ func ear(t *testing.T, answer string) (at string, heard func() string) {
 }
 
 func TestAnAgentRefusesAGatewayItDoesNotKnow(t *testing.T) {
+	t.Parallel()
 	mine, other := newYard(t), newYard(t)
 	other.g.store.s.Join = hash("iy_join_x") // it would take any key it was shown, if it could
 	plain, heard := ear(t, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
@@ -276,6 +278,11 @@ func TestDifferentWrongKeysAreSlowed(t *testing.T) {
 	if w := try("10.0.0.1", "GET", "/v1/models", fresh, ""); w.Code != 429 {
 		t.Error("a right guess was answered while guesses are being slowed", w.Code)
 	}
+	for _, path := range []string{"/rerank", "/v2/rerank", "/v1/audio/speech"} { // every address a key opens
+		if w := try("10.0.0.1", "POST", path, "iy_yet_another", "{}"); w.Code != 429 {
+			t.Error("guesses aren't slowed at", path, w.Code)
+		}
+	}
 	if w := try("10.0.0.2", "GET", "/v1/models", fresh, ""); w.Code != 200 {
 		t.Error("one address slowed another", w.Code)
 	}
@@ -296,6 +303,7 @@ func TestDifferentWrongKeysAreSlowed(t *testing.T) {
 }
 
 func TestHTTPSAndPlainOnOnePort(t *testing.T) {
+	t.Parallel()
 	y := newYard(t)
 	dir := t.TempDir()
 	mine, err := trust.Load(dir) // stands for a certificate of the user's own

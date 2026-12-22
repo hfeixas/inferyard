@@ -24,8 +24,6 @@ var quietFor = 15 * time.Second
 
 const mostBody = 256 << 20
 
-var pathOf = map[string]string{"chat": "/v1/chat/completions", "completions": "/v1/completions", "messages": "/v1/messages", "responses": "/v1/responses", "embeddings": "/v1/embeddings"}
-
 // keyOf is the key a request carries, however its client sends one.
 func keyOf(r *http.Request) string {
 	if k := r.Header.Get("X-Api-Key"); k != "" {
@@ -69,7 +67,12 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		var top map[string]json.RawMessage
-		if json.Unmarshal(body, &top) != nil {
+		if jobs[api].form {
+			if top, err = fields(r.Header.Get("Content-Type"), body); err != nil {
+				g.refuse(w, api, 400, "The request isn't a form (multipart/form-data).")
+				return
+			}
+		} else if json.Unmarshal(body, &top) != nil {
 			g.refuse(w, api, 400, "The request isn't JSON.")
 			return
 		}
@@ -82,6 +85,9 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		rec := Record{At: time.Now().UTC(), Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
+		if jobs[api].kind != "chat" {
+			rec.Job = api
+		}
 		nobody := func(status int, short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
 			g.refuse(w, api, status, message)
 			rec.Status, rec.Error = status, short
@@ -104,7 +110,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return
 		}
-		needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
+		needs := sync.OnceValue(func() need { return needFor(api, top, len(body)) })
 		pass := g.gate.queue(g.store.asker(client), needs)
 		if stop := pass.wait(g.gate.wait, r.Context().Done()); stop != nil {
 			limited(stop)
@@ -128,7 +134,14 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 				return
 			}
 		}
-		order = slices.DeleteFunc(order, func(b backend) bool { return !canServe(api, b) })
+		if len(order) > 0 {
+			there := order[0]
+			if order = fit(api, order); len(order) == 0 {
+				said := g.notFor(api, name, there)
+				nobody(400, said, said)
+				return
+			}
+		}
 		if not := leftOut(r); len(not) > 0 && len(order) > 0 {
 			only := order[0].model.ID
 			order = slices.DeleteFunc(order, func(b backend) bool { return not[family(b.model.ID)] })
@@ -156,7 +169,10 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			}
 			return
 		}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: translate.OwnIDs(body), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
+		if !jobs[api].form {
+			body = translate.OwnIDs(body)
+		}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
 		if alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
 		}
@@ -172,6 +188,12 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 		x.tally()
 		g.ledger.add(rec)
 		g.events.say("request", rec)
+		if x.broken {
+			panic(http.ErrAbortHandler) // the one way to tell the client that what it has isn't all
+		}
+		if rec.Status == 200 && jobs[api].kind == "chat" && !needs().images {
+			g.scales.learn(rec.Model, needs().prompt, rec.In)
+		}
 	}
 }
 
@@ -220,19 +242,6 @@ func opening(top map[string]json.RawMessage) [][]byte {
 	return out
 }
 
-func canServe(api string, b backend) bool {
-	switch api {
-	case "embeddings":
-		return b.model.Kind == "embedding" // engines answer the address for chat models too, and then refuse
-
-	case "messages", "responses":
-		return slices.Contains(b.server.APIs, api) || (slices.Contains(b.server.APIs, "chat") && b.model.Kind == "chat")
-	case "completions":
-		return slices.Contains(b.server.APIs, "chat")
-	}
-	return slices.Contains(b.server.APIs, api)
-}
-
 // notHere says that nobody has a model, and what there is instead that the key may ask for.
 func (g *Gateway) notHere(name string, l Limits) string {
 	var have []string
@@ -273,6 +282,7 @@ type exchange struct {
 	rec       *Record
 	started   time.Time
 	committed bool // the client has been told 200
+	broken    bool // it has half an answer that can't say so itself
 
 	pass    *hold       // its place among what its key has running
 	needs   func() need // what it asks of a model
@@ -371,6 +381,12 @@ func (x *exchange) fail(status int, text []byte) {
 // with is the request's body for one server: the model by its own name there, and usage asked for.
 func (x *exchange) with(a *attempt) ([]byte, error) {
 	b := a.b
+	if jobs[x.api].form {
+		return remodel(x.r.Header.Get("Content-Type"), x.body, b.model.ID)
+	}
+	if !a.native && x.api == "rerank" {
+		return translate.ToTEI(x.body)
+	}
 	if !a.native && x.api == "responses" {
 		body, tools, err := translate.FromResponses(x.body, b.model.ID)
 		a.tools = tools
@@ -406,6 +422,8 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 // request that continues a conversation the server kept can go no other way.
 func (x *exchange) native(b backend) bool {
 	switch x.api {
+	case "rerank":
+		return b.server.Engine != "tei"
 	case "messages":
 		return slices.Contains(b.server.APIs, "messages")
 	case "responses":
@@ -431,8 +449,9 @@ type attempt struct {
 
 	status int
 	header http.Header
-	body   []byte    // a whole answer, or an error's text
-	stream io.Reader // an answer that comes in pieces, once the first is here
+	body   []byte        // a whole answer, or an error's text
+	stream io.Reader     // an answer that comes in pieces, once the first is here
+	raw    io.ReadCloser // an answer that isn't text
 	err    error
 }
 
@@ -447,13 +466,15 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 	if err != nil {
 		return nil, err
 	}
-	path := pathOf[x.api]
-	if !a.native {
-		path = pathOf["chat"]
+	if jobs[x.api].media {
+		a.patience = max(a.patience, mediaPatience)
 	}
 	ctx, cancel := context.WithCancel(x.r.Context())
-	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, path), bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, x.path(a)), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if jobs[x.api].form {
+		req.Header.Set("Content-Type", x.r.Header.Get("Content-Type"))
+	}
 	for _, h := range []string{"Accept", "Anthropic-Version", "Anthropic-Beta"} {
 		if v := x.r.Header.Get(h); v != "" && (a.native || h == "Accept") {
 			req.Header.Set(h, v)
@@ -493,7 +514,12 @@ func (a *attempt) receive(res *http.Response, err error) {
 		a.body, _ = io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		return
 	}
-	if !strings.HasPrefix(a.header.Get("Content-Type"), "text/event-stream") {
+	kind, _, _ := strings.Cut(a.header.Get("Content-Type"), ";")
+	if strings.HasPrefix(kind, "audio/") || strings.HasPrefix(kind, "image/") || kind == "application/octet-stream" {
+		a.raw = res.Body
+		return
+	}
+	if kind != "text/event-stream" {
 		defer res.Body.Close()
 		a.body, a.err = io.ReadAll(res.Body)
 		return
@@ -649,6 +675,8 @@ func (x *exchange) run(order []backend) string {
 				x.fail(502, []byte("The server for "+a.b.model.ID+" on "+a.b.name+" isn't answering."))
 			case a.err != nil:
 				x.fail(503, []byte(a.b.name+" stopped answering, and nothing else serves "+x.name+"."))
+			case a.status == 404 && jobs[x.api].media:
+				x.fail(404, []byte(x.g.notFor(x.api, x.name, a.b)))
 			default:
 				x.fail(a.status, a.body)
 			}
@@ -676,7 +704,9 @@ func (x *exchange) answer(a *attempt) string {
 		return ""
 	}
 	x.rec.Status = 200
-	if a.stream != nil {
+	if a.raw != nil {
+		x.carry(a)
+	} else if a.stream != nil {
 		x.pour(a)
 	} else {
 		x.whole(a)
@@ -705,10 +735,24 @@ func (x *exchange) whole(a *attempt) {
 	var err error
 	var m meter
 	m.read(data)
-	x.rec.In, x.rec.Cached, x.rec.Out, x.rec.Tools = m.in, m.cached, m.out, calls.Match(data)
-	x.pieces = len(data) / 4
+	x.rec.In, x.rec.Cached, x.rec.Out = m.in, m.cached, m.out
+	kind := jobs[x.api].kind
+	switch kind {
+	case "chat", "transcription":
+		x.pieces = len(data) / 4
+	case "image":
+		x.pieces = x.needs().answer
+	}
+	if kind != "chat" && a.native { // nothing in it is ours to change
+		x.commit(first(a.header.Get("Content-Type"), "application/json"))
+		x.w.Write(data)
+		return
+	}
+	x.rec.Tools = calls.Match(data)
 	if !a.native {
-		if x.api == "responses" {
+		if x.api == "rerank" {
+			data, err = translate.FromTEI(data, x.body, a.b.model.ID)
+		} else if x.api == "responses" {
 			data, err = translate.ToResponse(data, x.name, a.tools)
 		} else {
 			data, err = translate.Answer(data, x.name)
@@ -729,8 +773,8 @@ var says = regexp.MustCompile(`"(?:content|reasoning_content|reasoning|text|thin
 // calls matches a piece of an answer in which the model uses a tool.
 var calls = regexp.MustCompile(`"tool_calls"\s*:\s*\[\s*\{|"type"\s*:\s*"(?:tool_use|function_call|custom_tool_call)"`)
 
-// ended matches the last event of a response.
-var ended = regexp.MustCompile(`"type"\s*:\s*"response\.(?:completed|incomplete|failed)"`)
+// ended matches the last event of a response, a transcript, speech or a picture.
+var ended = regexp.MustCompile(`"type"\s*:\s*"(?:response\.(?:completed|incomplete|failed)|transcript\.text\.done|speech\.audio\.done|image_(?:generation|edit)\.completed)"`)
 
 func (x *exchange) pour(a *attempt) {
 	if x.committed { // the headers went out while we waited, and may name another server

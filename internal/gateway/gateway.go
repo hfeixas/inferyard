@@ -28,6 +28,7 @@ type Gateway struct {
 	ledger  *ledger
 	gate    *gate
 	health  *health
+	scales  *scales
 	events  *events
 	doors   *doors
 	log     *slog.Logger
@@ -54,7 +55,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit = gate.full
@@ -63,8 +64,10 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
-	for api, path := range pathOf {
-		mux.HandleFunc("POST "+path, g.ask(api))
+	for api, j := range jobs {
+		for _, path := range j.paths {
+			mux.HandleFunc("POST "+path, g.ask(api))
+		}
 	}
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.count)
 	mux.HandleFunc("GET /v1/models", g.models)
@@ -416,24 +419,6 @@ func (g *Gateway) autos() []AutoView {
 		out = append(out, v)
 	}
 	return out
-}
-
-func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
-	if _, wrong := g.client(r); wrong != "" {
-		g.refuse(w, "messages", 401, wrong)
-		return
-	}
-	n := int64(0)
-	buf := make([]byte, 64<<10)
-	body := http.MaxBytesReader(w, r.Body, mostBody)
-	for {
-		k, err := body.Read(buf)
-		n += int64(k)
-		if err != nil {
-			break
-		}
-	}
-	reply(w, map[string]int64{"input_tokens": max(1, n/4)}) // a guess, four characters to a token: clients only plan by it
 }
 
 // counts says whose requests someone may read: everyone's, or, for a key with limits, only its own.
