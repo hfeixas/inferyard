@@ -219,7 +219,8 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
-	inside := g.watched(mux)
+	g.ollama(mux)
+	inside := byAddress(g.watched(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "Inferyard") // so an agent on this machine knows it isn't a model server
 		inside.ServeHTTP(w, r)
@@ -361,26 +362,9 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		Context int    `json:"context_length,omitempty"`
 		Max     int    `json:"max_model_len,omitempty"`
 	}
-	list, seen := []model{}, map[string]bool{}
-	add := func(id, owner string, context int) {
-		if !seen[id] && client.may(id, nil) {
-			seen[id] = true
-			list = append(list, model{id, "model", "model", id, 1700000000, "2023-11-14T22:13:20Z", owner, context, context})
-		}
-	}
-	if now := g.autos(); len(now) > 0 && now[0].Model != "" {
-		add(Auto, "inferyard", now[0].Context)
-	}
-	for _, a := range g.store.Aliases() {
-		if strings.HasSuffix(a.Name, "*") {
-			continue
-		}
-		if order, _ := g.fleet.route(a.Name, 0, func() need { return need{kind: "chat"} }); len(order) > 0 {
-			add(a.Name, "inferyard", order[0].model.Context)
-		}
-	}
-	for _, b := range g.fleet.backends() {
-		add(b.model.ID, b.server.Engine, b.model.Context)
+	list := []model{}
+	for _, l := range g.list(client) {
+		list = append(list, model{l.ID, "model", "model", l.ID, 1700000000, "2023-11-14T22:13:20Z", l.Owner, l.Context, l.Context})
 	}
 	if id := r.PathValue("id"); id != "" {
 		for _, m := range list {
@@ -419,6 +403,55 @@ func (g *Gateway) autos() []AutoView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// listing is a name or a model that can be asked for now.
+type listing struct {
+	ID, Owner, Kind string
+	Context         int // the least of the models behind a name, so a conversation still fits when one steps in for another
+	Vision, Loaded  bool
+}
+
+func (g *Gateway) list(client Key) []listing {
+	list, seen := []listing{}, map[string]bool{}
+	add := func(l listing) {
+		if !seen[l.ID] && client.may(l.ID, nil) {
+			seen[l.ID] = true
+			list = append(list, l)
+		}
+	}
+	if now := g.autos(); len(now) > 0 && now[0].Model != "" {
+		add(listing{ID: Auto, Owner: "inferyard", Kind: "chat", Context: now[0].Context, Loaded: true})
+	}
+	for _, a := range g.store.Aliases() {
+		if strings.HasSuffix(a.Name, "*") {
+			continue
+		}
+		order, _ := g.fleet.route(a.Name, 0, func() need { return need{kind: "chat"} })
+		if len(order) == 0 {
+			continue
+		}
+		l := listing{ID: a.Name, Owner: "inferyard", Kind: order[0].model.Kind, Vision: order[0].model.Vision, Loaded: order[0].model.Loaded}
+		for _, b := range order {
+			if c := b.model.Context; c > 0 && (l.Context == 0 || c < l.Context) {
+				l.Context = c
+			}
+		}
+		add(l)
+	}
+	for _, b := range g.fleet.backends() {
+		add(listing{b.model.ID, b.server.Engine, b.model.Kind, b.model.Context, b.model.Vision, b.model.Loaded})
+	}
+	return list
+}
+
+func (g *Gateway) listed(client Key, name string) *listing {
+	for _, l := range g.list(client) {
+		if strings.EqualFold(l.ID, name) {
+			return &l
+		}
+	}
+	return nil
 }
 
 // counts says whose requests someone may read: everyone's, or, for a key with limits, only its own.

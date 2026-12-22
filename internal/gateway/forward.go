@@ -33,6 +33,9 @@ func keyOf(r *http.Request) string {
 	if strings.EqualFold(kind, "bearer") {
 		return strings.TrimSpace(key)
 	}
+	if _, password, ok := r.BasicAuth(); ok { // as in http://any:KEY@gateway:4141
+		return password
+	}
 	return ""
 }
 
