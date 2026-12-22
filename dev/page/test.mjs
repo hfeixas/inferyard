@@ -191,6 +191,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await to(/^Only these/); await press('Enter'); await to(/^fast$/); await press('Enter')
   say(await page.evaluate(() => document.activeElement.getAttribute('aria-pressed')) === 'true', 'picking a model keeps your place', await focused()); await saves()
   const row = page.locator('.key-row', { hasText: 'keyboard test' })
+  await row.filter({ hasText: '1.5M tokens a day' }).waitFor() // the page reads them back from the gateway
   say(/1\.5M tokens a day, never a cloud, 2 at once, 60 a minute, only fast/.test(await row.innerText()), 'keyboard: gave it limits, beside the ones every tool has', await row.innerText())
   const no = await ask('coding'); say(no.status === 403 && /It may ask for fast/.test(await no.text()), 'a model it may not ask for is refused', String(no.status))
   await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')

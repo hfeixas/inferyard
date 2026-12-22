@@ -260,6 +260,40 @@ func TestSpillAndStay(t *testing.T) {
 	}
 }
 
+// A tool that names its conversation keeps its place when it shortens a long one, which changes how it opens.
+func TestANamedConversationStays(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	hold := make(chan struct{})
+	for _, name := range []string{"a", "b"} {
+		y.engine(name, []string{"m"}, 4, func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(body(r), "wait") {
+				sse(w, hello)
+				<-hold
+			}
+			sse(w, hello, stop, "[DONE]")
+		})
+	}
+	say := func(text, session string) string {
+		res, _ := y.post("/v1/chat/completions", `{"model":"m","stream":true,"messages":[{"role":"user","content":"`+text+`"}]}`, "X-Session-Affinity", session)
+		return res.Header.Get("X-Inferyard-Machine")
+	}
+	first := make(chan string, 1)
+	go func() { first <- say("wait", "") }()
+	time.Sleep(200 * time.Millisecond)
+	home := say("the whole of it", "ses_1") // the other one, since that has less to do
+	close(hold)
+	if busy := <-first; busy == home {
+		t.Fatalf("both went to %s", home)
+	}
+	if got := say("shortened", "ses_1"); got != home {
+		t.Errorf("a conversation moved from %s to %s when it was shortened", home, got)
+	}
+	if got := say("shortened again", ""); got == home {
+		t.Errorf("a new conversation went to %s too, so the test above proves nothing", got)
+	}
+}
+
 func TestASlowModelIsWaitedFor(t *testing.T) {
 	old := quietFor
 	quietFor = 50 * time.Millisecond

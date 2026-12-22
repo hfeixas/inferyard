@@ -30,11 +30,12 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
   pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
   You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
-- **Speaks each tool's format.** Claude Code's (Messages) and Codex's (Responses) work with any server that has OpenAI's chat
-  format, streaming and tool calls included.
+- **Speaks each tool's format.** OpenAI's chat, Claude's Messages, Codex's Responses and Ollama's API all work with any chat
+  model, whether its server has OpenAI's format or only Claude's. Streaming, tool calls and pictures are included.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
   no port is opened on its machine. A server's own API key stays on its machine as well.
-- **Made for coding agents.** A conversation goes back to the server that has it cached. A request can sit in a queue or
+- **Made for coding agents.** A conversation goes back to the server that has it cached, even after the tool has shortened it
+  if the tool names it (`X-Session-Affinity`, as opencode sends, or `prompt_cache_key`, as Codex does). A request can sit in a queue or
   read a long prompt for as long as it needs, because the gateway keeps the connection alive.
 - **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
   everything together, each tool, each machine and each model. Set them beside what is really used.
@@ -249,7 +250,8 @@ them: `{"id": "machine spark-01", "tokens": 25000000, "atOnce": 4}`. The id is `
 
 ## Not yet
 
-- A tool that speaks OpenAI's chat format can't use a server that only has Claude's.
+- A server that has only Claude's format can't do plain completion (`/v1/completions`) or give several answers to one
+  request (`n`). For a Claude model, `temperature`, `top_p` and `top_k` are left out, since the newer ones refuse them.
 - Tools that run at OpenAI or Anthropic, such as their web search, are left out of requests to your own models.
 - Windows.
 

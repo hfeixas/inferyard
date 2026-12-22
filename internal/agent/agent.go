@@ -466,9 +466,7 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			p.Out.Body, _ = again()
 			p.Out.GetBody, p.Out.ContentLength, p.Out.TransferEncoding = again, int64(len(body)), nil
-			if to.Key != "" {
-				p.Out.Header.Set("Authorization", "Bearer "+to.Key)
-			}
+			detect.Sign(p.Out.Header, to.Key)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() == nil {

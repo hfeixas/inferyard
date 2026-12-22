@@ -145,10 +145,7 @@ func get(ctx context.Context, url, key string) (reply, bool) {
 	if err != nil {
 		return reply{}, false
 	}
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("X-Api-Key", key)
-	}
+	Sign(req.Header, key)
 	res, err := client.Do(req)
 	if err != nil {
 		var slow net.Error

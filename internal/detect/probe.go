@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,16 +21,7 @@ func Answers(ctx context.Context, s Server, model string, tokens int) (api strin
 	body, _ := json.Marshal(map[string]any{"model": model, "max_tokens": tokens, "messages": []any{map[string]string{"role": "user", "content": "Hi"}}})
 	why := ""
 	for _, a := range [][2]string{{"chat", "/v1/chat/completions"}, {"messages", "/v1/messages"}} { // a proxy may speak Anthropic's alone
-		req, err := http.NewRequestWithContext(ctx, "POST", s.URL(a[1]), bytes.NewReader(body))
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Anthropic-Version", "2023-06-01")
-		if s.Key != "" {
-			req.Header.Set("Authorization", "Bearer "+s.Key)
-		}
-		res, err := asker.Do(req)
+		res, err := post(ctx, asker, s, a[1], body)
 		if err != nil {
 			return "", fmt.Errorf("It lists %s but didn't answer a test request.", model)
 		}

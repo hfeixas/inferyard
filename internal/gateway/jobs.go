@@ -59,12 +59,10 @@ func canServe(api string, b backend) bool {
 	switch api {
 	case "embeddings", "rerank": // engines answer the address for chat models too, and then refuse
 		return b.model.Kind == jobs[api].kind
-	case "messages", "responses":
-		return slices.Contains(b.server.APIs, api) || (slices.Contains(b.server.APIs, "chat") && b.model.Kind == "chat")
+	case "chat", "messages", "responses": // each can be made of the first two
+		return slices.Contains(b.server.APIs, api) || (b.model.Kind == "chat" && (slices.Contains(b.server.APIs, "chat") || slices.Contains(b.server.APIs, "messages")))
 	case "completions":
 		return slices.Contains(b.server.APIs, "chat")
-	case "chat":
-		return slices.Contains(b.server.APIs, api)
 	}
 	// Some chat models hear and draw, and few engines say so. One that can't says there is no such address.
 	return b.model.Kind == jobs[api].kind || b.model.Kind == "chat" || b.model.Kind == "other"
@@ -301,7 +299,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
 	needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
 	tokens := needs().prompt
 	if name != "" && client.may(name, g.fleet.backends()) {
-		order, _ := g.fleet.route(name, conversationOf(client.ID+" "+name, opening(top)...), needs)
+		order, _ := g.fleet.route(name, conversationOf(client.ID+" "+name, opening(r.Header, top)...), needs)
 		if order = fit("messages", order); len(order) > 0 {
 			if n := g.askCount(r.Context(), order[0], top); n > 0 {
 				w.Header().Set("X-Inferyard-Model", order[0].model.ID)
@@ -351,11 +349,8 @@ func (g *Gateway) askCount(ctx context.Context, b backend, top map[string]json.R
 
 // address is where a server is asked: in the client's own API, or in the one its request was turned into.
 func (x *exchange) address(a *attempt) string {
-	switch {
-	case a.native:
-		return jobs[x.api].paths[0]
-	case x.api == "rerank":
+	if a.speaks == "tei" {
 		return translate.TEIPath
 	}
-	return jobs["chat"].paths[0]
+	return jobs[a.speaks].paths[0]
 }

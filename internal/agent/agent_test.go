@@ -129,8 +129,14 @@ func TestAServerThatDoesNotAnswerIsNotOffered(t *testing.T) {
 	bad, _, _ := model(t, 502)
 	a, report := started(t, func() []detect.Server { return []detect.Server{bad} })
 	a.scan(t.Context())
+	var r Report
+	defer func() {
+		if t.Failed() {
+			t.Logf("the last report was %+v", r)
+		}
+	}()
 	until(t, "failing", func() bool {
-		r := report()
+		r = report()
 		return len(r.Servers) == 1 && r.Servers[0].State == detect.Failing && strings.Contains(r.Servers[0].Why, "502")
 	})
 }
@@ -153,7 +159,7 @@ func TestOnlyFoundServersCanBeReached(t *testing.T) {
 	if w := ask("POST", at+"/v1/chat/completions"); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if h := last.Load().Header; h.Get("Authorization") != "Bearer the server's own" || h.Get("X-Api-Key") != "" || h.Get("Cookie") != "" {
+	if h := last.Load().Header; h.Get("Authorization") != "Bearer the server's own" || h.Get("X-Api-Key") != "the server's own" || h.Get("Cookie") != "" {
 		t.Errorf("sent on %v", h)
 	}
 	for _, bad := range []struct{ method, path string }{{"GET", at + "/v1/chat/completions"}, {"POST", at + "/admin/unload"}, {"POST", at + "/v1/../admin"}, {"POST", "/s/22/v1/chat/completions"}, {"POST", "/s/x/v1/chat/completions"}, {"POST", "/v1/chat/completions"}} {

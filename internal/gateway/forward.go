@@ -120,7 +120,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			return
 		}
 		defer func() { pass.leave(rec) }()
-		conversation := conversationOf(client.ID+" "+name, opening(top)...)
+		conversation := conversationOf(client.ID+" "+name, opening(r.Header, top)...)
 		order, alias := g.fleet.route(name, conversation, needs)
 		if g.goesByAuto(name, alias) {
 			n := needs()
@@ -227,8 +227,11 @@ func leftOut(r *http.Request) map[string]bool {
 }
 
 // opening is how a conversation starts: its system prompt and first two messages, which later turns repeat. A client that
-// names the conversation itself, as Codex does, is taken at its word.
-func opening(top map[string]json.RawMessage) [][]byte {
+// names the conversation itself, as opencode and Codex do, is taken at its word: they shorten a long one from its start.
+func opening(h http.Header, top map[string]json.RawMessage) [][]byte {
+	if session := h.Get("X-Session-Affinity"); session != "" {
+		return [][]byte{[]byte(session)}
+	}
 	if key := top["prompt_cache_key"]; len(key) > 4 {
 		return [][]byte{key}
 	}
@@ -392,16 +395,20 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 	if jobs[x.api].form {
 		return remodel(x.r.Header.Get("Content-Type"), x.body, b.model.ID)
 	}
-	if !a.native && x.api == "rerank" {
-		return translate.ToTEI(x.body)
-	}
-	if !a.native && x.api == "responses" {
-		body, tools, err := translate.FromResponses(x.body, b.model.ID)
-		a.tools = tools
+	if !a.native() {
+		body, err := x.body, error(nil)
+		switch x.api {
+		case "rerank":
+			return translate.ToTEI(body)
+		case "messages":
+			return translate.Request(body, b.model.ID)
+		case "responses":
+			body, a.tools, err = translate.FromResponses(body, b.model.ID)
+		}
+		if err == nil && a.speaks == "messages" {
+			body, a.usage, err = translate.ToMessages(body, b.model.ID, b.model.Context)
+		}
 		return body, err
-	}
-	if !a.native {
-		return translate.Request(x.body, b.model.ID)
 	}
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(x.body, &top); err != nil {
@@ -425,26 +432,43 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// native says whether a server is asked in the client's own API. For Responses that is only when it must be: what engines
-// make of it differs (some refuse a request for merely listing a tool of OpenAI's), and the chat API they agree on. A
-// request that continues a conversation the server kept can go no other way.
-func (x *exchange) native(b backend) bool {
+// speaks is the API a server is asked in: the client's own if it has that. For Responses that is only when it must be:
+// what engines make of it differs (some refuse a request for merely listing a tool of OpenAI's), and the chat API they
+// agree on. A request that continues a conversation the server kept can go no other way.
+func (x *exchange) speaks(b backend) string {
+	has := func(api string) bool { return slices.Contains(b.server.APIs, api) }
 	switch x.api {
 	case "rerank":
-		return b.server.Engine != "tei"
+		if b.server.Engine == "tei" {
+			return "tei"
+		}
 	case "messages":
-		return slices.Contains(b.server.APIs, "messages")
+		if !has("messages") {
+			return "chat"
+		}
 	case "responses":
-		return !slices.Contains(b.server.APIs, "chat") || (slices.Contains(b.server.APIs, "responses") && len(x.top["previous_response_id"]) > 4)
+		if has("responses") && (!has("chat") || len(x.top["previous_response_id"]) > 4) {
+			return "responses"
+		}
+		if !has("chat") && has("messages") {
+			return "messages"
+		}
+		return "chat"
+	case "chat":
+		if !has("chat") {
+			return "messages"
+		}
 	}
-	return true
+	return x.api
 }
 
 // attempt is the request at one server.
 type attempt struct {
 	b         backend
-	native    bool
+	api       string // the client's
+	speaks    string // the one the server is asked in
 	tools     translate.Tools
+	usage     bool // of a stream made into another API's: whether to say it
 	hideUsage bool // we asked for the usage; the client didn't
 	nth       int
 	began     time.Time
@@ -463,13 +487,16 @@ type attempt struct {
 	err    error
 }
 
+// native says that the server speaks the client's own API, so that nothing needs translating.
+func (a *attempt) native() bool { return a.speaks == a.api }
+
 // quit ends an attempt whose answer isn't wanted, or never came, and gives back its place.
 func (a *attempt) quit() { a.stop(); a.hold.drop() }
 
 // open asks a server and hands the attempt to arrived once it has begun to answer, or failed to. When limits make it wait
 // for its turn there, sent is told once it has gone.
 func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*attempt, error) {
-	a := &attempt{b: b, nth: nth, native: x.native(b), began: time.Now(), patience: x.g.patienceFor(b, len(x.body))}
+	a := &attempt{b: b, nth: nth, api: x.api, speaks: x.speaks(b), began: time.Now(), patience: x.g.patienceFor(b, len(x.body))}
 	body, err := x.with(a)
 	if err != nil {
 		return nil, err
@@ -484,9 +511,12 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 		req.Header.Set("Content-Type", x.r.Header.Get("Content-Type"))
 	}
 	for _, h := range []string{"Accept", "Anthropic-Version", "Anthropic-Beta"} {
-		if v := x.r.Header.Get(h); v != "" && (a.native || h == "Accept") {
+		if v := x.r.Header.Get(h); v != "" && (a.native() || h == "Accept") {
 			req.Header.Set(h, v)
 		}
+	}
+	if a.speaks == "messages" && req.Header.Get("Anthropic-Version") == "" {
+		req.Header.Set("Anthropic-Version", "2023-06-01")
 	}
 	x.g.fleet.fly(b.place, 1)
 	a.stop = sync.OnceFunc(func() { cancel(); x.g.fleet.fly(b.place, -1) })
@@ -583,7 +613,7 @@ func (x *exchange) run(order []backend) string {
 		a, err := x.open(b, next, sent, arrived)
 		if err != nil {
 			said := "The request could not be read."
-			if errors.Is(err, translate.ErrKept) {
+			if errors.Is(err, translate.ErrKept) || errors.Is(err, translate.ErrOne) {
 				said = err.Error()
 			}
 			x.fail(400, []byte(said))
@@ -761,18 +791,23 @@ func (x *exchange) whole(a *attempt) {
 	case "image":
 		x.pieces = x.needs().answer
 	}
-	if kind != "chat" && a.native { // nothing in it is ours to change
+	if kind != "chat" && a.native() { // nothing in it is ours to change
 		x.commit(first(a.header.Get("Content-Type"), "application/json"))
 		x.w.Write(data)
 		return
 	}
 	x.rec.Tools = calls.Match(data)
-	if !a.native {
-		if x.api == "rerank" {
+	if !a.native() {
+		if a.speaks == "messages" {
+			data, err = translate.FromMessage(data, x.name)
+		}
+		switch {
+		case err != nil:
+		case x.api == "rerank":
 			data, err = translate.FromTEI(data, x.body, a.b.model.ID)
-		} else if x.api == "responses" {
+		case x.api == "responses":
 			data, err = translate.ToResponse(data, x.name, a.tools)
-		} else {
+		case x.api == "messages":
 			data, err = translate.Answer(data, x.name)
 		}
 		if err != nil {
@@ -826,14 +861,22 @@ func (x *exchange) pour(a *attempt) {
 		}
 	}()
 	var m meter
-	var made interface { // the other API's events, when the server doesn't speak the client's
-		Data([]byte) []byte
-		End() []byte
-	}
-	if !a.native && x.api == "responses" {
-		made = translate.NewResponseStream(x.name, a.tools)
-	} else if !a.native {
-		made = translate.NewStream(x.name)
+	var made translate.Events // when the server doesn't speak the client's API
+	if !a.native() {
+		switch x.api {
+		case "responses":
+			made = translate.NewResponseStream(x.name, a.tools)
+		case "messages":
+			made = translate.NewStream(x.name)
+		}
+		if a.speaks == "messages" {
+			from := translate.NewChatStream(x.name, a.usage)
+			if made == nil {
+				made = from
+			} else {
+				made = translate.Through(from, made)
+			}
+		}
 	}
 	finished, skipBlank := false, false
 	defer func() { x.rec.In, x.rec.Cached, x.rec.Out = m.in, m.cached, m.out }()
