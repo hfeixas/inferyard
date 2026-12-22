@@ -160,17 +160,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
-		tunnel.Serve(ctx, 4, a.o.Finish, func(ctx context.Context) (net.Conn, error) {
-			a.mu.Lock()
-			taken := a.taken
-			a.mu.Unlock()
-			select { // it knows a machine by its report
-			case <-taken:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			return tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
-		}, a, lost)
+		tunnel.Serve(ctx, 4, a.o.Finish, func(ctx context.Context) (net.Conn, error) { return a.dial(ctx, header) }, a, lost)
 	}()
 	tick := time.NewTicker(lookEvery)
 	defer tick.Stop()
@@ -192,6 +182,34 @@ func (a *Agent) Run(ctx context.Context) error {
 		if err := a.report(ctx); err != nil && ctx.Err() == nil {
 			a.o.Log.Debug("report not taken", "err", err)
 		}
+	}
+}
+
+// dial opens a connection to the gateway once it has a report from this machine. When the gateway has just been replaced, the
+// report may have gone to the one before. The next one is then told at once, not when it is time for another report.
+func (a *Agent) dial(ctx context.Context, header http.Header) (net.Conn, error) {
+	for again := false; ; again = true {
+		a.mu.Lock()
+		taken := a.taken
+		a.mu.Unlock()
+		select {
+		case <-taken:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		conn, err := tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
+		if again || !errors.Is(err, tunnel.ErrStranger) {
+			return conn, err
+		}
+		a.mu.Lock()
+		if a.taken == taken { // the first to hear of it
+			a.taken = make(chan struct{})
+			select {
+			case a.cut <- struct{}{}:
+			default:
+			}
+		}
+		a.mu.Unlock()
 	}
 }
 

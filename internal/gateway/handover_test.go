@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -169,5 +170,124 @@ func TestAWaitingRequestIsAnsweredByTheOldGateway(t *testing.T) {
 	var kept map[string]json.RawMessage
 	if data, err := os.ReadFile(y.g.fleet.path); err != nil || json.Unmarshal(data, &kept) != nil || len(kept) != 1 {
 		t.Error("the machines weren't kept", err)
+	}
+}
+
+// What a running answer may cost stays held back while the next gateway takes over, or an update would be a way past a limit.
+func TestARunningAnswerIsHeldBackByTheNextGateway(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	slow, begun := make(chan struct{}), make(chan struct{}, 8)
+	finish := sync.OnceFunc(func() { close(slow) })
+	defer finish()
+	y.shape = func(s *detect.Server) { s.Models[0].Price = &detect.Price{Rates: detect.Rates{Read: 1, Written: 10}} }
+	y.engine("cloud", []string{"dear"}, 8, func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(body(r), "wait") {
+			sse(w, hello)
+			begun <- struct{}{}
+			<-slow
+		}
+		sse(w, hello, stop, used, "[DONE]")
+	})
+	key := y.g.store.Keys()[0]
+	if err := y.g.store.SetKey(key.ID, key.Name, Limits{Money: 600_000_000}); err != nil { // room for one of these at a time
+		t.Fatal(err)
+	}
+	ask := func(text string) (int, string) {
+		res, said := y.post("/v1/chat/completions", `{"model":"dear","stream":true,"max_tokens":50000,"messages":[{"role":"user","content":"`+text+`"}]}`)
+		return res.StatusCode, said
+	}
+	first := make(chan int, 1)
+	go func() { status, _ := ask("wait"); first <- status }()
+	<-begun
+	over := y.next()
+	for until := time.Now().Add(goneQuiet + 1500*time.Millisecond); time.Now().Before(until); { // it goes on saying so
+		if status, said := ask("hi"); status != 429 || !strings.Contains(said, "has running may cost the rest of its $0.60") {
+			t.Fatalf("an update let it past the limit: %d %s", status, said)
+		}
+		time.Sleep(700 * time.Millisecond)
+	}
+	if u, _ := y.g.gate.today(keyScope(key.ID)); u.Now != 1 {
+		t.Errorf("the page says that %d are running", u.Now)
+	}
+	finish()
+	if status := <-first; status != 200 {
+		t.Fatal(status)
+	}
+	<-over
+	within(t, 5*time.Second, "room for the next", func() bool { status, _ := ask("hi"); return status == 200 })
+	if u := y.settled(key.ID); u.Requests != 2 || u.Money == 0 {
+		t.Errorf("%+v", u)
+	}
+	if files, _ := os.ReadDir(lateIn(y.dir)); len(files) > 0 {
+		t.Errorf("%d files were left", len(files))
+	}
+}
+
+// One that crashed after an update says nothing any more, and what it ran isn't held back for ever.
+func TestACrashedGatewayHoldsNothingBack(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	key := y.g.store.Keys()[0].ID
+	at := filepath.Join(lateIn(y.dir), "x"+running)
+	if err := os.MkdirAll(lateIn(y.dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(n int) {
+		data, _ := json.Marshal(map[string]load{keyScope(key): {n, 100 * n, 0, Money(n)}})
+		if err := replace(at, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := func() int { u, _ := y.g.gate.today(keyScope(key)); return u.Now }
+	write(3)
+	within(t, 3*time.Second, "three are counted", func() bool { return runs() == 3 })
+	write(1)
+	within(t, 3*time.Second, "one is left", func() bool { return runs() == 1 })
+	if own := y.g.gate.runs(); len(own) > 0 {
+		t.Errorf("it takes them for its own: %+v", own)
+	}
+	began := time.Now()
+	within(t, 9*time.Second, "it is given up", func() bool { return runs() == 0 })
+	if quiet := time.Since(began); quiet < 3*time.Second {
+		t.Errorf("it was given up after %s", quiet)
+	}
+	y.settled(key)
+	if _, err := os.Stat(at); err == nil {
+		t.Error("its file is still there")
+	}
+}
+
+// A request that was still being sent when the gateway was replaced is the old one's to answer, and it needs a connection.
+func TestARequestThatComesAtTheVeryEndIsAnswered(t *testing.T) {
+	t.Parallel()
+	y := newYard(t)
+	y.engine("a", []string{"big"}, 4, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1}}`)
+	})
+	c, err := net.Dial("tcp", strings.TrimPrefix(y.url, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprintf(c, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n")
+	time.Sleep(100 * time.Millisecond) // until the server has it
+	over := y.next()
+	ask := `{"model":"big","messages":[{"role":"user","content":"hi"}]}`
+	began := time.Now()
+	fmt.Fprintf(c, "Authorization: Bearer %s\r\nContent-Length: %d\r\n\r\n%s", y.key, len(ask), ask)
+	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	res, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if said, _ := io.ReadAll(res.Body); res.StatusCode != 200 || time.Since(began) > 2*time.Second {
+		t.Fatalf("%d after %s: %s", res.StatusCode, time.Since(began), said)
+	}
+	select {
+	case <-over:
+	case <-time.After(3 * time.Second):
+		t.Error("the old gateway stays")
 	}
 }

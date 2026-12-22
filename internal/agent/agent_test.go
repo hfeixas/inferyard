@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/tunnel"
 )
 
 // a model server that counts the real requests it gets, and answers as told.
@@ -267,5 +268,42 @@ func TestAnAnswerThatComesAtOnceIsNotCutShort(t *testing.T) {
 	wg.Wait()
 	if n := cut.Load(); n > 0 {
 		t.Errorf("%d of 1500 answers were cut short", n)
+	}
+}
+
+// A report that went to the gateway before this one is sent again at once, not when the next is due.
+func TestAGatewayThatDoesntKnowTheMachineIsTold(t *testing.T) {
+	t.Parallel()
+	var stranger, known atomic.Pointer[time.Time]
+	pool := tunnel.NewPool()
+	defer pool.Close()
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		switch {
+		case r.URL.Path == "/agent/report" && stranger.Load() != nil:
+			known.CompareAndSwap(nil, &now)
+		case r.URL.Path == "/agent/tunnel" && known.Load() == nil:
+			stranger.CompareAndSwap(nil, &now)
+			http.Error(w, "that machine hasn't reported yet", 409)
+		case r.URL.Path == "/agent/tunnel":
+			pool.Accept(w, r)
+		}
+	}))
+	defer gw.Close()
+	u, _ := url.Parse(gw.URL)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go New(Options{Gateway: u, Token: "join", Plain: true, ID: "id", Name: "box", Log: slog.New(slog.DiscardHandler), Find: func(context.Context, detect.Options) ([]detect.Server, error) { return nil, nil }}).Run(ctx)
+	until(t, "it is known", func() bool { return known.Load() != nil })
+	if took := known.Load().Sub(*stranger.Load()); took > 300*time.Millisecond {
+		t.Errorf("it said who it is only after %s", took)
+	}
+	res, err := (&http.Client{Transport: pool.Transport(), Timeout: 2 * time.Second}).Get("http://machine/health")
+	if err != nil {
+		t.Fatal("it doesn't come back: ", err)
+	}
+	res.Body.Close()
+	if took := time.Since(*stranger.Load()); took > 450*time.Millisecond {
+		t.Errorf("it came back only after %s", took)
 	}
 }

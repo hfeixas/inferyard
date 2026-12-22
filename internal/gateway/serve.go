@@ -68,7 +68,8 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 	if own != nil {
 		handler = secureOnly(handler)
 	}
-	s := &http.Server{Handler: handler, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 3 * time.Minute, ErrorLog: g.quietly(),
+	var in arriving
+	s := &http.Server{Handler: handler, ConnState: in.state, ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 3 * time.Minute, ErrorLog: g.quietly(),
 		// Named here because the web server sets up HTTP/2 only once, and the plain half may come first.
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, NextProtos: []string{"h2", "http/1.1"}, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			if own != nil && !trust.IsAgent(hello) {
@@ -89,10 +90,13 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 		serving.Wait() // now each connection that was taken is known to the server, which lets it finish
 		wait, cancel := context.WithTimeout(context.Background(), cmp.Or(g.Finish, 5*time.Second))
 		defer cancel()
-		g.retire(wait)
+		over := g.retire(wait)
+		in.settle()
 		if s.Shutdown(wait) != nil {
 			s.Close()
 		}
+		cancel()
+		<-over
 		g.fleet.leave()
 	}()
 	ended := make(chan error, 2)
@@ -104,6 +108,31 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 	}
 	<-stopped // answers under way get their few seconds
 	return nil
+}
+
+// arriving counts the connections whose first request is still on its way. The web server drops such a request without a
+// word once it is told to shut down.
+type arriving struct {
+	conns sync.Map
+	n     atomic.Int32
+}
+
+func (a *arriving) state(c net.Conn, s http.ConnState) {
+	if s == http.StateNew {
+		a.conns.Store(c, true)
+		a.n.Add(1)
+	} else if _, was := a.conns.LoadAndDelete(c); was {
+		a.n.Add(-1)
+	}
+}
+
+// settle waits for them, though not for one that says nothing.
+func (a *arriving) settle() {
+	for late, calm := time.Now().Add(unsaid), 0; calm < 2 && time.Now().Before(late); time.Sleep(10 * time.Millisecond) {
+		if calm++; a.n.Load() > 0 {
+			calm = 0
+		}
+	}
 }
 
 // secureOnly sends plain HTTP from other machines to HTTPS: a key should cross a network in the open once at most.

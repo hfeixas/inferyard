@@ -193,14 +193,51 @@ type Day struct {
 	Money    Money `json:"money"`
 }
 
+// load is what running requests may come to.
+type load struct {
+	Now   int   `json:"now"` // how many there are
+	Held  int   `json:"held,omitempty"`
+	Cloud int   `json:"cloud,omitempty"` // tokens at clouds
+	Money Money `json:"money,omitempty"`
+}
+
+func (l load) plus(o load, by int) load {
+	return load{l.Now + by*o.Now, l.Held + by*o.Held, l.Cloud + by*o.Cloud, l.Money + Money(by)*o.Money}
+}
+
+// runs is what this gateway's own requests may come to, by scope.
+func (t *gate) runs() map[string]load {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]load{}
+	for id, a := range t.all {
+		if own := a.load.plus(a.before, -1); own != (load{}) {
+			out[id] = own
+		}
+	}
+	return out
+}
+
+// elsewhere counts what the gateways before this one still run, in place of what they ran when last heard of.
+func (t *gate) elsewhere(still map[string]load) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id := range still {
+		t.of(id)
+	}
+	for id, a := range t.all {
+		a.load, a.before = a.load.plus(a.before, -1).plus(still[id], 1), still[id]
+	}
+	t.admit()
+}
+
 // account is what the gate knows of one scope.
 type account struct {
 	name             string // as last seen in a request
 	days             map[int]*Day
 	months           map[int]Money
-	now, held        int // held: the tokens that what is running may come to
-	heldCloud        int
-	heldMoney        Money
+	load                         // of everything that runs
+	before           load        // of that, what an earlier gateway still finishes
 	starts           []time.Time // in the last minute
 	peak, peakMinute int
 	told             map[string]time.Time
@@ -272,7 +309,7 @@ func (t *gate) today(id string) (Use, time.Time) {
 
 func (a *account) use(now time.Time) Use {
 	n, old := dayOf(now), dayOf(now.AddDate(0, 0, -7))
-	u := Use{Day: *a.day(n), Now: a.now, Minute: a.minute(now), Peak: a.peak, PeakMinute: a.peakMinute, Month: a.months[monthOf(now)], LastMonth: a.months[monthBefore(now)]}
+	u := Use{Day: *a.day(n), Now: a.Now, Minute: a.minute(now), Peak: a.peak, PeakMinute: a.peakMinute, Month: a.months[monthOf(now)], LastMonth: a.months[monthBefore(now)]}
 	maps.DeleteFunc(a.months, func(m int, _ Money) bool { return m < monthBefore(now) })
 	for k, d := range a.days {
 		switch {
@@ -292,7 +329,7 @@ func (t *gate) seen(kind string) map[string]string {
 	defer t.mu.Unlock()
 	n, out := dayOf(t.now()), map[string]string{}
 	for id, a := range t.all {
-		if d := a.days[n]; strings.HasPrefix(id, kind+" ") && a.name != "" && d != nil && d.Requests+d.Refused+a.now > 0 {
+		if d := a.days[n]; strings.HasPrefix(id, kind+" ") && a.name != "" && d != nil && d.Requests+d.Refused+a.Now > 0 {
 			out[id] = a.name
 		}
 	}
@@ -450,9 +487,9 @@ func (t *gate) admit() {
 			now := t.now()
 			for _, s := range h.on {
 				a := t.of(s.id)
-				a.now, a.held = a.now+1, a.held+h.size
+				a.load = a.load.plus(load{Now: 1, Held: h.size}, 1)
 				a.starts = append(a.starts, now)
-				a.peak, a.peakMinute = max(a.peak, a.now), max(a.peakMinute, a.minute(now))
+				a.peak, a.peakMinute = max(a.peak, a.Now), max(a.peakMinute, a.minute(now))
 			}
 		}
 		close(h.ready)
@@ -474,10 +511,10 @@ func (t *gate) check(on []scope) (stop *refusal, soon bool) {
 			continue
 		}
 		switch {
-		case s.Tokens > 0 && d.Tokens+a.held >= s.Tokens:
+		case s.Tokens > 0 && d.Tokens+a.Held >= s.Tokens:
 			stop = &refusal{status: 429, kind: "tokens", again: 5 * time.Second, short: s.name + "'s running requests may use the rest of its tokens for today.",
 				message: fmt.Sprintf("The requests %s has running may use the rest of its %s tokens for today. Ask again when they are done.", s.who, commas(s.Tokens))}
-		case s.AtOnce > 0 && a.now >= s.AtOnce:
+		case s.AtOnce > 0 && a.Now >= s.AtOnce:
 			what := requests(s.AtOnce)
 			stop = &refusal{status: 429, kind: "at once", again: 2 * time.Second, short: s.name + " already has " + what + " running.",
 				message: fmt.Sprintf("%s may have %s running at once, and it has. Ask again when one is done.", startCase(s.who), what)}
@@ -532,7 +569,7 @@ func (h *hold) cloud(name string, n func() need) *refusal {
 		case used >= limit:
 			return &refusal{status: 429, kind: "cloud", on: s.id, quota: true, again: endOf(now).Sub(now), short: s.name + " has used its cloud tokens for today.",
 				message: only + fmt.Sprintf("%s has used its %s cloud tokens for today. %s", s.who, commas(limit), later(now))}
-		case used+most <= limit && used+a.heldCloud+most > limit:
+		case used+most <= limit && used+a.Cloud+most > limit:
 			return &refusal{status: 429, kind: "cloud", on: s.id, again: 5 * time.Second, short: s.name + "'s running requests may use the rest of its cloud tokens for today.",
 				message: only + fmt.Sprintf("the requests %s has running may use the rest of its %s cloud tokens for today. Ask again when they are done.", s.who, commas(limit))}
 		case used+most > limit:
@@ -542,7 +579,7 @@ func (h *hold) cloud(name string, n func() need) *refusal {
 	}
 	h.most = most
 	for _, s := range h.on {
-		h.t.of(s.id).heldCloud += most
+		h.t.of(s.id).Cloud += most
 	}
 	return nil
 }
@@ -567,7 +604,7 @@ func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refu
 	now := h.t.now()
 	for _, s := range h.on {
 		a := h.t.of(s.id)
-		held := a.heldMoney - h.bill
+		held := a.Money - h.bill
 		for _, l := range []struct {
 			most, used Money
 			kind, when string
@@ -598,7 +635,7 @@ func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refu
 	if more := bill - h.bill; more > 0 {
 		h.bill = bill
 		for _, s := range h.on {
-			h.t.of(s.id).heldMoney += more
+			h.t.of(s.id).Money += more
 		}
 	}
 	return nil
@@ -613,7 +650,7 @@ func (h *hold) free() {
 	h.in = false
 	for _, s := range h.on {
 		a := h.t.of(s.id)
-		a.now, a.held, a.heldCloud, a.heldMoney = a.now-1, a.held-h.size, a.heldCloud-h.most, a.heldMoney-h.bill
+		a.load = a.load.plus(load{1, h.size, h.most, h.bill}, -1)
 	}
 }
 

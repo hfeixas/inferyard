@@ -245,6 +245,9 @@ func alive(c net.Conn) bool {
 	return err == nil && open
 }
 
+// ErrStranger is what a gateway says to a machine that hasn't reported to it.
+var ErrStranger = errors.New("the gateway has no report from this machine yet")
+
 // Dial opens one connection from an agent to the gateway's tunnel address. secure is how it knows the gateway; nil for
 // plain HTTP.
 func Dial(ctx context.Context, gateway *url.URL, secure *tls.Config, path string, header http.Header) (net.Conn, error) {
@@ -285,6 +288,9 @@ func Dial(ctx context.Context, gateway *url.URL, secure *tls.Config, path string
 	}
 	if res.StatusCode != http.StatusSwitchingProtocols {
 		conn.Close()
+		if res.StatusCode == http.StatusConflict {
+			return nil, ErrStranger
+		}
 		return nil, fmt.Errorf("the gateway answered %s", res.Status)
 	}
 	conn.SetDeadline(time.Time{})
