@@ -14,26 +14,23 @@ import (
 type ports struct {
 	of    map[uint32]files
 	args  map[int][]string // the command lines of the processes that listen
-	looks int
+	looks uint32
 }
 
 // files is what a process had open the last time it was looked at.
 type files struct {
 	list  []byte   // each file's number and kind, in order
-	watch []uint32 // the sockets that listen, or have a port and may listen soon: neither shows in the list
+	watch []uint32 // the TCP sockets in use, in order. That one listens now, or is another under the same number, isn't in the list
 	open  []Listener
 }
 
-// afresh is how many looks may pass before every socket is asked for again, seen before or not.
-const afresh = 15
+// afresh is how many looks may pass before a process is asked for every socket again, seen before or not.
+const afresh = 5
 
 func (p *ports) look(ctx context.Context) ([]Listener, error) {
 	pids, ok := procInfo(1, 1, 0, 0, make([]byte, 16<<10)) // every process
 	if !ok {
 		return lsofListeners(ctx)
-	}
-	if p.of == nil || p.looks%afresh == 0 {
-		p.of = map[uint32]files{}
 	}
 	p.looks++
 	buf, one := make([]byte, 16<<10), make([]byte, 1024)
@@ -46,6 +43,9 @@ func (p *ports) look(ctx context.Context) ([]Listener, error) {
 		}
 		buf = list[:cap(list)]
 		f := p.of[pid]
+		if (pid+p.looks)%afresh == 0 { // some at each look
+			f = files{}
+		}
 		if len(f.watch) > 0 || !bytes.Equal(f.list, list) {
 			was := f
 			f = files{list: was.list}
@@ -53,7 +53,7 @@ func (p *ports) look(ctx context.Context) ([]Listener, error) {
 				f.list = bytes.Clone(list)
 			}
 			for _, s := range sockets(pid, news(was, list), one) {
-				if s.state != listening && (s.state != closed || s.to != 0) { // a connection that ended won't listen
+				if s.over() { // a program that never closes these can have thousands
 					continue
 				}
 				f.watch = append(f.watch, s.file)
@@ -82,11 +82,16 @@ func news(was files, list []byte) []byte {
 		for len(old) >= 8 && binary.LittleEndian.Uint32(old) < file {
 			old = old[8:]
 		}
-		if len(old) < 8 || !bytes.Equal(old[:8], list[:8]) || slices.Contains(was.watch, file) {
+		if len(old) < 8 || !bytes.Equal(old[:8], list[:8]) || watched(was.watch, file) {
 			out = append(out, list[:8]...)
 		}
 	}
 	return out
+}
+
+func watched(files []uint32, file uint32) bool {
+	_, yes := slices.BinarySearch(files, file)
+	return yes
 }
 
 // name fills in the command lines, asking only for those of processes that didn't listen before.
@@ -136,6 +141,9 @@ const (
 	listening = 1
 	connected = 4
 )
+
+// over says whether it is what is left of a connection that has ended.
+func (s socket) over() bool { return s.state > connected || s.state == closed && s.to != 0 }
 
 // sockets asks for each TCP socket in a process's list of files. one is room for an answer.
 func sockets(pid uint32, list, one []byte) []socket {
