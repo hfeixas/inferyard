@@ -60,6 +60,10 @@ func (st *Store) keepSession(key string) {
 	st.s.Sessions = slices.DeleteFunc(st.s.Sessions, func(s Session) bool { return !matches(key, s.Hash) })
 }
 
+// cookie is the name a browser keeps its session under. Browsers don't tell ports apart, so each gateway has its own:
+// signing in to one must not sign anyone out of another on the same machine.
+func (g *Gateway) cookie() string { return "inferyard_" + g.identity.Print[:10] }
+
 func (g *Gateway) signIn(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Key, Code string }
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
@@ -79,15 +83,15 @@ func (g *Gateway) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The gateway couldn't save its settings: "+err.Error(), 500)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: key, Path: "/", MaxAge: int(sessionFor.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
+	http.SetCookie(w, &http.Cookie{Name: g.cookie(), Value: key, Path: "/", MaxAge: int(sessionFor.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"})
 	w.WriteHeader(204)
 }
 
 func (g *Gateway) signOut(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookie); err == nil && sameSite(r) {
+	if c, err := r.Cookie(g.cookie()); err == nil && sameSite(r) {
 		g.store.EndSession(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: g.cookie(), Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	w.WriteHeader(204)
 }
 

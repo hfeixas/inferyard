@@ -47,7 +47,7 @@ page.door = (said = '') => {
   main.replaceChildren(h('form.panel.door', { onsubmit: async (e) => {
     e.preventDefault()
     try { await api('POST', '/session', { key: $('admin').value }); main.replaceChildren(); start() } catch (x) { err.textContent = x.message }
-  } }, h('div', h('h1', 'Inferyard'), h('p.soft', 'One address for every model your machines are running.')), h('label', 'Admin key', h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('button.main', { type: 'submit' }, 'Sign in'),
+  } }, h('div', h('h1', 'Inferyard'), h('p.soft', 'One address for every model your machines are running.')), h('label', `Admin key for ${location.host}`, h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', autofocus: true })), err, h('button.main', { type: 'submit' }, 'Sign in'),
   h('p.small.soft', 'It was shown in the terminal when the gateway first started. On the gateway’s own machine, ', h('code', 'inferyard open'), ' signs you in without it.')))
 }
 

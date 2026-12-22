@@ -109,3 +109,32 @@ func TestALinkSignsInOnceAndNotForLong(t *testing.T) {
 		t.Error("a link from two minutes ago works")
 	}
 }
+
+// Browsers send a cookie to every port of a host, so two gateways on one machine must not write over each other's.
+func TestTwoGatewaysInOneBrowser(t *testing.T) {
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{Jar: jar}
+	call := func(y *yard, method, path, body string) int {
+		req, _ := http.NewRequest(method, y.url+path, strings.NewReader(body))
+		req.Header.Set("Origin", y.url)
+		res, err := browser.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	one, two := newYard(t), newYard(t)
+	for _, y := range []*yard{one, two} {
+		if code := call(y, "POST", "/api/session", `{"key":"`+y.own.Admin+`"}`); code != 204 {
+			t.Fatal(code)
+		}
+	}
+	if a, b := call(one, "GET", "/api/limits", ""), call(two, "GET", "/api/limits", ""); a != 200 || b != 200 {
+		t.Fatal("signing in to one signed out of the other: ", a, b)
+	}
+	call(two, "DELETE", "/api/session", "")
+	if a, b := call(one, "GET", "/api/limits", ""), call(two, "GET", "/api/limits", ""); a != 200 || b != 401 {
+		t.Fatal("signing out of one: ", a, b)
+	}
+}

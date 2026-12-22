@@ -106,7 +106,7 @@ func tooMany(w http.ResponseWriter, wait time.Duration) string {
 // watched puts the doors in front of everything a key opens.
 func (g *Gateway) watched(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := first(keyOf(r), sessionOf(r))
+		key := first(keyOf(r), g.sessionOf(r))
 		if p := r.URL.Path; p == "/api/session" || !(strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/agent/")) {
 			key = "" // the page itself opens for anyone, and signing in knocks for itself
 		}

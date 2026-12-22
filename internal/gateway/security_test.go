@@ -386,7 +386,7 @@ func TestANewAdminKeyEndsTheOldOne(t *testing.T) {
 	stolen, _ := y.g.store.NewSession()
 	with := func(session, method, path string) (int, string) {
 		req, _ := http.NewRequest(method, y.url+path, nil)
-		req.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		req.AddCookie(&http.Cookie{Name: y.g.cookie(), Value: session})
 		req.Header.Set("Origin", y.url)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {

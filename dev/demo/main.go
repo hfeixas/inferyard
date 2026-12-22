@@ -45,11 +45,15 @@ func main() {
 	if len(os.Args) > 1 {
 		at = os.Args[1]
 	}
-	dir, err := os.MkdirTemp("", "inferyard-demo")
+	data, err := os.MkdirTemp("", "inferyard-demo")
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	defer os.RemoveAll(data)
+	dir := filepath.Join(data, "gateway")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		log.Fatal(err)
+	}
 	quiet := slog.New(slog.DiscardHandler)
 	g, fresh, err := gateway.New(dir, "demo", quiet)
 	if err != nil {
@@ -65,7 +69,7 @@ func main() {
 	}
 	go g.Serve(context.Background(), l, nil)
 	home := "http://" + at
-	fmt.Printf("%s\nadmin key %s\n", home, fresh.Admin)
+	fmt.Printf("%s\nadmin key %s\nor open it signed in: INFERYARD_DATA=%s inferyard open\n", home, fresh.Admin, data)
 
 	fleet := map[string][]pretend{
 		"studio":   {{"studio", "darwin", "mlx-lm", "0.31.2", "Qwen4-35B-A3B-4bit", 262144, 4, 160, []string{"chat"}}, {"studio", "darwin", "ollama", "0.40.9", "nomic-embed-text:latest", 8192, 0, 0, []string{"chat"}}},

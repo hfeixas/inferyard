@@ -197,12 +197,12 @@ func (g *Gateway) Handler() http.Handler {
 		done(w, err)
 	}))
 	mux.HandleFunc("POST /api/admin", g.admin(func(w http.ResponseWriter, r *http.Request) {
-		key, err := g.store.NewAdmin(sessionOf(r))
+		key, err := g.store.NewAdmin(g.sessionOf(r))
 		if !bad(w, err) {
 			reply(w, map[string]string{"key": key})
 		}
 	}))
-	mux.HandleFunc("DELETE /api/sessions", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.EndOthers(sessionOf(r))) }))
+	mux.HandleFunc("DELETE /api/sessions", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.EndOthers(g.sessionOf(r))) }))
 
 	files, _ := fs.Sub(web.Files, "dist")
 	static := http.FileServerFS(files)
@@ -227,8 +227,6 @@ func (g *Gateway) quietly() *stdlog.Logger {
 
 // Who may do what ------------------------------------------------------------------------------------------------------
 
-const cookie = "inferyard"
-
 // joined lets in a machine with its own key, as itself and as no other.
 func (g *Gateway) joined(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -244,11 +242,11 @@ func (g *Gateway) isAdmin(r *http.Request) bool {
 	if g.store.IsAdmin(keyOf(r)) {
 		return true
 	}
-	return sameSite(r) && g.store.IsSession(sessionOf(r))
+	return sameSite(r) && g.store.IsSession(g.sessionOf(r))
 }
 
-func sessionOf(r *http.Request) string {
-	if c, err := r.Cookie(cookie); err == nil {
+func (g *Gateway) sessionOf(r *http.Request) string {
+	if c, err := r.Cookie(g.cookie()); err == nil {
 		return c.Value
 	}
 	return ""
