@@ -76,9 +76,10 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     const small = await page.evaluate(() => [...document.querySelectorAll('main button, nav a, main select, main input')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 24 }).map((e) => e.textContent || e.id))
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
   }
-  for (const width of [710, 850, 970]) { // between a phone and a desk, where the bar at the top is tightest
+  await page.addStyleTag({ content: 'body{font-family:Verdana,"DejaVu Sans",sans-serif!important}' }) // every system has its own font, and these are wide
+  for (const width of [390, 710, 850, 870, 970, 1090, 1280]) { // the bar at the top, on either side of where it changes
     await page.setViewportSize({ width, height: 800 }); await page.waitForTimeout(150)
-    const tight = await page.evaluate(() => { const all = [...document.querySelectorAll('.brand, nav a, .side>button')]; return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent) })
+    const tight = await page.evaluate(() => { const line = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth), wraps = document.querySelector('nav').offsetTop > 20, all = line(wraps ? '.brand, .side>button' : '.brand, nav a, .side>button'); return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent) })
     say(!tight.length, `the bar at the top has room at ${width} pixels`, tight.join(', '))
   }
 })(), (async () => { // many models on one server's disk
