@@ -17,16 +17,18 @@ let n = 0
  * and a still one is never chosen until it is: it is in use already, or can't answer.
  * other(typed) may give one more, for what is on no list: it has to be chosen on purpose, never by a stray Enter.
  */
-export function chooser({ label, placeholder, items, other, most = 60 }) {
+export function chooser({ label, placeholder, items, other, most = 100 }) {
   const id = 'list' + ++n
-  let at = 0, shown = []
+  let at = 0, shown = [], more = 0
   const input = h('input', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': id, 'aria-autocomplete': 'list', 'aria-label': label, placeholder, autocomplete: 'off', spellcheck: 'false' })
-  const list = h('.options', { id, role: 'listbox', 'aria-label': label }), none = h('p.none', { role: 'status', hidden: true }, 'Nothing matches.')
+  const list = h('.options', { id, role: 'listbox', 'aria-label': label }), none = h('p.none', { role: 'status', hidden: true })
   const look = () => {
     const typed = input.value.trim(), all = items(typed)
-    shown = (typed ? find(all, typed) : all.filter((x) => !x.quiet)).slice(0, most)
-    const more = typed && !all.some((x) => x.text.toLowerCase() === typed.toLowerCase()) && other?.(typed)
-    if (more) shown.push({ ...more, unsure: true })
+    const fit = typed ? find(all, typed) : all.filter((x) => !x.quiet)
+    shown = fit.slice(0, most)
+    more = (typed ? fit.length : all.length) - shown.length
+    const own = typed && !all.some((x) => x.text.toLowerCase() === typed.toLowerCase()) && other?.(typed)
+    if (own) shown.push({ ...own, unsure: true })
   }
   const draw = () => {
     const was = shown[at]?.id
@@ -43,7 +45,8 @@ export function chooser({ label, placeholder, items, other, most = 60 }) {
       return h('.option', { role: 'option', id: `${id}-${i}`, 'data-key': x.id, 'aria-selected': String(i === at), onclick: () => x.act(), onpointermove: () => { if (at !== i) { at = i; paint() } } },
         h('div', h('b', x.text), x.note && h('span.small', x.note)), x.end && h('.end', x.end))
     })))))
-    none.hidden = shown.length > 0
+    none.hidden = shown.length > 0 && !more
+    none.textContent = !shown.length ? 'Nothing matches.' : more ? `${more} more. Type to find ${more === 1 ? 'it' : 'one'}.` : ''
     at >= 0 ? input.setAttribute('aria-activedescendant', `${id}-${at}`) : input.removeAttribute('aria-activedescendant')
   }
   const go = (to) => { at = (to + shown.length) % shown.length; paint(); list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }

@@ -1,5 +1,5 @@
 // Limits: what everything may use, on one board, and the panel that sets them.
-import { $, api, askable, capital, count, date, dialog, h, icon, listed, meter, page, pane, plural, sheet, state, toast } from './ui.js'
+import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, page, pane, plural, sheet, state, toast } from './ui.js'
 
 const nice = (from, to) => { const out = []; for (let d = from; d <= to; d *= 10) for (const m of [1, 1.5, 2, 3, 4, 5, 6, 8]) if (d * m <= to) out.push(d * m); return out }
 const tokens = nice(1e4, 5e8)
@@ -168,12 +168,12 @@ function someModels(start) {
   let some = mine.length > 0
   const add = () => { const id = other.value.trim(); if (some && id && !mine.includes(id)) mine.push(id); other.value = ''; draw() }
   other.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); other.focus() } }
-  other.onchange = () => { if (state.every.includes(other.value)) add() }
+  other.onchange = () => { if (inCloud(other.value)) add() }
   const flip = (id) => { mine.includes(id) ? mine.splice(mine.indexOf(id), 1) : mine.push(id); draw(); [...el.querySelectorAll('.chips button')].find((b) => b.textContent === id)?.focus() }
   function draw() {
     const all = [...new Set([...mine, ...askable()])].sort((a, b) => a.localeCompare(b))
     el.replaceChildren(...[h('.over2', 'Models it may ask for', seg('Models it may ask for', [[false, 'Any'], [true, 'Only these']], some, (v) => { some = v; draw() })),
-      some && h('.chips', all.map((id) => h('button', { type: 'button', 'aria-pressed': String(mine.includes(id)), onclick: () => flip(id) }, id))), some && other, some && h('datalist', { id: 'known' }, state.every.map((id) => h('option', { value: id })))].filter(Boolean))
+      some && h('.chips', all.map((id) => h('button', { type: 'button', 'aria-pressed': String(mine.includes(id)), onclick: () => flip(id) }, id))), some && other, some && h('datalist', { id: 'known' }, cloudChat().map((id) => h('option', { value: id })))].filter(Boolean))
   }
   draw()
   return { el, add, value: () => some ? mine : [] }

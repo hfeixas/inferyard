@@ -132,7 +132,7 @@ a.small{color:var(--soft);text-underline-offset:3px;text-decoration-color:var(--
 .model h4{margin:0;font-size:14px;line-height:1.35;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
 .model h4 .link{font-weight:600;text-decoration-color:transparent}.model h4 .link:hover{text-decoration-color:currentColor}
 .model .right{display:flex;align-items:center;gap:4px}.model .right button{white-space:nowrap}.model .right>.state:last-child{margin-right:87px}
-.model .facts,.model .why{grid-column:1/-1;font-size:13px;color:var(--soft)}.model .why{color:var(--warn);max-width:none;margin-top:2px}
+.model .facts,.model .why{grid-column:1/-1;font-size:13px;color:var(--soft)}.model .why{color:var(--warn);max-width:none;margin-top:2px}.model .why.soft{color:var(--soft)}.model .why .link{margin-left:8px}
 .facts{display:flex;flex-wrap:wrap;gap:1px 16px;position:relative}.facts b{color:var(--ink);font-weight:550}
 .fold{border-top:1px solid var(--rule);padding:3px 8px}.fold button{font-weight:450}.fold .icon{transition:rotate .12s}.fold [aria-expanded=false] .icon{rotate:-90deg}
 .held{display:inline-flex;align-items:center;gap:5px}.held .icon{width:14px;height:14px}

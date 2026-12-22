@@ -23,18 +23,19 @@ import (
 )
 
 type Gateway struct {
-	store   *Store
-	fleet   *fleet
-	ledger  *ledger
-	gate    *gate
-	health  *health
-	scales  *scales
-	paths   paths
-	events  *events
-	doors   *doors
-	watcher *watcher
-	log     *slog.Logger
-	version string
+	store     *Store
+	fleet     *fleet
+	ledger    *ledger
+	gate      *gate
+	health    *health
+	scales    *scales
+	paths     paths
+	events    *events
+	doors     *doors
+	watcher   *watcher
+	catalogue *catalogue
+	log       *slog.Logger
+	version   string
 	// identity is what agents know this gateway by.
 	identity trust.Identity
 }
@@ -57,10 +58,10 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
-	g.fleet.limit = gate.full
+	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
 	return g, fresh, nil
 }
 
@@ -197,6 +198,8 @@ func (g *Gateway) Handler() http.Handler {
 		done(w, g.store.Share(in.Place, in.On))
 		g.events.say("fleet", nil)
 	}))
+	mux.HandleFunc("GET /api/clouds", g.reads(g.inClouds))
+	mux.HandleFunc("POST /api/clouds", g.admin(g.checkCloud))
 	mux.HandleFunc("POST /api/join", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		key, err := g.store.NewJoin()
 		if bad(w, err) {

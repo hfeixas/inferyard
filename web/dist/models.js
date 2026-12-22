@@ -1,5 +1,5 @@
 // Models: each name your tools ask for, what is running, and the way from one to the other.
-import { answers, anyAuto, ago, api, count, dialog, engine, h, icon, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, still, toast } from './ui.js'
+import { answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, still, toast } from './ui.js'
 import { held, limit, rowOf } from './limits.js'
 import { welcome } from './machines.js'
 import { colour, light, pull } from './map.js'
@@ -33,7 +33,7 @@ async function use(id, ...names) {
   try {
     for (const a of was) await api('PUT', '/aliases', { ...a, targets: first(a, id) })
     await page.load()
-    const on = isAuto(id) ? '' : [...new Set(answers(id).map((l) => l.m.name))], cloud = state.every.includes(id)
+    const on = isAuto(id) ? '' : [...new Set(answers(id).map((l) => l.m.name))], cloud = inCloud(id)
     toast(`${listed(was.map((a) => a.name))} now use${was.length === 1 ? 's' : ''} ${id}${isAuto(id) || (cloud && !on.length) ? '' : on.length ? ' on ' + listed(on) : ', which isn’t running yet'}`, async () => { for (const a of was) await api('PUT', '/aliases', a) })
   } catch (e) { toast(e.message) }
 }
@@ -57,10 +57,11 @@ function choices(act, a, taken = a ? [a.targets[0]] : []) {
       note: [listed([...new Set(all.map((l) => l.m.name))]), speed > 0 && ', ' + rate(speed), x.context && [', ', was && x.context < was ? h('span.busy', `${room(x.context)} context, was ${room(was)}`) : `${room(x.context)} context`]],
       end: [out && status(how(well)), mark(x.id) || (!out && x.loaded && [fresh(x) && h('span.new', 'New'), busy.length ? h('span.small.soft', `${busy.reduce((n, b) => n + b[1] - b[0], 0)} of ${busy.reduce((n, b) => n + b[1], 0)} free`) : status(how(well))])] }
   }).sort((p, q) => order.indexOf(p.group) - order.indexOf(q.group) || q.since.localeCompare(p.since) || p.text.localeCompare(q.text))
-  const gone = [...new Set([before, ...(a?.targets || [])])].filter((t) => t && !runs(t) && !state.every.includes(t)).map((t) => ({ group: same(t, before) ? 'Used before' : 'Not running', still: true, id: t, text: t, note: same(t, before) && 'Not running', act: () => act(t), end: mark(t) }))
+  const gone = [...new Set([before, ...(a?.targets || [])])].filter((t) => t && !runs(t) && !inCloud(t)).map((t) => ({ group: same(t, before) ? 'Used before' : 'Not running', still: true, id: t, text: t, note: same(t, before) && 'Not running', act: () => act(t), end: mark(t) }))
   return [...gone.filter((x) => x.group === order[0]), ...here, ...(anyAuto() ? [{ group: 'Automatic', id: 'auto', text: 'auto', note: 'Picks a model for each request', still: chosen('auto'), act: () => act('auto'), end: mark('auto') }] : []), ...gone.filter((x) => x.group !== order[0]),
-    ...state.every.filter((id) => !by.has(id.toLowerCase()) && !state.aliases.some((x) => x.name === id) && !isAuto(id)).map((id) => ({ group: 'Cloud, may cost money', id: 'cloud ' + id, text: id, quiet: true, act: () => act(id) }))]
+    ...clouded().filter((id) => !by.has(id.toLowerCase())).map((id, _, all) => ({ group: COSTS, id: 'cloud ' + id, text: id, quiet: all.length > 80, still: chosen(id), act: () => act(id), end: mark(id) }))]
 }
+const clouded = () => cloudChat().filter((id) => !state.aliases.some((x) => x.name === id) && !isAuto(id))
 const anyway = (act) => (typed) => ({ group: 'Not running', id: 'anyway', text: `Use “${typed}” anyway`, note: 'No model by this name is running now', act: () => act(typed) })
 
 const swap = (from, a) => { const act = (id) => use(id, a.name); menu(from, `Switch ${a.name} to`, { placeholder: 'Find a model', items: () => choices(act, a), other: anyway(act) }) }
@@ -143,8 +144,21 @@ function machine(m) {
   servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
 }
 
-const cloud = (s) => h('.model', { 'data-key': 'cloud ' + s.place, 'data-model': 'cloud ' + s.place }, h('h4', `${s.count} cloud models`), h('.right', status(s.state), h('button.plain', { onclick: () => share(s.place, false) }, 'Stop using')),
-  h('.facts', h('span', 'May cost money. Used only when a tool or a name asks for one.')))
+/** A proxy to a cloud: one card for all its models, with a list to choose from. */
+function cloud(s) {
+  const mine = state.clouds.filter((x) => x.place === s.place), chat = mine.filter((x) => x.kind === 'chat'), rest = mine.filter((x) => sorts[x.kind] && x.kind !== 'other')
+  const names = (id) => state.aliases.filter((a) => a.targets.some((t) => inCloud(t)?.id === id)).map((a) => a.name), used = [...new Set(chat.flatMap((x) => names(x.id)))]
+  const again = async () => { try { await api('POST', '/clouds', { place: s.place }); toast('Checking which models are set up there') } catch (e) { toast(e.message) } }
+  const sorted = (all) => all.toSorted((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: 'base', numeric: true }))
+  const pick = (from) => menu(from, 'Choose a cloud model', { placeholder: 'Find a model', items: () => [
+    ...sorted(chat).map((x) => ({ group: 'Chat', id: x.id, text: x.id, note: names(x.id).length > 0 && `Used by ${listed(names(x.id))}`, act: () => useFor(from, x.id) })),
+    ...sorted(rest).map((x) => ({ group: 'Other work. Copies the name, for a tool to ask for', id: x.id, text: x.id, note: sorts[x.kind], act: () => copy(x.id) }))] })
+  return h('.model', { 'data-key': 'cloud ' + s.place, 'data-model': 'cloud ' + s.place }, h('h4', s.engine === 'azure' ? s.name : 'Cloud models'),
+    h('.right', status(s.state), mine.length > 0 && h('button.plain', { onclick: (e) => pick(e.currentTarget) }, 'Choose a model…')),
+    h('.facts', h('span', h('b', String(chat.length)), ' for chat'), rest.length > 0 && h('span', h('b', String(rest.length)), ' for other work'), h('span', 'may cost money'), used.length > 0 && h('span.used', `behind ${listed(used)}`)),
+    h('p.why.soft', s.checking ? `Finding out which models are set up there. ${s.checking} to go.` : s.unset > 0 && `${s.unset} more are listed, but aren’t set up there, so they can’t answer.`, ' ',
+      !s.checking && s.checked && [h('button.link', { onclick: again }, 'Check again'), ' '], h('button.link', { onclick: () => share(s.place, false) }, 'Stop using')))
+}
 
 /** A server's models. The ones only on its disk are folded away when there are many, unless a name points to them. */
 function shelf(m, s) {
@@ -196,10 +210,10 @@ function autos() {
   let said = ''
   const choose = async (kind, target) => { said = ''; try { await api('PUT', '/auto', { kind, target }); await page.load() } catch (x) { said = x.message } page.render() }
   const pick = (a) => {
-    const [title, what] = work[a.kind], every = [...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id), options = [...new Set([...every, ...(a.target ? [a.target] : [])])]
+    const [title, what] = work[a.kind], every = [...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id), away = clouded(), options = [...new Set([...every, ...(a.target && !away.includes(a.target) ? [a.target] : [])])], option = (id) => h('option', { value: id, selected: id === a.target }, id)
     const other = a.target && a.model && ![a.model, `${a.machine}/${a.model}`].some((n) => n.toLowerCase() === a.target.toLowerCase())
     return h('label.pick', h('span', h('b', title), h('small.soft', what)),
-      h('select', { onchange: (e) => choose(a.kind, e.target.value) }, h('option', { value: '', selected: !a.target }, 'Pick for me'), options.map((id) => h('option', { value: id, selected: id === a.target }, id))),
+      h('select', { onchange: (e) => choose(a.kind, e.target.value) }, h('option', { value: '', selected: !a.target }, 'Pick for me'), options.map(option), away.length > 0 && h('optgroup', { label: COSTS }, away.map(option))),
       a.model ? h('span.to', other && h('span.busy', 'Your choice can’t take it now. '), 'Goes to ', h('b', a.model), ' on ' + a.machine) : h('span.to', a.kind === 'vision' ? 'No model running now can read images' : 'No model is running'))
   }
   sheet(() => pane({ title: 'auto', sub: 'Set a tool’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
@@ -222,7 +236,7 @@ function edit(a, first) {
   }
   const move = (i, by, t) => { now.targets.splice(i + by, 0, ...now.targets.splice(i, 1)); draw(); list.querySelector(`[aria-label="Move ${CSS.escape(t)} ${by < 0 ? 'up' : 'down'}"]`)?.focus() }
   function draw() {
-    list.replaceChildren(...now.targets.map((t, i) => h('li', h('b', i + 1), h('span', t, h('small', runs(t) ? isAuto(t) ? '' : 'on ' + listed([...new Set(answers(t).map((l) => l.m.name))]) : state.every.includes(t) ? 'cloud, may cost money' : 'not running')),
+    list.replaceChildren(...now.targets.map((t, i) => h('li', h('b', i + 1), h('span', t, h('small', runs(t) ? isAuto(t) ? '' : 'on ' + listed([...new Set(answers(t).map((l) => l.m.name))]) : inCloud(t) ? 'cloud, may cost money' : 'not running')),
       h('button.plain.only', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up`, onclick: () => move(i, -1, t) }, icon('up')),
       h('button.plain.only', { type: 'button', disabled: i === now.targets.length - 1, 'aria-label': `Move ${t} down`, onclick: () => move(i, 1, t) }, icon('down')),
       h('button.plain.only', { type: 'button', 'aria-label': `Remove ${t}`, onclick: () => { now.targets.splice(i, 1); draw(); pick.input.focus() } }, icon('close')))))

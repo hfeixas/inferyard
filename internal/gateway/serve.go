@@ -60,6 +60,7 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 	}
 	handler := g.Handler()
 	go g.watch(ctx)
+	go g.stock(ctx)
 	if own != nil {
 		handler = secureOnly(handler)
 	}

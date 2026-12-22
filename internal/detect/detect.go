@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -182,8 +183,41 @@ type listed struct {
 		Type         string   `json:"model_type"`
 		Task         string   `json:"task"`
 		Labels       []string `json:"labels"`
-		Capabilities []string `json:"capabilities"`
+		Capabilities can      `json:"capabilities"`
+		Lifecycle    string   `json:"lifecycle_status"`
 	} `json:"data"`
+}
+
+// can is what a model can do: a list of words, or an object of yes and no.
+type can map[string]bool
+
+func (c *can) UnmarshalJSON(data []byte) error {
+	var words []string
+	if json.Unmarshal(data, &words) == nil {
+		*c = can{}
+		for _, w := range words {
+			(*c)[strings.ToLower(w)] = true
+		}
+		return nil
+	}
+	var said map[string]any
+	if json.Unmarshal(data, &said) == nil {
+		*c = can{}
+		for w, v := range said {
+			yes, isBool := v.(bool)
+			(*c)[strings.ToLower(w)] = yes || !isBool && v != nil
+		}
+	}
+	return nil // an odd one says nothing
+}
+
+// azure tells the list that Azure's OpenAI address gives, which is the same whatever stands in front of it.
+func (l listed) azure() bool {
+	if len(l.Data) == 0 {
+		return false
+	}
+	_, says := l.Data[0].Capabilities["chat_completion"]
+	return says && l.Data[0].Lifecycle != ""
 }
 
 // list reads a list of models. Engines give some fields different types, and one that isn't as expected is left out
@@ -195,10 +229,12 @@ func (r reply) list(v *listed) bool {
 }
 
 func (s *Server) models(list listed) (owner string) {
+	twice := map[string]bool{}
 	for _, m := range list.Data {
-		if m.ID == "" {
+		if m.ID == "" || twice[m.ID] {
 			continue
 		}
+		twice[m.ID] = true
 		owner = first(m.OwnedBy, owner)
 		x := Model{ID: m.ID, Loaded: true, Context: first(m.MaxModelLen, m.ContextLength, m.ContextWindow, m.MaxContextWindow, m.Meta.Ctx, m.Meta.CtxTrain)}
 		if m.Status.Value != "" {
@@ -207,10 +243,18 @@ func (s *Server) models(list listed) (owner string) {
 			x.Loaded = *m.Loaded
 		}
 		x.Vision = slices.Contains(m.InputTypes, "image") || slices.Contains(m.Architecture.Input, "image") || slices.Contains(m.Labels, "vision") || strings.EqualFold(m.Type, "vlm")
-		for _, word := range slices.Concat([]string{m.Type, m.Task}, m.Labels, m.Capabilities) {
+		for _, word := range slices.Concat([]string{m.Type, m.Task}, m.Labels) {
 			x.Kind = first(x.Kind, kinds[strings.ToLower(word)])
 		}
+		for _, word := range slices.Sorted(maps.Keys(m.Capabilities)) {
+			if m.Capabilities[word] {
+				x.Kind = first(x.Kind, kinds[word])
+			}
+		}
 		x.Kind = first(x.Kind, KindOf(m.ID))
+		if chats, says := m.Capabilities["chat_completion"]; says && !chats && x.Kind == "chat" {
+			x.Kind = "other"
+		}
 		s.Models = append(s.Models, x)
 	}
 	return owner
@@ -263,6 +307,10 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 	}
 	owner := byOwner(s.models(list))
 	s.Engine = first(byProcess, s.Engine)
+	if s.Engine == "" && list.azure() { // it can't say how busy it is, and each question goes all the way to Azure
+		s.Engine, s.Cloud = "azure", true
+		return s, true
+	}
 	from := ""
 	if e := known(first(s.Engine, owner)); e == nil || !e.spent {
 		metrics, _ := get(ctx, s.URL("/metrics"), key)
@@ -345,8 +393,10 @@ var names = []struct {
 }{
 	{"rerank", regexp.MustCompile(`(?i)(^|[-_/.:])rerank(er)?([-_/.:]|$)`)},
 	{"embedding", regexp.MustCompile(`(?i)(^|[-_/.:])(embed(ding)?s?|bge|e5|gte|minilm)([-_/.:]|$)`)},
-	{"transcription", regexp.MustCompile(`(?i)(^|[-_/.:])(whisper|parakeet)([-_/.:]|$)`)},
+	{"transcription", regexp.MustCompile(`(?i)(^|[-_/.:])(whisper|parakeet|transcribe)([-_/.:]|$)`)},
 	{"speech", regexp.MustCompile(`(?i)(^|[-_/.:])(tts|kokoro)([-_/.:]|$)`)},
+	{"image", regexp.MustCompile(`(?i)(^|[-_/.:])(gpt-image|dall-e|flux|sdxl|stable-diffusion)([-_/.:]|$)`)},
+	{"other", regexp.MustCompile(`(?i)(^|[-_/.:])(realtime|sora|ocr)([-_/.:]|$)`)},
 }
 
 // KindOf tells what a model is for by its name.

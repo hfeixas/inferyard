@@ -15,10 +15,13 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 
 ## What it does
 
-- **Finds what is running.** It knows [33 engines](#engines) by name, vLLM, llama.cpp, Ollama, LM Studio, MLX and SGLang
+- **Finds what is running.** It knows [34 engines](#engines) by name, vLLM, llama.cpp, Ollama, LM Studio, MLX and SGLang
   among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
+- **Knows which cloud models are yours.** A cloud lists everything it sells. Azure lists hundreds of models, and answers
+  only for the ones you have set up. Inferyard finds out which those are, without paying for an answer, and offers only
+  them. A cloud is used only when you or a tool ask for one of its models.
 - **Shows the way each request takes.** A line runs from each name to the model that answers it now, and a dotted one to its
   fallbacks. Dots move along it while requests run.
 - **Keeps your names steady.** Click the model behind `coding`, click another, and every tool uses it from the next request.
@@ -92,7 +95,7 @@ What the agent reads from each, besides its list of models. "Busy" is how many r
 shows. Beyond reading, the agent sends short test requests to see that a model answers. It never loads, unloads or changes one.
 
 <details>
-<summary>All 33 engines, and what is read from each</summary>
+<summary>All 34 engines, and what is read from each</summary>
 
 | Engine | Read from it |
 | --- | --- |
@@ -129,6 +132,7 @@ shows. Beyond reading, the agent sends short test requests to see that a model a
 | Triton | known by its list of models |
 | Speaches | which models write down speech and which speak |
 | Kokoro | known by its list of models |
+| Azure AI Foundry | what each model can do, and which are set up for you |
 
 </details>
 

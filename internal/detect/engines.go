@@ -74,6 +74,7 @@ func init() { // set here because asking an engine looks things up in this list
 		{id: "max", name: "MAX", words: []string{"max serve"}, ask: versionAt("/version")},
 		{id: "triton", name: "Triton", words: []string{"tritonserver"}, owners: []string{"triton inference server"}},
 		{id: "speaches", name: "Speaches", words: []string{"speaches"}, shelf: true},
+		{id: "azure", name: "Azure AI Foundry"}, // through a proxy that signs in; told by its list of models
 		{id: "kokoro", name: "Kokoro", words: []string{"kokoro"}, owners: []string{"kokoro"}},
 	}
 }
@@ -618,7 +619,7 @@ func elsewhere(ctx context.Context, s *Server) (reply, bool) {
 
 // kinds are the words engines have for what a model does, and ours. What isn't here is told from the model's name.
 var kinds = map[string]string{
-	"llm": "chat", "vlm": "chat", "chat": "chat", "embedding": "embedding", "embeddings": "embedding", "embed": "embedding",
+	"llm": "chat", "vlm": "chat", "chat": "chat", "chat_completion": "chat", "embedding": "embedding", "embeddings": "embedding", "embed": "embedding",
 	"rerank": "rerank", "reranker": "rerank", "reranking": "rerank", "image": "image", "text-to-image": "image",
 	"text-to-speech": "speech", "tts": "speech", "audio_tts": "speech",
 	"automatic-speech-recognition": "transcription", "transcription": "transcription", "audio_stt": "transcription",

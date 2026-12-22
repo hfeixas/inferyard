@@ -103,7 +103,7 @@ func main() {
 			found, busy = append(found, s), append(busy, n)
 		}
 		if name == "studio" {
-			found = append(found, detect.Server{Port: 8899, Engine: "openai-compatible", State: detect.Ready, Cloud: true, APIs: []string{"chat"}, Models: make([]detect.Model, 212)},
+			found = append(found, detect.Server{Port: 8899, Engine: "azure", State: detect.Ready, Cloud: true, APIs: []string{"chat"}, Base: httptest.NewServer(http.HandlerFunc(cloud)).URL, Models: catalogue()},
 				detect.Server{Port: 8301, Engine: "openai-compatible", State: detect.Failing, Why: "It lists old-model but answered a test request with 502: connection refused", APIs: []string{"chat"}, Models: []detect.Model{{ID: "old-model", Loaded: true, Kind: "chat"}}})
 		}
 		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", Log: quiet, Describe: func(r *agent.Report) {
@@ -136,6 +136,7 @@ func main() {
 	} {
 		admin("PUT", "/api/aliases", a)
 	}
+	admin("POST", "/api/share", map[string]any{"place": "studio:8899", "on": true})
 	for _, rule := range []map[string]any{
 		{"id": "all", "tokens": 60_000_000, "atOnce": 16}, {"id": "each", "perMinute": 60, "cloud": 500_000},
 		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
@@ -218,6 +219,42 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		at = at.Add(time.Duration(rand.ExpFloat64() * 4 / share * float64(time.Minute)))
 	}
 	return tools
+}
+
+// inCloud are the models that are set up at the pretend cloud. It lists each of them with a dozen dates too, which aren't.
+var inCloud = strings.Fields("gpt-6.3-astra gpt-6.1-sol gpt-6-luna gpt-5.5 gpt-5.4-mini gpt-oss-120b grok-4.7 grok-4.6 DeepSeek-V4.1-Flash-1017 DeepSeek-V4-Pro Kimi-K3.1-Pro Kimi-K2.7-Code Mistral-Large-3 Llama-3.3-70B-Instruct Phi-4 text-embedding-3-large gpt-image-2 gpt-4o-mini-tts")
+
+func catalogue() (all []detect.Model) {
+	for _, id := range inCloud {
+		all = append(all, detect.Model{ID: id, Loaded: true, Kind: detect.KindOf(id)})
+		for i := range 11 {
+			all = append(all, detect.Model{ID: fmt.Sprintf("%s-2026-%02d-15", id, i+1), Loaded: true, Kind: detect.KindOf(id)})
+		}
+	}
+	return all
+}
+
+func cloud(w http.ResponseWriter, r *http.Request) {
+	var ask struct {
+		Model    string
+		Messages []any
+		Stream   bool
+	}
+	json.NewDecoder(r.Body).Decode(&ask)
+	time.Sleep(30 * time.Millisecond)
+	switch {
+	case r.Method != "POST" || !slices.Contains(inCloud, ask.Model):
+		w.WriteHeader(404)
+		fmt.Fprint(w, `{"error":{"code":"DeploymentNotFound","message":"The API deployment for this resource does not exist."}}`)
+	case len(ask.Messages) == 0:
+		w.WriteHeader(400)
+		fmt.Fprint(w, `{"error":{"code":"empty_array","message":"Invalid 'messages': empty array."}}`)
+	case ask.Stream:
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello from a pretend cloud.\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":7}}\n\ndata: [DONE]\n\n")
+	default:
+		fmt.Fprint(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":"Hello from a pretend cloud."},"finish_reason":"stop"}],"usage":{"prompt_tokens":9,"completion_tokens":7}}`)
+	}
 }
 
 func engine(p pretend, busy *atomic.Int32) http.Handler {

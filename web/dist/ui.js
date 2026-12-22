@@ -1,7 +1,7 @@
 // What every page is made of. No framework and no build step: these files are what runs.
 export const $ = (id) => document.getElementById(id)
 export const dialog = $('dialog')
-export const state = { machines: null, every: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
 
@@ -175,6 +175,11 @@ export function* live() {
   for (const m of state.machines) for (const s of m.servers) if (offered(m, s)) for (const x of s.models) yield { m, s, x, id: s.place + ' ' + x.id }
 }
 export const answers = (target) => [...live()].filter(({ m, x }) => x.id.toLowerCase() === target.toLowerCase() || `${m.name}/${x.id}`.toLowerCase() === target.toLowerCase())
+/** The same, among the models of the clouds in use: they are too many to be part of a machine. */
+export const inCloud = (target) => state.clouds.find((x) => x.id.toLowerCase() === target.toLowerCase() || `${x.machine}/${x.id}`.toLowerCase() === target.toLowerCase())
+/** The names of the cloud's models that can take part in a chat, A to Z. */
+export const cloudChat = () => [...new Set(state.clouds.filter((x) => x.kind === 'chat').map((x) => x.id))].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
+export const COSTS = 'Cloud, may cost money'
 export const isAuto = (t) => /^auto(:|$)/i.test(t)
 export const anyAuto = () => state.auto.some((a) => a.model)
 /** What a tool can ask for: your names, auto, and the models on your machines. */

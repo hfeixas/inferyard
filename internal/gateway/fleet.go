@@ -28,17 +28,18 @@ type machine struct {
 
 // fleet is every machine, what it serves, and what we have sent there.
 type fleet struct {
-	mu       sync.RWMutex
-	machines map[string]*machine
-	flying   map[string]int // requests of ours at each server now, by place
-	stuck    map[uint64]stay
-	store    *Store
-	speeds   func(place, model string) Speed
-	tools    func(place, model string) bool
-	answered func(place, model string) time.Time
-	health   *health
-	limit    func([]scope) *refusal // what keeps a server from taking another request
-	changed  func()
+	mu        sync.RWMutex
+	machines  map[string]*machine
+	flying    map[string]int // requests of ours at each server now, by place
+	stuck     map[uint64]stay
+	store     *Store
+	speeds    func(place, model string) Speed
+	tools     func(place, model string) bool
+	answered  func(place, model string) time.Time
+	health    *health
+	catalogue *catalogue
+	limit     func([]scope) *refusal // what keeps a server from taking another request
+	changed   func()
 }
 
 // stay remembers where a conversation went, so its next turn finds its prompt cache.
@@ -48,7 +49,7 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth(), limit: func([]scope) *refusal { return nil }}
+	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth(), catalogue: &catalogue{at: map[string]*shelf{}}, limit: func([]scope) *refusal { return nil }}
 	for _, m := range store.Machines() { // away until it reports
 		f.machines[m.ID] = &machine{Report: agent.Report{ID: m.ID, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version}}
 	}
@@ -176,7 +177,7 @@ func (f *fleet) backends() []backend {
 			if s.Load != nil {
 				busy = max(busy, s.Load.Running+s.Load.Waiting)
 			}
-			for _, model := range s.Models {
+			for _, model := range f.catalogue.there(at, s) {
 				b := backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.transport}
 				if len(rules) > 0 {
 					b.limit = f.limit(server(rules, b))
@@ -328,6 +329,8 @@ func (f *fleet) why(name string) string {
 						continue
 					}
 					switch {
+					case s.Cloud && f.catalogue.gone(place(id, s.Port), model.ID):
+						return model.ID + " is listed by the cloud behind " + m.Name + ", but isn't set up there. Once it is, choose Check again on the Models page."
 					case time.Since(m.seen) > goneAfter:
 						return m.Name + ", which serves " + model.ID + ", can't be reached."
 					case s.State == detect.Loading:
@@ -455,6 +458,10 @@ type ServerView struct {
 	APIs    []string     `json:"apis"`
 	Models  []ModelView  `json:"models"`
 	Count   int          `json:"count"`
+	// Unset is how many more a cloud lists that aren't set up there, Checking how many are still to be asked about.
+	Unset    int        `json:"unset,omitempty"`
+	Checking int        `json:"checking,omitempty"`
+	Checked  *time.Time `json:"checked,omitempty"`
 }
 
 type MachineView struct {
@@ -478,8 +485,15 @@ func (f *fleet) view() []MachineView {
 		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.seen.UTC(), Servers: []ServerView{}}
 		for _, s := range m.Servers {
 			at := place(id, s.Port)
+			models := f.catalogue.there(at, s)
 			sv := ServerView{Place: at, Port: s.Port, Engine: s.Engine, Name: detect.EngineName(s.Engine), Version: s.Version, State: string(s.State), Why: s.Why, Shared: s.Front == 0 && f.store.shared(at, !s.Cloud), Cloud: s.Cloud, Front: s.Front,
-				Load: s.Load, Ours: f.flying[at], APIs: s.APIs, Models: []ModelView{}, Count: len(s.Models)}
+				Load: s.Load, Ours: f.flying[at], APIs: s.APIs, Models: []ModelView{}, Count: len(models), Unset: len(s.Models) - len(models)}
+			if left, last := f.catalogue.looking(at); s.Cloud {
+				if sv.Checking = left; !last.IsZero() {
+					last = last.UTC().Truncate(time.Second)
+					sv.Checked = &last
+				}
+			}
 			if s.State == detect.Ready && s.Load != nil && s.Load.Slots > 0 && max(s.Load.Running+s.Load.Waiting, f.flying[at]) >= s.Load.Slots {
 				sv.State = "busy"
 			}
@@ -487,7 +501,7 @@ func (f *fleet) view() []MachineView {
 				free := max(0, s.Load.Slots-max(s.Load.Running+s.Load.Waiting, f.flying[at]))
 				sv.Free = &free
 			}
-			for i, model := range s.Models {
+			for i, model := range models {
 				if i == 40 {
 					break // a proxy to a cloud: Count says how many there are
 				}

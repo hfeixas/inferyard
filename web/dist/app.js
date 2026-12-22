@@ -1,6 +1,6 @@
 // The gateway's pages: which one is open, keeping it up to date, and signing in.
 import { alerts, readAlerts } from './alerts.js'
-import { $, api, code, copy, dialog, h, icon, page, redraw, settle, state, sure, toast } from './ui.js'
+import { $, api, code, copy, dialog, h, icon, offered, page, redraw, settle, state, sure, toast } from './ui.js'
 import { limits } from './limits.js'
 import { machines } from './machines.js'
 import { lines } from './map.js'
@@ -27,12 +27,11 @@ page.render = () => {
   if (top) { arrived = false; top.tabIndex = -1; top.focus() } // so that a screen reader says where we are
 }
 
-let last = ''
+let last = '', seen = ''
 page.load = async () => {
   const [f, board] = await Promise.all([api('GET', '/fleet'), api('GET', '/limits')])
-  if (f.machines.some((m) => m.servers.some((s) => s.cloud && s.shared))) { // too many to send with the fleet
-    if (!state.every.length) state.every = ((await (await fetch('/v1/models')).json()).data || []).map((m) => m.id)
-  } else state.every = []
+  const clouds = f.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)).map((s) => [s.place, s.count, s.checked].join(' '))).join()
+  if (clouds !== seen) { state.clouds = clouds ? await api('GET', '/clouds') : []; seen = clouds } // too many to send with the fleet each time
   // Drawn again only when something a person can see has changed.
   const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, autoNow: f.autoNow, board: { ...board, each: board.each || {} } })

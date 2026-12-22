@@ -49,7 +49,7 @@ const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requ
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
-  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', '.model h4 .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
+  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
 
 let mouseDone; const mouse = new Promise((r) => { mouseDone = r })
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
@@ -126,6 +126,16 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('.model', { hasText: 'Gemma-5-27B' }).getByRole('button', { name: /Use for/ }).click(); await page.locator('.tick', { hasText: 'vision' }).click(); await page.getByRole('button', { name: 'Switch', exact: true }).click(); await says('vision', 'Gemma')
   await page.getByRole('button', { name: 'Edit vision' }).click(); await page.getByRole('button', { name: 'Remove name' }).click(); await row('vision').waitFor({ state: 'detached' }); await undo()
   say(await says('vision', 'Gemma-5-27B-it-Q6_K'), 'a name that was removed can be brought back')
+  // A cloud: only what is set up there, and it can be chosen from its card, for a name, and for a tool.
+  const sky = page.locator('.model', { hasText: 'Azure AI Foundry' }); await sky.getByText('Check again').waitFor({ timeout: 20000 })
+  say(/15 for chat/.test(await sky.innerText()) && /198 more are listed, but aren’t set up/.test(await sky.innerText()), 'a cloud says how many of its models can answer', await sky.innerText())
+  await sky.getByRole('button', { name: 'Choose a model…' }).click(); const picks = await page.locator('.options').innerText()
+  say(/^Chat\s+DeepSeek-V4-Pro/.test(picks) && /gpt-image-2\s+Makes images/.test(picks) && !/2026-01-15/.test(picks), 'its models are listed without typing, and none that can’t answer', picks.slice(0, 200))
+  await page.keyboard.type('grok 4.7'); await page.keyboard.press('Enter'); await page.locator('.tick', { hasText: 'fast' }).click(); await page.getByRole('button', { name: 'Switch', exact: true }).click()
+  say(await says('fast', 'grok-4.7') && await says('fast', 'Ready') && await leads('fast', 'studio:8899'), 'one can be put behind a name from there, and its line goes to the cloud', await row('fast').innerText()); await undo(); await says('fast', 'Qwen4')
+  await row('fast').locator('.swap').click(); say(/Cloud, may cost money\s+DeepSeek-V4-Pro/.test(await page.locator('.options').innerText()), 'and they are in the list for every name'); await page.keyboard.press('Escape')
+  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a tool' }).click(); await page.locator('#model').selectOption('Kimi-K3.1-Pro'); say(/Kimi-K3\.1-Pro/.test(await page.locator('dialog').innerText()) && await page.locator('#model').inputValue() === 'Kimi-K3.1-Pro', 'a tool can be set up to ask for one')
+  await page.keyboard.press('Escape'); await page.goto(base + '/#/'); await page.waitForSelector('svg.lines g')
   // Rows that come, go and change places take nobody's focus away.
   const kept = await page.evaluate(async () => {
     const { h, settle } = await import('/ui.js'), draw = (...keys) => h('div', h('p', 'Models'), keys.map((k) => h('section', { 'data-key': k }, h('button', { id: 'b-' + k }, k)))), out = []

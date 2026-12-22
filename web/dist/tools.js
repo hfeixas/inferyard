@@ -1,5 +1,5 @@
 // Tools: the keys they came with, and how to connect another.
-import { $, answers, api, ago, askable, capital, code, copy, count, dialog, h, icon, isAuto, listed, meter, page, pane, plural, sheet, shut, span, state, status, sure, toast } from './ui.js'
+import { $, answers, api, ago, askable, capital, cloudChat, code, COSTS, copy, count, dialog, h, icon, isAuto, listed, meter, page, pane, plural, sheet, shut, span, state, status, sure, toast } from './ui.js'
 import { amount, keyRows, limit, over, told } from './limits.js'
 
 const settings = {
@@ -15,8 +15,8 @@ const settings = {
 
 /** Connecting a tool: which one, what it asks for, a key, and its settings. */
 function setup() {
-  const names = askable().filter((n) => !n.endsWith('*'))
-  if (!names.includes(state.name)) state.name = names[0] || ''
+  const names = askable().filter((n) => !n.endsWith('*')), away = cloudChat().filter((n) => !names.includes(n)), option = (n) => h('option', { value: n, selected: n === state.name }, n)
+  if (!names.includes(state.name) && !away.includes(state.name)) state.name = names[0] || away[0] || ''
   const alias = state.aliases.find((a) => a.name === state.name), all = (alias ? alias.targets : [state.name]).flatMap(answers).map((l) => l.x.context).filter(Boolean)
   const room = all.length ? Math.min(...all) : 0 // what fits every model it may go to
   /** Makes the key with what was filled in, and copies text with the key in it. */
@@ -35,7 +35,7 @@ function setup() {
   const row = state.secret && keyRows().find((k) => k.id === state.made.id), parts = settings[state.tool](location.origin, 'YOUR_KEY', state.name || 'MODEL', room)
   return h('ol.steps',
     h('li', h('h3', 'Which tool?'), h('.chips', { role: 'group', 'aria-label': 'Tool' }, Object.keys(settings).map((t) => h('button', { type: 'button', 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; page.render() } }, t)))),
-    h('li', h('h3', h('label', { for: 'model', style: { font: 'inherit' } }, 'Which model does it ask for?')), h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; page.render() } }, names.length ? names.map((n) => h('option', { value: n, selected: n === state.name }, n)) : h('option', 'Nothing is running')),
+    h('li', h('h3', h('label', { for: 'model', style: { font: 'inherit' } }, 'Which model does it ask for?')), h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; page.render() } }, names.map(option), away.length > 0 && h('optgroup', { label: COSTS }, away.map(option)), !names.length && !away.length && h('option', 'Nothing is running')),
       alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name on the Models page, and you can change the model later without touching the tool.')),
     h('li', { 'data-key': state.secret ? 'made' : 'make' }, h('h3', state.secret ? 'Its key is made' : 'A key of its own'), state.secret
       ? h('p.small.soft', 'It is filled in below, and shown only now. ', row && told(row).length ? capital(told(row).join(', ')) + '. ' : 'It has no limits. ', 'You can change those on the Tools page.')

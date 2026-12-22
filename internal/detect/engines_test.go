@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -146,10 +147,25 @@ var documented = []struct {
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"tts-1","object":"model","created":1686935002,"owned_by":"kokoro"},{"id":"kokoro","object":"model","created":1686935002,"owned_by":"kokoro"}]}`},
 		models:  []Model{{ID: "tts-1", Loaded: true, Kind: "speech"}, {ID: "kokoro", Loaded: true, Kind: "speech"}}},
 	{engine: Unknown, from: "a proxy of one's own, with a cloud's models", exe: "/usr/bin/python3", args: []string{"proxy.py", "--upstream", "vllm"}, cloud: true,
-		answers: map[string]string{"/v1/models": `{"data":[` + strings.TrimSuffix(strings.Repeat(`{"id":"m"},`, 40), ",") + `]}`}},
+		answers: map[string]string{"/v1/models": `{"data":[` + strings.TrimSuffix(fmt.Sprintf(strings.Repeat(`{"id":"m%d"},`, 40), numbers(40)...), ",") + `]}`}},
+	{engine: "azure", from: "Azure AI Foundry's own answer, through a proxy that signs in", cloud: true,
+		answers: map[string]string{"/v1/models": `{"object":"list","data":[
+			{"status":"succeeded","capabilities":{"fine_tune":true,"inference":true,"completion":false,"chat_completion":true,"embeddings":false},"lifecycle_status":"generally-available","deprecation":{"inference":1763078400},"id":"gpt-5.5","created_at":1700006400,"object":"model"},
+			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":true},"lifecycle_status":"generally-available","id":"ada-002","object":"model"},
+			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":false},"lifecycle_status":"generally-available","id":"gpt-5-codex","object":"model"},
+			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":false,"embeddings":false},"lifecycle_status":"generally-available","id":"gpt-image-2","object":"model"},
+			{"status":"succeeded","capabilities":{"inference":true,"chat_completion":true,"embeddings":false},"lifecycle_status":"legacy","id":"gpt-5.5","object":"model"}]}`},
+		models: []Model{{ID: "gpt-5.5", Loaded: true, Kind: "chat"}, {ID: "ada-002", Loaded: true, Kind: "embedding"}, {ID: "gpt-5-codex", Loaded: true, Kind: "other"}, {ID: "gpt-image-2", Loaded: true, Kind: "image"}}},
 	{engine: Unknown, from: "one with a field that isn't what others have there",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"m","context_length":"8192","capabilities":{"vision":true},"status":"up","max_model_len":4096}]}`},
 		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Kind: "chat"}}},
+}
+
+func numbers(n int) (all []any) {
+	for i := range n {
+		all = append(all, i)
+	}
+	return all
 }
 
 func TestEachEngineByItsOwnAnswers(t *testing.T) {

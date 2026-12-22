@@ -1,5 +1,5 @@
 // The lines from each name to the models behind it, and switching one by dragging its end to another model.
-import { answers, isAuto, offered, page, state } from './ui.js'
+import { answers, inCloud, isAuto, page, state } from './ui.js'
 
 const NS = 'http://www.w3.org/2000/svg'
 const shape = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e }
@@ -17,9 +17,9 @@ function ends(cards, name) {
   }
   for (const [i, t] of (a?.targets || []).entries()) {
     if (isAuto(t)) continue
-    const all = answers(t), away = state.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)))[0]
+    const all = answers(t), away = inCloud(t)
     for (const l of all) put(l.id, i === a.choice)
-    if (!all.length && away && state.every.includes(t)) put(`${i === a.choice ? a.place : away.place} ${t}`, i === a.choice)
+    if (!all.length && away) put(`${i === a.choice ? a.place : away.place} ${t}`, i === a.choice)
   }
   for (const key in left) put(key, false) // chosen by auto, or still answering after the name was switched
   return out
