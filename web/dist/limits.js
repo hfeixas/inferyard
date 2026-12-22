@@ -6,8 +6,8 @@ const tokens = nice(1e4, 5e8)
 
 /** The four things that can be limited. stops are what the slider offers, before "No limit". */
 const kinds = {
-  tokens: { title: 'Tokens a day', short: 'Tokens today', now: 'used today', stops: tokens, ticks: [1e4, 1e5, 1e6, 1e7, 1e8], hint: 'Read and written. What comes from a cache is free.', used: (u) => u.tokens, best: (u) => [u.busiest, 'busiest day this week'], say: (n) => `${count(n)} tokens a day` },
-  cloud: { title: 'Cloud tokens a day', short: 'Cloud tokens today', now: 'used today', stops: [0, ...tokens], ticks: [0, 1e5, 1e6, 1e7, 1e8], hint: 'Counted in the above too. These may cost money.', used: (u) => u.cloud, best: (u) => [u.busiestCloud, 'busiest day this week'], say: (n) => n ? `${count(n)} at clouds a day` : 'never a cloud' },
+  tokens: { title: 'Tokens a day', short: 'Tokens today', now: 'used today', stops: tokens, ticks: [1e4, 1e5, 1e6, 1e7, 1e8], hint: 'Read and written. What comes from a cache is free.', used: (u) => u.tokens, best: (u) => [u.busiest, 'busiest earlier day this week'], say: (n) => `${count(n)} tokens a day` },
+  cloud: { title: 'Cloud tokens a day', short: 'Cloud tokens today', now: 'used today', stops: [0, ...tokens], ticks: [0, 1e5, 1e6, 1e7, 1e8], hint: 'Counted in the above too. These may cost money.', used: (u) => u.cloud, best: (u) => [u.busiestCloud, 'busiest earlier day this week'], say: (n) => n ? `${count(n)} at clouds a day` : 'never a cloud' },
   atOnce: { title: 'Requests at once', short: 'Running now', now: 'running now', stops: [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64], ticks: [1, 2, 4, 8, 16, 32], hint: 'How many may run at the same time.', used: (u) => u.now, best: (u) => [u.peak, 'most so far'], say: (n) => `${n} at once` },
   perMinute: { title: 'Requests a minute', short: 'This minute', now: 'in the last minute', stops: [1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300, 400, 600, 1000], ticks: [1, 4, 10, 40, 100, 400], hint: 'How many may start in any 60 seconds.', used: (u) => u.minute, best: (u) => [u.peakMinute, 'most so far'], say: (n) => `${n.toLocaleString()} a minute` },
 }
@@ -79,7 +79,7 @@ function place(stops, n) {
 }
 
 /** A number as people write it: 500000, 500K, 1.5M. */
-function amount(text) {
+export function amount(text) {
   const m = text.trim().replaceAll(/[ ,_]/g, '').match(/^(\d+(?:\.\d+)?)([kmb]?)$/i)
   return m ? Math.round(m[1] * { '': 1, k: 1e3, m: 1e6, b: 1e9 }[m[2].toLowerCase()]) : NaN
 }

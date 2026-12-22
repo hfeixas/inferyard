@@ -29,6 +29,7 @@ type Gateway struct {
 	gate    *gate
 	health  *health
 	scales  *scales
+	paths   paths
 	events  *events
 	doors   *doors
 	log     *slog.Logger
@@ -55,7 +56,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit = gate.full
@@ -111,7 +112,7 @@ func (g *Gateway) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
 		names, auto := g.names()
-		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": names, "auto": g.autos(), "autoUse": auto})
+		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": names, "auto": g.autos(), "autoUse": auto, "autoNow": g.paths.of(Auto)})
 	}))
 	mux.HandleFunc("GET /api/usage", g.usage)
 	mux.HandleFunc("GET /api/requests", g.requests)
@@ -487,8 +488,13 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 	aliases, seen := g.store.Aliases(), map[string]map[string]bool{"names": {}, "tools": {}, "models": {}}
 	found, failed := []Record{}, 0
 	is := func(k, v string) bool { return q.Get(k) == "" || q.Get(k) == v }
-	g.ledger.back(time.Now().Add(-time.Duration(number(q, "hours", 1, 24))*time.Hour), func(x *Record) {
-		if only != "" && x.Key != only {
+	since, until := time.Now().Add(-time.Duration(number(q, "hours", 1, 24))*time.Hour), time.Now().Add(time.Hour)
+	if q.Get("day") == "yesterday" {
+		y, m, d := time.Now().Date()
+		since, until = time.Date(y, m, d-1, 0, 0, 0, 0, time.Local), time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	}
+	g.ledger.back(since, func(x *Record) {
+		if (only != "" && x.Key != only) || !x.At.Before(until) {
 			return
 		}
 		name := x.Asked
@@ -507,7 +513,10 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		found = append(found, *x)
 	})
 	slices.SortStableFunc(found, func(a, b Record) int { return b.At.Compare(a.At) })
-	if q.Get("sort") == "slow" {
+	switch q.Get("sort") {
+	case "slow":
+		slices.SortStableFunc(found, func(a, b Record) int { return b.Ms - a.Ms })
+	case "first": // by how long each took to begin
 		slices.SortStableFunc(found, func(a, b Record) int { return b.waited() - a.waited() })
 	}
 	for k, all := range seen {

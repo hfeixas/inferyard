@@ -1,7 +1,7 @@
 // Machines: what each one runs, how to add one, and how to cut one off.
 import { $, api, code, dialog, engine, h, icon, listed, offered, page, pane, plural, sheet, state, status, sure, toast, ago } from './ui.js'
 import { held, limitButton, rowOf } from './limits.js'
-import { share } from './models.js'
+import { how, share } from './models.js'
 
 const download = 'mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard'
 
@@ -31,10 +31,10 @@ const behind = (m, s) => s.front && m.servers.some((x) => x.port === s.front)
 /** One server, and whether it is used. */
 function server(m, s) {
   const ports = m.servers.filter((x) => x.front === s.port).map((x) => x.port + (x.models.length === 1 && s.models.length === 1 && x.models[0].id !== s.models[0].id ? ` (as ${x.models[0].id})` : ''))
-  const why = ports.length ? `Also reached through port${ports.length === 1 ? '' : 's'} ${listed(ports, 6)}.` : s.front ? `Only passes requests on to port ${s.front}, which is in use.` : s.why || (s.cloud ? 'A way to a cloud, where requests may cost money.' : '')
+  const why = ports.length ? `Also reached through port${ports.length === 1 ? '' : 's'} ${listed(ports, 6)}.` : s.front ? `Only passes requests on to port ${s.front}, which is in use.` : s.why || s.models[0]?.resting || (s.models.length === 1 && s.models[0].spent) || (s.cloud ? 'A way to a cloud, where requests may cost money.' : '')
   const idle = !s.shared && !s.front && s.state !== 'failing' && s.state !== 'needs-key'
   return h('li', { 'data-key': s.place }, h('div', h('b', what(s)), h('span.small.soft', `${engine(s)}, port ${s.port}`), why && h('p.small.soft', why)),
-    h('.acts', idle ? null : offered(m, s) || s.state === 'failing' || s.state === 'needs-key' || (s.shared && s.state === 'loading') ? status(s.state) : status('off'),
+    h('.acts', idle ? null : offered(m, s) || s.state === 'failing' || s.state === 'needs-key' || (s.shared && s.state === 'loading') ? status(s.models.length === 1 ? how({ s, x: s.models[0] }) : s.state) : status('off'),
       idle ? h('button', { onclick: () => share(s.place, true), 'aria-label': `Use ${what(s)}` }, 'Use') : s.shared && offered(m, s) && h('button.plain', { onclick: () => share(s.place, false), 'aria-label': `Stop using ${what(s)}` }, 'Stop using')))
 }
 

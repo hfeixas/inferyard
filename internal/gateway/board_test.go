@@ -388,29 +388,63 @@ func TestHowNamesAreDoing(t *testing.T) {
 		}
 	}
 
-	done := make(chan bool)
+	done, waited := make(chan bool), make(chan bool)
 	go func() {
 		y.post("/v1/chat/completions", `{"model":"big","messages":[{"role":"user","content":"wait"}]}`)
 		close(done)
 	}()
-	for i := 0; ; i++ {
-		if n, _ := y.g.names(); n[0].State == nameFull {
-			break
-		} else if i > 200 {
-			t.Fatal("it never got full")
-		}
-		time.Sleep(10 * time.Millisecond)
+	within(t, 2*time.Second, "its only place is taken", func() bool { n, _ := y.g.names(); return n[0].Next == "small" })
+	is("full", "work", nameReady, "big", "small", "")
+	if n, _ := y.g.names(); n[1].State != nameReady {
+		t.Errorf("with one running and none waiting it is said to be %q", n[1].State)
 	}
-	is("full", "work", nameFull, "big", "small", "")
-	if n, _ := y.g.names(); n[1].State != nameFull || n[1].Next != "" {
-		t.Errorf("a name that waits is said to be %q, going on to %q", n[1].State, n[1].Next)
+	go func() {
+		y.post("/v1/chat/completions", `{"model":"patient","messages":[{"role":"user","content":"wait"}]}`)
+		close(waited)
+	}()
+	within(t, 2*time.Second, "one waits", func() bool { n, _ := y.g.names(); return n[1].State == nameFull })
+	n, _ := y.g.names()
+	big := "first:" + strconv.Itoa(portOf(y, "first")) + " big"
+	if n[1].Next != "" || n[1].Now[big] != 1 || len(n[0].Now) != 0 {
+		t.Errorf("a name that waits goes on to %q, and its requests are at %v; the other's at %v", n[1].Next, n[1].Now, n[0].Now)
 	}
 	close(hold)
 	<-done
+	<-waited
+	within(t, 2*time.Second, "nothing is on its way any more", func() bool { n, _ := y.g.names(); return len(n[1].Now) == 0 })
 
 	y.rule(machineScope("first"), Limits{Tokens: 1})
 	is("used up", "work", nameFallback, "small", "", "big on first has used its tokens for today.")
 	is("used up", "only", nameSpent, "", "", "big on first has used its tokens for today.")
+}
+
+func portOf(y *yard, machine string) int {
+	for _, b := range y.g.fleet.backends() {
+		if b.machine == machine {
+			return b.port
+		}
+	}
+	return 0
+}
+
+// A name goes back to what it used before with one choice, and its fallbacks are its owner's.
+func TestWhatANameUsedBefore(t *testing.T) {
+	y := newYard(t)
+	set := func(targets ...string) Alias {
+		t.Helper()
+		if err := y.g.store.SetAlias(Alias{Name: "coding", Targets: targets, Before: "made up"}); err != nil {
+			t.Fatal(err)
+		}
+		return y.g.store.Aliases()[0]
+	}
+	for _, c := range []struct {
+		targets []string
+		before  string
+	}{{[]string{"a", "b"}, ""}, {[]string{"c", "b"}, "a"}, {[]string{"C", "b", "d"}, "a"}, {[]string{"a", "b"}, "C"}} {
+		if a := set(c.targets...); a.Before != c.before || !slices.Equal(a.Targets, c.targets) {
+			t.Errorf("%v: before is %q, want %q", c.targets, a.Before, c.before)
+		}
+	}
 }
 
 func TestFindingRequests(t *testing.T) {
@@ -425,7 +459,7 @@ func TestFindingRequests(t *testing.T) {
 		case i == 3:
 			r.Status, r.Error = 499, "The client left." // changed its mind: not a failure
 		case i == 4:
-			r.Asked, r.FirstMs = "big", 90000
+			r.Asked, r.FirstMs, r.Ms = "big", 90000, 95000
 		}
 		y.g.ledger.keep(r)
 	}
@@ -446,8 +480,18 @@ func TestFindingRequests(t *testing.T) {
 	if a := ask("failed=1"); a.Total != 3 || a.Requests[0].Error != "It said nothing." || len(a.Tools) != 2 {
 		t.Errorf("%+v", a)
 	}
-	if a := ask("sort=slow&limit=2"); a.Requests[0].FirstMs != 90000 || a.Requests[1].FirstMs != 399 {
+	if a := ask("sort=first&limit=2"); a.Requests[0].FirstMs != 90000 || a.Requests[1].FirstMs != 399 {
 		t.Errorf("%+v", a.Requests)
+	}
+	if a := ask("sort=slow&limit=2"); a.Requests[0].Ms != 95000 || a.Requests[1].Ms != 500 {
+		t.Errorf("%+v", a.Requests)
+	}
+	year, month, day := now.Date()
+	midnight := time.Date(year, month, day, 0, 0, 0, 0, time.Local)
+	for _, r := range ask("day=yesterday&limit=200").Requests {
+		if !r.At.Before(midnight) || r.At.Before(midnight.AddDate(0, 0, -1)) {
+			t.Errorf("%v isn't yesterday", r.At)
+		}
 	}
 	if a := ask("name=claude-*&tool=Codex&from=290"); a.Total != 296 || len(a.Requests) != 6 {
 		t.Errorf("%d in all, %d sent", a.Total, len(a.Requests))

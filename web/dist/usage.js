@@ -17,10 +17,10 @@ export function usage() {
   return h('div', head,
     h('section.panel', { 'aria-label': 'In all' }, h('dl.figures', [['Requests', count(u.requests), sum('failed') ? h('a.failing', { href: `#/requests?failed=1&hours=${state.hours}` }, `${count(sum('failed'))} failed`) : 'None failed'], ['Tokens read', count(input), input ? `${Math.round(cached / input * 100)}% came from a cache` : ''], ['Tokens written', count(sum('out')), '']].map(([t, n, more]) => h('div', h('dt', t), h('dd', n, more && h('small', more)))))),
     u.series && h('section.panel', { 'aria-label': 'Over time' }, h('.title', h('h2', 'Tokens over time'), legend.cloneNode(true)), chart(u.series)),
-    h('section.panel', { 'aria-label': 'By model' }, h('.title', h('h2', 'By model'), legend), table(['Model', '#Requests', '#Read', '#Cached', '#Written', '#First token', '#Writes at'], u.models.map((m) => [
+    h('section.panel', { 'aria-label': 'By model' }, h('.title', h('h2', 'By model'), legend), table(['Model', '#Requests', '#Read', '#Cached', '#Uncached', '#Written', '#First token', '#Writes at'], u.models.map((m) => [
       h('div', h('b', m.name), h('.mix', { 'aria-hidden': 'true' }, h('i.kept', { style: { width: m.cached / most * 100 + '%' } }), h('i', { style: { width: (m.in - m.cached + m.out) / most * 100 + '%' } }))),
-      count(m.requests), count(m.in), count(m.cached), count(m.out), m.firstMs ? span(m.firstMs) : '–', m.write ? rate(m.write) : '–']))),
-    groups.length > 0 && h('.duo', groups.map(([title, k]) => h('section.panel', { 'aria-label': title }, h('.title', h('h2', title)), table([capital(title.slice(3)), '#Requests', '#Failed', '#Read', '#Written'], u[k].slice(0, 12).map((r) => [h('b', r.name), count(r.requests), count(r.failed), count(r.in), count(r.out)]))))))
+      count(m.requests), count(m.in), count(m.cached), count(m.in - m.cached), count(m.out), m.firstMs ? span(m.firstMs) : '–', m.write ? rate(m.write) : '–']))),
+    groups.length > 0 && h('.duo', groups.map(([title, k]) => h('section.panel', { 'aria-label': title }, h('.title', h('h2', title)), table([capital(title.slice(3)), '#Requests', '#Failed', '#Read', '#Uncached', '#Written'], u[k].slice(0, 12).map((r) => [h('b', r.name), count(r.requests), count(r.failed), count(r.in), count(r.in - r.cached), count(r.out)]))))))
 }
 
 // Over time --------------------------------------------------------------------------------------------------------------

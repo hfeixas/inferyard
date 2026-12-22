@@ -8,7 +8,7 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/models-dark.png">
-  <img src="docs/models-light.png" alt="The Models page: one line for each name, such as coding and fast, with the model behind it, its machine, how it is doing, its speed and the tools that use it">
+  <img src="docs/models-light.png" alt="The Models page: names such as coding and fast on the left, the models running on each machine on the right, and a line from each name to the model that answers it, with a dotted one to its fallback">
 </picture>
 
 *A demo with pretend machines and figures: `go run ./dev/demo`.*
@@ -19,9 +19,12 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
-- **Keeps your names steady.** Click the model beside `coding`, click another, and every tool uses it from the next request.
-  Or press Cmd K (Ctrl K) and type `coding qwen`. The old one stays as the fallback, and one click takes it all back. When
-  two machines run the same model under different names, it offers to put both behind yours.
+- **Shows the way each request takes.** A line runs from each name to the model that answers it now, and a dotted one to its
+  fallbacks. Dots move along it while requests run.
+- **Keeps your names steady.** Click the model behind `coding`, click another, and every tool uses it from the next request.
+  Or drag the end of its line to another model, or press Cmd K (Ctrl K) and type `coding qwen`. Its fallbacks stay as they
+  were, and one click takes it back. When two machines run the same model under different names, it offers to put both
+  behind yours.
 - **Says what is wrong.** Each name shows whether its model is ready, full, down, or replaced by a fallback, and why. A
   model that has just started is offered at the top. Every failed request can be found, with its reason.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
@@ -200,9 +203,13 @@ over, judged by the length of the prompt and the longest answer it asks for. Cou
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Text to speech, and speech to text. Sound is passed on as it is made |
 | `POST /v1/images/generations`, `/v1/images/edits` | Pictures |
 | `GET /v1/models` | The names and models there are |
+| `POST /api/chat`, `/api/generate`, `/api/embed`, `GET /api/tags` and the rest | Ollama's own API, for tools that speak nothing else. Any model can answer, on any engine |
 
 Names, fallbacks, limits and the request log work the same for all of them. A name such as `whisper-1` can point at your own
 model, so a tool with that name built in needs no change.
+
+A tool made for Ollama often has no field for a key. Give it `http://GATEWAY/key/KEY` as Ollama's address: the key goes in
+front of the path, and opens only the addresses above. Pulling and deleting models is refused.
 
 ## Asking for a model
 

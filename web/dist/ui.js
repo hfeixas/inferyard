@@ -1,7 +1,7 @@
 // What every page is made of. No framework and no build step: these files are what runs.
 export const $ = (id) => document.getElementById(id)
 export const dialog = $('dialog')
-export const state = { machines: null, every: [], aliases: [], auto: [], autoUse: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+export const state = { machines: null, every: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
 
@@ -49,8 +49,8 @@ export function settle(old, fresh) {
     let now = have[at]
     const same = key(want) && kept.get(key(want))
     if (same && same !== now) { old.insertBefore(same, now || null); have.splice(have.indexOf(same), 1); have.splice(at, 0, same); now = same }
-    if (now) settle(now, want)
-    else old.append(want)
+    if (now && key(now) === key(want)) settle(now, want)
+    else { old.insertBefore(want, now || null); have.splice(at, 0, want) } // something new: what was there moves along
     at++
   }
   for (const n of have.slice(at)) n.remove()
@@ -83,7 +83,7 @@ export async function copy(text) {
   }
   toast('Copied')
 }
-export const code = (text) => h('.code', h('pre', text), h('button', { type: 'button', onclick: () => copy(text) }, 'Copy'))
+export const code = (text, act = () => copy(text), word = 'Copy') => h('.code', h('pre', text), h('button', { type: 'button', onclick: act }, word))
 
 // Numbers and words ------------------------------------------------------------------------------------------------------
 
@@ -100,7 +100,7 @@ export const engine = (s) => s.name + (s.version ? ' ' + s.version : '')
 const marks = {
   ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 1.5a5.5 5.5 0 1 0 .01 0M7 4.2v3l2 1.2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', spent: 'M7 3v5M7 11v0', fallback: 'M3 4v3a3 3 0 0 0 3 3h5M8.5 7.5 11 10l-2.5 2.5', full: 'M4 3v8M7 3v8M10 3v8', down: 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
 }
-const words = { ready: 'Ready', busy: 'Full', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', fallback: 'On fallback', full: 'Full', down: 'Down', off: 'Not in use', away: 'Offline' }
+const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', fallback: 'On fallback', full: 'Full', down: 'Down', off: 'Not in use', away: 'Offline' }
 export function status(kind, word = words[kind]) {
   const s = h('span.state.' + kind)
   s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
@@ -113,19 +113,24 @@ export const meter = (used, most) => h('span.meter' + (used >= most ? '.spent' :
 
 // Side panels and questions ----------------------------------------------------------------------------------------------
 
-let drawn = null
+let drawn = null, guard = null
+/** Closes the panel, unless it holds something that would be lost: then it says so first. */
+export const shut = () => { if (!guard?.()) dialog.close() }
 /** Opens a panel at the side. A live one is drawn again whenever the page is. */
-export function sheet(draw, { live = false, wide = false } = {}) {
+export function sheet(draw, { live = false, wide = false, keep = null } = {}) {
+  guard = keep
   dialog.className = 'sheet' + (wide ? ' wide' : '')
   dialog.replaceChildren(draw())
   drawn = live ? () => settle(dialog.firstChild, draw()) : null
   if (!dialog.open) dialog.showModal()
 }
 export const redraw = () => { if (drawn && dialog.open) drawn() }
-dialog.addEventListener('close', () => { drawn = null; dialog.removeAttribute('style') })
+dialog.addEventListener('close', () => { drawn = guard = null; dialog.removeAttribute('style') })
+dialog.addEventListener('cancel', (e) => { if (guard?.()) e.preventDefault() })
 
 /** Opens a small list under a button, or in the middle of the page. */
 export function drop(from, content, draw) {
+  guard = null
   dialog.className = 'menu'
   dialog.replaceChildren(content)
   drawn = draw
@@ -137,16 +142,16 @@ export function drop(from, content, draw) {
   }
   dialog.showModal()
 }
-dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close() }) // beside it
+dialog.addEventListener('click', (e) => { if (e.target === dialog) shut() }) // beside it
 
 /** A panel's parts: what it is, what is in it, and its buttons. With save it is a form. */
 export const pane = ({ title, sub, body, foot, save, flush }) => h((save ? 'form' : 'div') + '.pane', save ? { novalidate: true, onsubmit: (e) => { e.preventDefault(); save() } } : {},
-  h('header', h('div', h('h2', { id: 'says' }, title), sub && h('p', sub)), h('button.plain.only', { type: 'button', 'aria-label': 'Close', onclick: () => dialog.close() }, icon('close'))),
+  h('header', h('div', h('h2', { id: 'says' }, title), sub && h('p', sub)), h('button.plain.only', { type: 'button', 'aria-label': 'Close', onclick: shut }, icon('close'))),
   h('.body' + (flush ? '.flush' : ''), body), foot && h('footer', foot))
 
 /** Asks before something that can't be taken back. */
 export function sure(title, text, yes, act, no) {
-  drawn = null
+  drawn = guard = null
   dialog.className = 'ask'
   dialog.replaceChildren(h('form.stack', { method: 'dialog' }, h('h2', { id: 'says' }, title), [text].flat().map((t, i) => h('p' + (i ? '.soft' : ''), t)),
     h('.buttons', h('button.main', { type: 'button', onclick: act }, yes), h('button', no))))

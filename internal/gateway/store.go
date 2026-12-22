@@ -28,6 +28,8 @@ type Alias struct {
 	Targets []string `json:"targets"`
 	// Spill sends a request to the next target when every slot of the first is taken, rather than wait.
 	Spill bool `json:"spill,omitempty"`
+	// Before is the model that was first before the one that is now, to go back to.
+	Before string `json:"before,omitempty"`
 }
 
 // Key lets a client in. Only its hash is kept.
@@ -370,7 +372,13 @@ func (st *Store) SetAlias(a Alias) error {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	a.Before = ""
 	if i := slices.IndexFunc(st.s.Aliases, func(x Alias) bool { return x.Name == a.Name }); i >= 0 {
+		if was := st.s.Aliases[i]; strings.EqualFold(was.Targets[0], a.Targets[0]) {
+			a.Before = was.Before
+		} else {
+			a.Before = was.Targets[0]
+		}
 		st.s.Aliases[i] = a
 	} else {
 		st.s.Aliases = append(st.s.Aliases, a)

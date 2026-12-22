@@ -176,9 +176,12 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			body = translate.OwnIDs(body)
 		}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
-		if alias != "" {
+		if x.path = alias; alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
+		} else if g.goesByAuto(name, "") {
+			x.path = Auto
 		}
+		defer x.at("")
 		rec.Path = append(rec.Path, without...)
 		if key := x.run(order); key != "" {
 			g.fleet.settle(conversation, key)
@@ -284,8 +287,10 @@ type exchange struct {
 	stream    bool
 	rec       *Record
 	started   time.Time
-	committed bool // the client has been told 200
-	broken    bool // it has half an answer that can't say so itself
+	committed bool   // the client has been told 200
+	where     string // the model it is at, for the page
+	path      string // the name it came by, or auto
+	broken    bool   // it has half an answer that can't say so itself
 
 	pass    *hold       // its place among what its key has running
 	needs   func() need // what it asks of a model
@@ -473,7 +478,7 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 		a.patience = max(a.patience, mediaPatience)
 	}
 	ctx, cancel := context.WithCancel(x.r.Context())
-	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, x.path(a)), bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://machine/s/%d%s", b.port, x.address(a)), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if jobs[x.api].form {
 		req.Header.Set("Content-Type", x.r.Header.Get("Content-Type"))
@@ -697,7 +702,17 @@ func (x *exchange) step(a *attempt, what string) {
 func (x *exchange) about(a *attempt) {
 	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = a.b.model.ID, a.b.name, a.b.place, a.b.full()
 	x.atCloud = a.b.cloud()
+	x.at(a.b.key())
 	x.rec.Tries, x.rec.Before = a.nth, int(a.began.Sub(x.started).Milliseconds())
+}
+
+// at says which model a request is at now. An empty one is that it is over.
+func (x *exchange) at(key string) {
+	if x.path == "" || x.where == key {
+		return
+	}
+	x.g.paths.move(x.path, x.where, key)
+	x.where = key
 }
 
 // answer passes an answer on, and returns the model and place it came from, if all of it came.

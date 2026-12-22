@@ -2,8 +2,9 @@
 import { $, api, code, copy, dialog, h, icon, page, redraw, settle, state, sure, toast } from './ui.js'
 import { limits } from './limits.js'
 import { machines } from './machines.js'
+import { lines } from './map.js'
 import { models, palette } from './models.js'
-import { readProblems, readRequests, requests } from './requests.js'
+import { newer, readProblems, requests } from './requests.js'
 import { tools } from './tools.js'
 import { readUsage, usage } from './usage.js'
 
@@ -19,6 +20,7 @@ page.render = () => {
   const fresh = pages[route()]()
   fresh.dataset.key = 'page-' + route()
   main.firstChild ? settle(main.firstChild, fresh) : main.append(fresh)
+  lines()
   redraw()
   const top = arrived && main.querySelector('h1')
   if (top) { arrived = false; top.tabIndex = -1; top.focus() } // so that a screen reader says where we are
@@ -31,8 +33,8 @@ page.load = async () => {
     if (!state.every.length) state.every = ((await (await fetch('/v1/models')).json()).data || []).map((m) => m.id)
   } else state.every = []
   // Drawn again only when something a person can see has changed.
-  const now = JSON.stringify([f.aliases, f.auto, f.autoUse, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
-  Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, board: { ...board, each: board.each || {} } })
+  const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
+  Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, autoNow: f.autoNow, board: { ...board, each: board.each || {} } })
   if (now !== last) { last = now; if (route() !== 'usage') page.render() }
 }
 
@@ -83,11 +85,12 @@ function start() {
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
-      clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') readRequests(); if (r.error) readProblems() }, 300) })
+      clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') newer(); if (r.error) readProblems() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting…' }
   }).catch(() => {})
 }
 setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) page.load().catch(() => {}) }, 2000)
+addEventListener('resize', lines)
 addEventListener('hashchange', () => {
   if (location.hash.startsWith('#/open/')) return location.reload()
   if (dialog.open) dialog.close()

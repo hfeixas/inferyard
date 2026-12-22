@@ -143,6 +143,11 @@ func (b backend) full() bool {
 	return b.limit != nil || b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
 }
 
+// queued says that requests wait there for a place.
+func (b backend) queued() bool {
+	return b.limit != nil || b.server.Load != nil && (b.server.Load.Waiting > 0 || b.server.Load.Slots > 0 && b.busy > b.server.Load.Slots)
+}
+
 // pressure compares how loaded two servers are: the share of its slots in use.
 func (b backend) pressure() float64 {
 	slots := 4 // when it doesn't say

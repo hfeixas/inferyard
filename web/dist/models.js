@@ -1,8 +1,9 @@
-// Models: each name your tools ask for with the model behind it, and what is running.
-import { answers, anyAuto, ago, api, count, dialog, engine, h, icon, isAuto, listed, live, offered, page, pane, plural, rate, sheet, state, status, toast } from './ui.js'
+// Models: each name your tools ask for, what is running, and the way from one to the other.
+import { answers, anyAuto, ago, api, count, dialog, engine, h, icon, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, toast } from './ui.js'
 import { held, limit, rowOf } from './limits.js'
 import { welcome } from './machines.js'
-import { chooser, menu } from './menu.js'
+import { colour, light, pull } from './map.js'
+import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
 
 const runs = (t) => isAuto(t) ? anyAuto() : answers(t).length > 0
@@ -13,113 +14,113 @@ const byName = () => state.aliases.toSorted((a, b) => a.name.localeCompare(b.nam
 
 export function models() {
   if (!state.machines.length) return welcome()
-  return h('div.home', h('.head', h('h1', 'Models'), h('.buttons', h('button', { onclick: palette }, icon('find'), 'Switch a model', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
-    news(), names(), running(), problems())
+  const look = (e) => light(e.currentTarget)
+  return h('div.home', h('.head', h('.titled', h('h1', 'Models'), trouble()), h('.buttons', h('button', { onclick: palette }, icon('find'), 'Switch a model', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
+    news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look }, names(), running()), problems())
 }
 
 // Switching --------------------------------------------------------------------------------------------------------------
 
 const plain = (a) => ({ name: a.name, targets: a.targets, spill: a.spill })
 
-/** Puts a model first behind a name. The one it replaces stays, as the next choice. */
-async function use(name, id) {
-  const was = plain(state.aliases.find((a) => a.name === name))
-  if (same(was.targets[0], id)) return toast(`${name} uses ${id} already`)
-  const targets = [id, ...was.targets.filter((t) => !same(t, id))].slice(0, Math.max(3, was.targets.length))
+/** What a name's models are with another one first. The fallbacks stay as they are; one of them changes places with the first. */
+const first = (a, id) => { const i = a.targets.findIndex((t) => same(t, id)); return i < 0 ? [id, ...a.targets.slice(1)] : a.targets.map((t, n) => n === 0 ? id : n === i ? a.targets[0] : t) }
+
+/** Puts a model first behind one name or more, in one step that one click takes back. */
+async function use(id, ...names) {
+  const was = state.aliases.filter((a) => names.includes(a.name) && !same(a.targets[0], id)).map(plain)
+  if (!was.length) return toast(`${listed(names)} use${names.length === 1 ? 's' : ''} ${id} already`)
   try {
-    await api('PUT', '/aliases', { ...was, targets }); await page.load()
-    const on = isAuto(id) ? '' : [...new Set(answers(id).map((l) => l.m.name))]
-    toast(`${name} now uses ${id}${isAuto(id) ? '' : on.length ? ' on ' + listed(on) : ', which isn’t running yet'}`, () => api('PUT', '/aliases', was))
+    for (const a of was) await api('PUT', '/aliases', { ...a, targets: first(a, id) })
+    await page.load()
+    const on = isAuto(id) ? '' : [...new Set(answers(id).map((l) => l.m.name))], cloud = state.every.includes(id)
+    toast(`${listed(was.map((a) => a.name))} now use${was.length === 1 ? 's' : ''} ${id}${isAuto(id) || (cloud && !on.length) ? '' : on.length ? ' on ' + listed(on) : ', which isn’t running yet'}`, async () => { for (const a of was) await api('PUT', '/aliases', a) })
   } catch (e) { toast(e.message) }
 }
 
 const load = (s) => s.load?.slots ? [Math.max(s.load.running, Math.min(s.ours, s.load.slots)), s.load.slots] : null
-const how = ({ s, x }) => x.resting ? 'resting' : x.spent ? 'spent' : s.state
+/** How a model is doing. All its places taken is busy; with others waiting for one it is full. */
+export const how = ({ s, x }) => x.resting ? 'resting' : x.spent ? 'spent' : s.state === 'busy' && s.load?.waiting > 0 ? 'full' : s.state
+const order = ['Used before', 'Running now', 'Loads when asked for']
 const fresh = (x) => x.since && Date.now() - new Date(x.since) < 36e5
 
-/** Every model to choose from: what runs first, the newest on top. a is the name it is for, if there is one yet. */
+/** Every model to choose from: the one used before, then what runs, the newest on top. a is the name it is for, if there is one yet. */
 function choices(act, a, taken = a ? [a.targets[0]] : []) {
+  const chosen = (id) => taken.some((t) => same(t, id)), away = a?.choice > 0 && a.model
+  const mark = (id) => away && same(id, a.model) ? h('span.state.ready', icon('check'), 'Answering now') : chosen(id) && h('span.state.off', icon('check'), away ? 'Your choice' : 'In use')
+  const before = a?.before && !same(a.before, a.targets[0]) ? a.before : ''
   const by = new Map(), was = a?.model && answers(a.model)[0]?.x.context
   for (const l of live()) if (l.x.kind === 'chat' && !l.s.cloud) { const k = l.x.id.toLowerCase(); by.has(k) ? by.get(k).push(l) : by.set(k, [l]) }
   const here = [...by.values()].map((all) => {
-    const { x, s } = all[0], speed = Math.max(0, ...all.map((l) => l.x.speed.write || 0)), busy = all.map((l) => load(l.s)).filter(Boolean), mine = taken.some((t) => same(t, x.id)), well = all.find((l) => how(l) === 'ready') || all[0]
-    return { group: x.loaded ? 'Running now' : 'Loads when asked for', id: x.id, text: x.id, find: all.map((l) => l.m.name).join(' '), since: x.since || '', act: () => act(x.id),
+    const { x, s } = all[0], speed = Math.max(0, ...all.map((l) => l.x.speed.write || 0)), busy = all.map((l) => load(l.s)).filter(Boolean), well = all.find((l) => ['ready', 'busy'].includes(how(l))) || all[0], out = ['resting', 'spent'].includes(how(well))
+    return { group: same(x.id, before) ? 'Used before' : x.loaded ? 'Running now' : 'Loads when asked for', still: chosen(x.id) || out, id: x.id, text: x.id, find: all.map((l) => l.m.name).join(' '), since: x.since || '', act: () => act(x.id),
       note: [listed([...new Set(all.map((l) => l.m.name))]), speed > 0 && ', ' + rate(speed), x.context && [', ', was && x.context < was ? h('span.busy', `${room(x.context)} context, was ${room(was)}`) : `${room(x.context)} context`]],
-      end: mine ? h('span.state.off', icon('check'), 'In use') : x.loaded && [fresh(x) && h('span.new', 'New'), busy.length && how(well) !== 'resting' && how(well) !== 'spent' ? h('span.small.soft', `${busy.reduce((n, b) => n + b[1] - b[0], 0)} of ${busy.reduce((n, b) => n + b[1], 0)} free`) : status(how(well))] }
-  }).sort((p, q) => p.group === q.group ? q.since.localeCompare(p.since) || p.text.localeCompare(q.text) : p.group === 'Running now' ? -1 : 1)
-  const gone = (a?.targets || []).filter((t) => !runs(t) && !state.every.includes(t)).map((t) => ({ group: 'Not running', id: t, text: t, act: () => act(t), end: taken.some((x) => same(x, t)) && h('span.state.off', icon('check'), 'Chosen') }))
-  return [...here, ...(anyAuto() ? [{ group: 'Automatic', id: 'auto', text: 'auto', note: 'Picks a model for each request', act: () => act('auto') }] : []), ...gone,
+      end: [out && status(how(well)), mark(x.id) || (!out && x.loaded && [fresh(x) && h('span.new', 'New'), busy.length ? h('span.small.soft', `${busy.reduce((n, b) => n + b[1] - b[0], 0)} of ${busy.reduce((n, b) => n + b[1], 0)} free`) : status(how(well))])] }
+  }).sort((p, q) => order.indexOf(p.group) - order.indexOf(q.group) || q.since.localeCompare(p.since) || p.text.localeCompare(q.text))
+  const gone = [...new Set([before, ...(a?.targets || [])])].filter((t) => t && !runs(t) && !state.every.includes(t)).map((t) => ({ group: same(t, before) ? 'Used before' : 'Not running', still: true, id: t, text: t, note: same(t, before) && 'Not running', act: () => act(t), end: mark(t) }))
+  return [...gone.filter((x) => x.group === order[0]), ...here, ...(anyAuto() ? [{ group: 'Automatic', id: 'auto', text: 'auto', note: 'Picks a model for each request', still: chosen('auto'), act: () => act('auto'), end: mark('auto') }] : []), ...gone.filter((x) => x.group !== order[0]),
     ...state.every.filter((id) => !by.has(id.toLowerCase()) && !state.aliases.some((x) => x.name === id) && !isAuto(id)).map((id) => ({ group: 'Cloud, may cost money', id: 'cloud ' + id, text: id, quiet: true, act: () => act(id) }))]
 }
 const anyway = (act) => (typed) => ({ group: 'Not running', id: 'anyway', text: `Use “${typed}” anyway`, note: 'No model by this name is running now', act: () => act(typed) })
 
-const swap = (from, a) => { const act = (id) => use(a.name, id); menu(from, `Switch ${a.name} to`, { placeholder: 'Find a model', items: () => choices(act, a), other: anyway(act) }) }
+const swap = (from, a) => { const act = (id) => use(id, a.name); menu(from, `Switch ${a.name} to`, { placeholder: 'Find a model', items: () => choices(act, a), other: anyway(act) }) }
 
-/** Which name a model is for: the other way round. */
-const useFor = (from, id) => menu(from, `Use ${id} for`, { placeholder: 'Find a name', items: () => [...byName().map((a) => ({ id: a.name, text: a.name, note: same(a.targets[0], id) ? '' : `now ${a.targets[0]}`, act: () => use(a.name, id), end: same(a.targets[0], id) && h('span.state.off', icon('check'), 'In use') })),
-  { group: 'Something else', id: '+', text: 'A new name', act: () => edit(null, id) }] })
+/** Which names a model is for: the other way round, and several at once. */
+const useFor = (from, id, then) => several(from, `Use ${id} for`, { items: byName().map((a) => ({ id: a.name, note: same(a.targets[0], id) ? '' : `now ${a.targets[0]}`, has: same(a.targets[0], id) })),
+  word: (n) => n > 1 ? `Switch ${n} names` : 'Switch', act: async (names) => { await use(id, ...names); then?.() }, more: ['A new name', () => edit(null, id)] })
 
 /** Everything by typing: "cod qwen" is coding to Qwen. */
 export function palette() {
   if (dialog.open || !state.machines?.length) return
   const go = (hash) => () => { location.hash = hash }
-  const row = (a) => document.querySelector(`[data-key="${CSS.escape('name ' + a.name)}"] .swap`)
   menu(null, 'Switch a model, or go to a page', { placeholder: 'Type a name and a model, such as coding qwen', items: (typed) => [
-    ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(row(a), a) })),
-    ...(typed ? byName().flatMap((a) => choices((id) => use(a.name, id), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null }))) : []),
+    ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
+    ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
     ...[['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Tools', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
 
 // What needs a look ------------------------------------------------------------------------------------------------------
 
+const button = (a) => document.querySelector(`[data-key="${CSS.escape('name ' + a.name)}"] .swap`)
+/** Beside the heading, so that nothing on the page moves when a name goes down. */
+function trouble() {
+  const out = byName().filter((a) => a.state === 'down' || a.state === 'spent')
+  return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(out.every((a) => a.state === 'spent') ? 'spent' : 'down', out.length > 2 ? `${out.length} names are down` : listed(out.map((a) => a.name)) + (out.length > 1 ? ' are' : ' is') + (out.every((a) => a.state === 'spent') ? ' stopped until midnight' : ' down'))))
+}
+
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'))
 function news() {
-  const out = byName().filter((a) => a.state === 'down' || a.state === 'spent'), rows = []
-  if (out.length > 2) rows.push(h('.notice.bad', { 'data-key': 'down' }, status('down', `${out.length} names are down`), h('p', listed(out.map((a) => a.name), 6) + '. ' + [...new Set(out.map((a) => a.why))].slice(0, 2).join(' '))))
-  else for (const a of out) rows.push(h('.notice.bad', { 'data-key': 'down ' + a.name }, status(a.state === 'spent' ? 'spent' : 'down', `${a.name} is ${a.state === 'spent' ? 'stopped until midnight' : 'down'}`), h('p', a.why), h('button', { onclick: (e) => swap(e.currentTarget, a) }, 'Switch model')))
+  const rows = []
   for (const { m, s, x } of live()) {
-    const id = `${s.place} ${x.id} ${x.since}`
+    const id = `${s.place} ${x.id} ${x.since}`, done = () => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-50))); page.render() }
     if (!fresh(x) || x.kind !== 'chat' || s.cloud || dismissed.has(id) || state.aliases.some((a) => a.targets.some((t) => same(t, x.id)))) continue
-    rows.push(h('.notice', { 'data-key': 'new ' + id }, h('span.new', 'New'), h('p', h('b', x.id), ` started on ${m.name} ${ago(x.since)}.`), h('button', { onclick: (e) => useFor(e.currentTarget, x.id) }, 'Use it for…'),
-      h('button.plain.only', { 'aria-label': `Dismiss ${x.id}`, onclick: () => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-50))); page.render() } }, icon('close'))))
+    rows.push(h('.notice', { 'data-key': 'new ' + id }, h('span.new', 'New'), h('p', h('b', x.id), ` started on ${m.name} ${ago(x.since)}.`), h('button', { onclick: (e) => useFor(e.currentTarget, x.id, done) }, 'Use it for…'), h('button.plain.only', { 'aria-label': `Dismiss ${x.id}`, onclick: done }, icon('close'))))
   }
-  return rows.length > 0 && h('.news', rows)
+  return rows.length > 0 && h('.news', { 'data-key': 'news' }, rows)
 }
 
-// The two tables ---------------------------------------------------------------------------------------------------------
+// The names --------------------------------------------------------------------------------------------------------------
 
-const cols = () => h('colgroup', ['name', 'which', 'on', 'how', 'speed', 'load', 'who', 'act'].map((c) => h('col.' + c)))
-const cell = (of, cls, ...kids) => h('td' + cls, { 'data-of': of }, ...kids)
-const speed = (x) => cell('Writes', '.n', x?.speed.write ? rate(x.speed.write) : h('span.dim', '–'))
-const slots = (s) => {
-  const now = s && load(s), waiting = s?.load?.waiting || 0
-  return cell('In use', '', now ? h('span.load', now[1] <= 8 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: now[1] }, (_, i) => h('i' + (i < now[0] ? '.on' : '')))), `${now[0]} of ${now[1]}`, waiting > 0 && h('small', `${waiting} waiting`)) : h('span.dim', '–'))
-}
+const names = () => h('section.names', { 'aria-label': 'Names' }, h('h2.lead', 'Names your tools ask for'),
+  h('button.name.auto', { 'data-key': 'auto', 'data-alias': 'auto', onclick: autos }, h('span', h('b', 'auto'), 'Picks a model for each request'), h('span', goes())), byName().map(name))
 
-function names() {
-  return h('section.panel', { 'aria-label': 'Names' }, h('table.home-list', cols(),
-    h('thead', h('tr', [['Name', ''], ['Model', ''], ['Machine', '.on'], ['Status', ''], ['Writes', '.n'], ['In use', ''], ['Tools, last 24 h', '.who']].map(([t, c]) => h('th' + c, { scope: 'col' }, t)), h('td'))),
-    h('tbody', byName().map(name), auto())))
-}
+const who = (u, name) => u?.tools?.length > 0 && h('span.who', h('span', { title: `Asked for by ${u.tools.join(', ')} in the last day` }, u.tools[0], u.tools.length > 1 && ` +${u.tools.length - 1}`), u.failed > 0 && [' ', h('a.failing', { href: '#/requests?failed=1&name=' + encodeURIComponent(name) }, `${count(u.failed)} failed`)])
 
+/** One name: the model you chose for it, how that is going, and the end of its line. */
 function name(a) {
-  const at = answers(a.model || '').find((l) => l.s.place === a.place), more = new Set(answers(a.model || '').map((l) => l.m.id)).size - 1, target = a.targets[Math.max(0, a.choice)]
-  const shown = isAuto(target) ? target : a.model || target, rest = a.targets.filter((_, i) => i !== Math.max(0, a.choice) && (a.choice < 0 || i > a.choice))
-  const sub = a.state === 'ready' ? (rest.length ? 'then ' + rest[0] + (rest.length > 1 ? ` +${rest.length - 1}` : '') : 'No fallback') : a.state === 'full' ? (a.next ? `New requests go to ${a.next}` : 'New requests wait their turn') : a.why
-  return h('tr', { 'data-key': 'name ' + a.name },
-    h('th', { scope: 'row' }, a.name),
-    cell('Model', '.which', h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${shown}`, onclick: (e) => swap(e.currentTarget, a) }, h('span', shown), icon('open')), h('small' + (a.state === 'fallback' ? '.busy' : a.choice < 0 ? '.failing' : ''), { title: a.state === 'ready' && rest.length > 1 ? 'then ' + listed(rest, 9) : sub }, sub)),
-    cell('Machine', '.on', a.machine ? [a.machine, more > 0 && h('small', ` and ${more} more`)] : h('span.dim', '–')),
-    cell('Status', '.how', status(a.state)), speed(at?.x), slots(at?.s), who(a, a.name),
-    cell('', '.act', h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')))
+  const own = answers(a.targets[0])[0]?.x.id || a.targets[0], rest = a.targets.slice(1), then = rest.length ? `then ${rest[0]}${rest.length > 1 ? ` +${rest.length - 1}` : ''}` : 'no fallback'
+  const says = a.choice > 0 ? [h('b', a.model), ' answers for now. ', a.why] : a.choice < 0 ? a.why : a.next ? `full, so new requests go to ${a.next}` : a.state === 'full' ? 'full, so new requests wait their turn' : then
+  return h('.name', { 'data-key': 'name ' + a.name, 'data-alias': a.name, style: { '--line': colour(a.name) } },
+    h('header', h('h3', a.name), status(a.state), h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')),
+    h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${own}`, onclick: (e) => swap(e.currentTarget, a) }, h('span', own), icon('open')),
+    h('footer', h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), who(a, a.name)),
+    h('i.plug', { title: 'Drag to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)) }))
 }
-const who = (u, name) => cell('Tools', '.who', u?.tools?.length ? h('span', { title: u.tools.join(', ') }, u.tools[0], u.tools.length > 1 && h('span.soft', ` +${u.tools.length - 1}`)) : h('span.dim', 'Not used'), u?.failed > 0 && h('a.small.failing', { href: '#/requests?failed=1' + (name ? '&name=' + encodeURIComponent(name) : '') }, `${count(u.failed)} failed`))
 
 /** Where auto sends the most common kind of work. */
-const goes = () => { const c = state.auto.find((a) => a.kind === 'code' && a.model); return c ? `Code goes to ${c.model}` : 'No model is running' }
-const auto = () => h('tr.auto', { 'data-key': 'auto' }, h('th', { scope: 'row' }, 'auto'),
-  cell('Model', '.which', h('button.swap', { onclick: autos, title: 'Choose what auto uses' }, h('span', 'Picks one for each request'), icon('open')), h('small', { title: goes() }, goes())),
-  cell('Machine', '.on', h('span.dim', '–')), cell('Status', '.how', status(anyAuto() ? 'ready' : 'down')), speed(), slots(), who(state.autoUse), cell('', '.act'))
+const goes = () => { const c = state.auto.find((a) => a.kind === 'code' && a.model); return c ? `Code goes to ${c.model}.` : 'No model is running.' }
+
+// What is running --------------------------------------------------------------------------------------------------------
 
 export const kind = (m) => [m.os === 'darwin' ? 'Mac' : m.os === 'linux' ? 'Linux' : m.os, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', ')
 /** What a model is for, when it isn't chat. */
@@ -128,17 +129,18 @@ const unfolded = new Set()
 
 function running() {
   const idle = state.machines.reduce((n, m) => n + (m.online ? m.servers.filter((s) => !s.front && !offered(m, s) && s.state !== 'loading').length : 0), 0)
-  return h('section', { 'aria-label': 'Running' }, h('.over2', h('h2', 'Running'), idle > 0 && h('a.small', { href: '#/machines' }, `${plural(idle, 'more server')} found, not in use`)),
-    h('.panel', h('table.home-list.runs', cols(), h('thead', h('tr', h('th', { scope: 'col', colspan: 2 }, 'Model'), h('th.on', { scope: 'col' }, 'Context'), h('th', { scope: 'col' }, 'Status'), h('th.n', { scope: 'col' }, 'Writes'), h('th', { scope: 'col' }, 'In use'), h('th.who', { scope: 'col' }, 'Used by'), h('td'))),
-      state.machines.map((m) => {
-        const servers = m.servers.filter((s) => offered(m, s) || (m.online && s.shared && s.state === 'loading')), row = rowOf('machine ' + m.id)
-        return h('tbody', { 'data-key': m.id }, h('tr.group', h('th', { colspan: 8, scope: 'rowgroup' }, h('div', m.name, h('small', kind(m)), !m.online && [status('away'), h('small', m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started')], m.online && !servers.length && h('small', 'No model is running'), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))))),
-          m.online && servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
-      }))))
+  return h('section.yard', { 'aria-label': 'Running' }, h('.over2', h('h2.lead', 'Models running now'), idle > 0 && h('a.small', { href: '#/machines' }, `${plural(idle, 'more server')} found, not in use`)), state.machines.map(machine))
 }
 
-const cloud = (s) => h('tr', { 'data-key': 'cloud ' + s.place }, h('th', { scope: 'row', colspan: 2 }, `${s.count} cloud models`, h('small', 'May cost money. Used only when a tool or a name asks for one.')), cell('Context', '.on', h('span.dim', '–')), cell('Status', '.how', status(s.state)), speed(), slots(), cell('Used by', '.who', h('span.dim', '–')),
-  cell('', '.act', h('button.plain', { onclick: () => share(s.place, false) }, 'Stop using')))
+function machine(m) {
+  const servers = m.online ? m.servers.filter((s) => offered(m, s) || (s.shared && s.state === 'loading')) : [], row = rowOf('machine ' + m.id)
+  return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.name), h('span.small.soft', m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started'), !m.online && status('away'),
+    m.online && !servers.length && h('span.small.soft', 'No model is running'), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
+  servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
+}
+
+const cloud = (s) => h('.model', { 'data-key': 'cloud ' + s.place, 'data-model': 'cloud ' + s.place }, h('h4', `${s.count} cloud models`), h('.right', status(s.state), h('button.plain', { onclick: () => share(s.place, false) }, 'Stop using')),
+  h('.facts', h('span', 'May cost money. Used only when a tool or a name asks for one.')))
 
 /** A server's models. The ones only on its disk are folded away when there are many, unless a name points to them. */
 function shelf(m, s) {
@@ -146,16 +148,20 @@ function shelf(m, s) {
   const away = s.models.filter((x) => !x.loaded && !named.has(x.id.toLowerCase().split('/').pop())), n = away.length + s.count - s.models.length, open = unfolded.has(s.place)
   if (n < 4) return s.models.map((x) => model(m, s, x))
   return [...s.models.filter((x) => !away.includes(x)).map((x) => model(m, s, x)),
-    h('tr.fold', { 'data-key': 'shelf ' + s.place }, h('td', { colspan: 8 }, h('button.plain', { 'aria-expanded': String(open), onclick: () => { open ? unfolded.delete(s.place) : unfolded.add(s.place); page.render() } }, icon('open'), `${n} more on disk in ${s.name}. Each loads when asked for.`))),
+    h('.fold', { 'data-key': 'shelf ' + s.place }, h('button.plain', { 'aria-expanded': String(open), onclick: () => { open ? unfolded.delete(s.place) : unfolded.add(s.place); page.render() } }, icon('open'), `${n} more on disk in ${s.name}. Each loads when asked for.`)),
     ...(open ? away.map((x) => model(m, s, x)) : [])]
 }
 
 function model(m, s, x) {
-  const now = state.aliases.filter((a) => a.place === s.place && a.model === x.id).map((a) => a.name), next = state.aliases.filter((a) => !now.includes(a.name) && a.targets.some((t) => same(t, x.id) || same(t, `${m.name}/${x.id}`))).map((a) => a.name)
-  return h('tr', { 'data-key': s.place + ' ' + x.id }, h('th', { scope: 'row', colspan: 2 }, h('button.link', { onclick: () => detail(s.place, x.id) }, x.id), fresh(x) && h('span.new', 'New'), (x.resting || x.spent) && h('small.busy', x.resting || x.spent)),
-    cell('Context', '.on', x.context ? room(x.context) : h('span.dim', '–')), cell('Status', '.how', !x.loaded && s.state !== 'loading' ? h('span.state.off', 'On disk') : status(how({ s, x }))), speed(x), slots(x.loaded && s),
-    cell('Used by', '.who', now.length ? listed(now) : next.length ? h('span.soft', 'Fallback for ' + listed(next, 2)) : h('span.dim', sorts[x.kind] || 'No name')),
-    cell('', '.act', x.kind === 'chat' && h('button.plain', { 'aria-label': `Use for… ${x.id}`, onclick: (e) => useFor(e.currentTarget, x.id) }, 'Use for…')))
+  const id = s.place + ' ' + x.id, now = state.aliases.filter((a) => a.place === s.place && a.model === x.id).map((a) => a.name), next = state.aliases.filter((a) => !now.includes(a.name) && a.targets.some((t) => same(t, x.id) || same(t, `${m.name}/${x.id}`))).map((a) => a.name)
+  const busy = x.loaded && load(s), waiting = s.load?.waiting || 0, chat = x.kind === 'chat'
+  return h('.model', { 'data-key': id, 'data-model': id, 'data-chat': chat }, h('h4', h('button.link', { onclick: () => detail(s.place, x.id) }, x.id), fresh(x) && h('span.new', 'New')),
+    h('.right', !x.loaded && s.state !== 'loading' ? h('span.state.off', 'On disk') : status(how({ s, x })), chat && h('button.plain', { 'aria-label': `Use for… ${x.id}`, onclick: (e) => useFor(e.currentTarget, x.id) }, 'Use for…')),
+    h('.facts', h('span', engine(s)), sorts[x.kind] && h('span', h('b', sorts[x.kind])), x.context > 0 && h('span', h('b', room(x.context)), ' context'),
+      busy && h('span', busy[1] <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: busy[1] }, (_, i) => h('i' + (i < busy[0] ? '.on' : '')))), h('b', `${busy[0]} of ${busy[1]}`), ' in use', waiting > 0 && `, ${waiting} waiting`),
+      x.speed.write > 0 && h('span', 'writes ', h('b', rate(x.speed.write))), x.speed.read > 0 && h('span', 'reads ', h('b', rate(x.speed.read))),
+      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`)),
+    (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.'))
 }
 
 /** Everything about one model. */
@@ -194,7 +200,7 @@ function autos() {
   }
   sheet(() => pane({ title: 'auto', sub: 'Set a tool’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
     body: [h('.picks', state.auto.map(pick)), h('p.small.soft', 'A request only goes to a model it fits, and to a cloud only if you choose one. Ask for auto:code and the like to say the kind yourself.'), h('p.err', { role: 'alert' }, said)],
-    foot: h('button.main', { type: 'button', onclick: () => dialog.close() }, 'Done') }), { live: true })
+    foot: h('button.main', { type: 'button', onclick: shut }, 'Done') }), { live: true })
 }
 
 // One name ---------------------------------------------------------------------------------------------------------------
@@ -202,7 +208,7 @@ function autos() {
 /** The panel for one name: its models in order. first is the model a new one starts with. */
 function edit(a, first) {
   const was = a && plain(a), now = a ? { ...was, targets: [...a.targets] } : { name: '', targets: first ? [first] : [], spill: false }
-  const err = h('p.err', { role: 'alert' }), list = h('ul.targets'), also = h('.tight'), label = h('span.label'), spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
+  const err = h('p.err', { role: 'alert' }), wrong = h('p.err', { role: 'alert', id: 'name-err' }), list = h('ul.targets'), also = h('.tight'), label = h('span.label'), spill = h('input', { type: 'checkbox', id: 'spill', checked: now.spill })
   const add = (id) => { if (!now.targets.some((t) => same(t, id))) now.targets.push(id); pick.input.value = ''; draw(); pick.input.focus() }
   const pick = chooser({ label: 'Add a model', placeholder: 'Find a model', items: () => choices(add, null, now.targets).filter((c) => !now.targets.some((t) => same(t, c.text))), other: anyway(add) })
   // The same model under another name on another machine: worth having behind the same name of yours.
@@ -222,15 +228,17 @@ function edit(a, first) {
     pick.draw()
   }
   draw()
-  const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true })
+  const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, 'aria-describedby': 'name-err', oninput: () => { said(''); if (/\s/.test(name.value)) { const at = name.selectionStart; name.value = name.value.replace(/\s/g, '-'); name.setSelectionRange(at, at) } } })
+  const said = (text) => { wrong.textContent = text; text ? name.setAttribute('aria-invalid', 'true') : name.removeAttribute('aria-invalid'); if (text) name.focus() }
   const done = async (word, undo) => { dialog.close(); await page.load(); page.render(); toast(word, undo) }
   sheet(() => pane({ title: a ? a.name : 'Add a name', sub: a ? 'Requests go to the first model here that can answer.' : 'Your tools ask for this name. You choose the model behind it, and can change it at any time.',
     save: async () => {
       const wish = { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }
-      if (!a && state.aliases.some((x) => x.name === wish.name)) { err.textContent = `You have a name ${wish.name} already.`; return name.focus() }
-      try { await api('PUT', '/aliases', wish); await done(a ? 'Saved' : `${wish.name} added`, () => a ? api('PUT', '/aliases', was) : api('DELETE', '/aliases/' + encodeURIComponent(wish.name))) } catch (x) { err.textContent = x.message }
+      if (!a && !wish.name) return said('Give it a name, such as coding.')
+      if (!a && state.aliases.some((x) => x.name === wish.name)) return said(`You have a name ${wish.name} already.`)
+      try { await api('PUT', '/aliases', wish); await done(a ? 'Saved' : `${wish.name} added`, () => a ? api('PUT', '/aliases', was) : api('DELETE', '/aliases/' + encodeURIComponent(wish.name))) } catch (x) { !a && /^(a name|auto) /.test(x.message) ? said(x.message.replace(/^./, (c) => c.toUpperCase()) + '.') : err.textContent = x.message }
     },
-    body: [!a && h('label', 'Name', name, h('small.soft', 'End it in * to answer for every name that starts that way, such as claude-*.')),
+    body: [!a && h('label', 'Name', name, wrong, h('small.soft', 'End it in * to answer for every name that starts that way, such as claude-*.')),
       h('.tight', h('span.label', 'Models, best first'), list, also), h('.tight', label, pick.el), h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting'))],
     foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       a && h('button.plain.danger.end', { type: 'button', onclick: async () => { try { await api('DELETE', '/aliases/' + encodeURIComponent(a.name)); await done(`${a.name} removed`, () => api('PUT', '/aliases', was)) } catch (x) { err.textContent = x.message } } }, 'Remove name')] }))

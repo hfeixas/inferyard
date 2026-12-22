@@ -2,8 +2,10 @@ package gateway
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -11,7 +13,7 @@ import (
 const (
 	nameReady    = "ready"
 	nameFallback = "fallback" // its first choice can't answer, and another does
-	nameFull     = "full"     // every place for its model is taken now
+	nameFull     = "full"     // every place for its model is taken, and requests wait for one
 	nameSpent    = "spent"    // nothing left today
 	nameDown     = "down"
 )
@@ -27,32 +29,76 @@ type NameView struct {
 	Machine string `json:"machine,omitempty"`
 	Place   string `json:"place,omitempty"`
 	Next    string `json:"next,omitempty"` // the model that takes new requests while the first is full
+	// Now is how many of its requests are at each model at this moment, by place and model.
+	Now map[string]int `json:"now,omitempty"`
 	Uses
+}
+
+// paths counts the requests of each name at each model, while they run.
+type paths struct {
+	mu sync.Mutex
+	at map[string]map[string]int
+}
+
+// move takes one request of a name from a model to another. An empty one is where requests come from, and where they end.
+func (p *paths) move(name, from, to string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at[name] == nil {
+		p.at[name] = map[string]int{}
+	}
+	if to != "" {
+		p.at[name][to]++
+	}
+	if from != "" {
+		if p.at[name][from]--; p.at[name][from] <= 0 {
+			delete(p.at[name], from)
+		}
+	}
+}
+
+func (p *paths) of(name string) map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.at[name])
 }
 
 // Uses is who asked for a name in the last day.
 type Uses struct {
 	Requests int       `json:"requests"`
 	Failed   int       `json:"failed"`
-	Tools    []string  `json:"tools"` // the latest first
+	Tools    []string  `json:"tools"` // the busiest first
 	Last     time.Time `json:"last,omitzero"`
+	// by says how many each tool sent, so that the busiest comes first.
+	by map[string]int
 }
 
-func (u *Uses) add(r *Record) { // the latest first
+func (u *Uses) add(r *Record) { // the latest request first
 	if u.Requests++; r.failed() {
 		u.Failed++
 	}
 	if u.Last.IsZero() {
 		u.Last = r.At
 	}
-	if r.Client != "" && !slices.Contains(u.Tools, r.Client) {
-		u.Tools = append(u.Tools, r.Client)
+	if u.by == nil {
+		u.by = map[string]int{}
+	}
+	if r.Client != "" {
+		u.by[r.Client]++
+	}
+}
+
+// sort puts the tool that asked most first. The latest first would change places with every request.
+func (u *Uses) sort() {
+	u.Tools = slices.SortedFunc(maps.Keys(u.by), func(a, b string) int { return cmp.Or(u.by[b]-u.by[a], strings.Compare(a, b)) })
+	if u.Tools == nil {
+		u.Tools = []string{}
 	}
 }
 
 // names says how each name is doing, by the rules that route its requests, and what auto was used for.
 func (g *Gateway) names() ([]NameView, Uses) {
-	aliases, all, auto := g.store.Aliases(), g.fleet.backends(), Uses{Tools: []string{}}
+	aliases, all, auto := g.store.Aliases(), g.fleet.backends(), Uses{}
 	out, at := make([]NameView, len(aliases)), map[string]*NameView{}
 	for i, a := range aliases {
 		out[i], at[a.Name] = g.doing(a, all), &out[i]
@@ -64,22 +110,27 @@ func (g *Gateway) names() ([]NameView, Uses) {
 			auto.add(r)
 		}
 	})
+	auto.sort()
+	for i := range out {
+		out[i].sort()
+		out[i].Now = g.paths.of(out[i].Name)
+	}
 	return out, auto
 }
 
 func (g *Gateway) doing(a Alias, all []backend) NameView {
-	v := NameView{Alias: a, State: nameDown, Choice: -1, Uses: Uses{Tools: []string{}}}
+	v := NameView{Alias: a, State: nameDown, Choice: -1}
 	spent := false
 	for i, t := range a.Targets {
 		list, _ := g.fleet.answering(all, t, func() need { return need{kind: "chat"} })
-		why, up, room := "", []backend{}, false
+		why, up, room, queue := "", []backend{}, false, false
 		for _, b := range list {
 			if rest := g.health.resting(b.key()); rest != "" {
 				why = cmp.Or(why, t+" on "+b.name+" isn't answering.")
 			} else if b.limit != nil && b.limit.quota {
 				why, spent = cmp.Or(why, t+" on "+b.name+" has used its tokens for today."), true
 			} else {
-				up, room = append(up, b), room || !b.full()
+				up, room, queue = append(up, b), room || !b.full(), queue || b.queued()
 			}
 		}
 		if len(up) == 0 {
@@ -96,7 +147,7 @@ func (g *Gateway) doing(a Alias, all []backend) NameView {
 		}
 		if v.Choice >= 0 { // the first is full: does this one take over?
 			if room {
-				v.Next = best.model.ID
+				v.Next, v.State = best.model.ID, map[bool]string{true: nameReady, false: nameFallback}[v.Choice == 0]
 				break
 			}
 			continue
@@ -108,7 +159,9 @@ func (g *Gateway) doing(a Alias, all []backend) NameView {
 		if room {
 			break
 		}
-		v.State = nameFull
+		if queue { // every place taken with nobody waiting is a machine that is well used, not a problem
+			v.State = nameFull
+		}
 		if !a.Spill {
 			break
 		}

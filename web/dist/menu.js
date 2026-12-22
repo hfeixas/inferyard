@@ -13,7 +13,8 @@ export function find(items, typed) {
 
 let n = 0
 /**
- * A field with its list. items() gives { group, id, text, note, end, act }; a quiet one comes up only when typed for.
+ * A field with its list. items() gives { group, id, text, note, end, act }; a quiet one comes up only when typed for,
+ * and a still one is never chosen until it is: it is in use already, or can't answer.
  * other(typed) may give one more, for what is on no list: it has to be chosen on purpose, never by a stray Enter.
  */
 export function chooser({ label, placeholder, items, other, most = 60 }) {
@@ -31,7 +32,8 @@ export function chooser({ label, placeholder, items, other, most = 60 }) {
     const was = shown[at]?.id
     look()
     const same = shown.findIndex((x) => x.id === was)
-    at = same >= 0 ? same : shown.findIndex((x) => !x.unsure)
+    at = same >= 0 ? same : shown.findIndex((x) => !x.unsure && !x.still)
+    if (at < 0 && input.value.trim()) at = shown.findIndex((x) => !x.unsure)
     paint()
   }
   const paint = () => {
@@ -59,4 +61,15 @@ export function menu(from, title, { items, other, ...rest }) {
   const c = chooser({ label: title, ...rest, items: (typed) => items(typed).map(closing), other: other && ((typed) => closing(other(typed))) })
   drop(from, h('div', h('h2', { id: 'says' }, title), c.el), c.draw)
   c.input.focus()
+}
+
+/** Opens a list to tick under a button: items are { id, note, has }, act gets the ids of those ticked. */
+export function several(from, title, { items, word, act, more: [text, other] }) {
+  const boxes = items.map((x) => h('input', { type: 'checkbox', value: x.id, checked: x.has, disabled: x.has })), picked = () => boxes.filter((b) => b.checked && !b.disabled).map((b) => b.value)
+  const go = h('button.main', { type: 'submit' }), draw = () => { const n = picked().length; go.disabled = !n; go.textContent = word(n) }
+  drop(from, h('form.several', { onsubmit: (e) => { e.preventDefault(); const all = picked(); if (all.length) { dialog.close(); act(all) } }, onchange: draw }, h('h2', { id: 'says' }, title),
+    h('.options', items.map((x, i) => h('label.tick', boxes[i], h('span', h('b', x.id), x.note && h('span.small', x.note)), x.has && h('span.state.off', 'In use')))),
+    h('footer', go, h('button.plain', { type: 'button', onclick: () => { dialog.close(); other() } }, icon('plus'), text))))
+  draw()
+  ;(boxes.find((b) => !b.disabled) || go).focus()
 }

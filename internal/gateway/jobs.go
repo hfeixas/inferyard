@@ -349,8 +349,8 @@ func (g *Gateway) askCount(ctx context.Context, b backend, top map[string]json.R
 	return said.Tokens
 }
 
-// path is where a server is asked: in the client's own API, or in the one its request was turned into.
-func (x *exchange) path(a *attempt) string {
+// address is where a server is asked: in the client's own API, or in the one its request was turned into.
+func (x *exchange) address(a *attempt) string {
 	switch {
 	case a.native:
 		return jobs[x.api].paths[0]
