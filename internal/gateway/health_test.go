@@ -72,6 +72,9 @@ func TestASilentServerIsLeftAloneUntilItAnswers(t *testing.T) {
 	if m, _, took := y.by(coding); m != "b" || took < 300*time.Millisecond || took > 3*time.Second {
 		t.Fatalf("answered by %s after %s", m, took)
 	}
+	if n, _ := y.g.names(); n[0].State != nameFallback || n[0].Model != "small" || n[0].Why != "big on a isn't answering." {
+		t.Errorf("the page says of the name that it is %q, goes to %q, because %q", n[0].State, n[0].Model, n[0].Why)
+	}
 	for range 3 {
 		if m, _, took := y.by(coding); m != "b" || took > 250*time.Millisecond {
 			t.Errorf("the next went to %s and took %s", m, took)

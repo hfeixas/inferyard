@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	stdlog "log"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -106,9 +107,11 @@ func (g *Gateway) Handler() http.Handler {
 	}))
 
 	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": g.store.Aliases(), "auto": g.autos()})
+		names, auto := g.names()
+		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": names, "auto": g.autos(), "autoUse": auto})
 	}))
 	mux.HandleFunc("GET /api/usage", g.usage)
+	mux.HandleFunc("GET /api/requests", g.requests)
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
 	mux.HandleFunc("POST /api/session", g.signIn)
 	mux.HandleFunc("DELETE /api/session", g.signOut)
@@ -433,24 +436,80 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
 	reply(w, map[string]int64{"input_tokens": max(1, n/4)}) // a guess, four characters to a token: clients only plan by it
 }
 
-// usage is what was asked for. A key sees its own limits and what is left of them; one with limits sees only its own requests.
-func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
-	out, only := map[string]any{}, ""
-	if !g.isAdmin(r) {
-		k, wrong := g.client(r)
-		if wrong != "" {
-			http.Error(w, wrong, 401)
+// counts says whose requests someone may read: everyone's, or, for a key with limits, only its own.
+func (g *Gateway) counts(w http.ResponseWriter, r *http.Request, out map[string]any) (only string, ok bool) {
+	if g.isAdmin(r) {
+		return "", true
+	}
+	k, wrong := g.client(r)
+	if wrong != "" {
+		http.Error(w, wrong, 401)
+		return "", false
+	}
+	if out["key"] = g.keyView(k); k.any() {
+		only = k.ID
+	}
+	return only, true
+}
+
+func number(q url.Values, name string, least, usual int) int {
+	if n, err := strconv.Atoi(q.Get(name)); err == nil && n >= least {
+		return n
+	}
+	return usual
+}
+
+// requests lists single requests: the latest first, or the slowest to begin an answer.
+func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
+	out, q := map[string]any{}, r.URL.Query()
+	only, ok := g.counts(w, r, out)
+	if !ok {
+		return
+	}
+	aliases, seen := g.store.Aliases(), map[string]map[string]bool{"names": {}, "tools": {}, "models": {}}
+	found, failed := []Record{}, 0
+	is := func(k, v string) bool { return q.Get(k) == "" || q.Get(k) == v }
+	g.ledger.back(time.Now().Add(-time.Duration(number(q, "hours", 1, 24))*time.Hour), func(x *Record) {
+		if only != "" && x.Key != only {
 			return
 		}
-		if out["key"] = g.keyView(k); k.any() {
-			only = k.ID
+		name := x.Asked
+		if a, ok := aliasFor(aliases, x.Asked); ok {
+			name = a.Name
 		}
+		seen["names"][name], seen["tools"][x.Client], seen["models"][x.Model] = true, true, true
+		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) {
+			return
+		}
+		if x.failed() {
+			failed++
+		} else if q.Get("failed") != "" {
+			return
+		}
+		found = append(found, *x)
+	})
+	slices.SortStableFunc(found, func(a, b Record) int { return b.At.Compare(a.At) })
+	if q.Get("sort") == "slow" {
+		slices.SortStableFunc(found, func(a, b Record) int { return b.waited() - a.waited() })
+	}
+	for k, all := range seen {
+		delete(all, "")
+		out[k] = slices.Sorted(maps.Keys(all))
+	}
+	from := min(number(q, "from", 0, 0), len(found))
+	out["total"], out["failed"], out["requests"] = len(found), failed, found[from:min(len(found), from+min(200, number(q, "limit", 1, 50)))]
+	reply(w, out)
+}
+
+// usage is what was asked for. A key sees its own limits and what is left of them; one with limits sees only its own requests.
+func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{}
+	only, ok := g.counts(w, r, out)
+	if !ok {
+		return
 	}
 	q := r.URL.Query()
-	hours, err := strconv.Atoi(q.Get("hours"))
-	if err != nil || hours < 1 {
-		hours = 24
-	}
+	hours := number(q, "hours", 1, 24)
 	since := time.Now().Add(-time.Duration(hours) * time.Hour)
 	run, task := q.Get("run"), q.Get("task")
 	if run != "" || task != "" {

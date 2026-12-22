@@ -1,6 +1,7 @@
 // Machines: what each one runs, how to add one, and how to cut one off.
-import { $, api, code, dialog, engine, h, icon, offered, page, pane, plural, sheet, state, status, sure, toast, ago } from './ui.js'
+import { $, api, code, dialog, engine, h, icon, listed, offered, page, pane, plural, sheet, state, status, sure, toast, ago } from './ui.js'
 import { held, limitButton, rowOf } from './limits.js'
+import { share } from './models.js'
 
 const download = 'mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard'
 
@@ -24,13 +25,26 @@ async () => { await api('DELETE', '/machines/' + encodeURIComponent(m.id)); stat
 
 const what = (s) => s.models.length === 1 ? s.models[0].id : s.count > 1 ? plural(s.count, 'model') : 'A model server'
 
+/** Whether a server only passes requests on to one that is listed: that one names its port. */
+const behind = (m, s) => s.front && m.servers.some((x) => x.port === s.front)
+
+/** One server, and whether it is used. */
+function server(m, s) {
+  const ports = m.servers.filter((x) => x.front === s.port).map((x) => x.port + (x.models.length === 1 && s.models.length === 1 && x.models[0].id !== s.models[0].id ? ` (as ${x.models[0].id})` : ''))
+  const why = ports.length ? `Also reached through port${ports.length === 1 ? '' : 's'} ${listed(ports, 6)}.` : s.front ? `Only passes requests on to port ${s.front}, which is in use.` : s.why || (s.cloud ? 'A way to a cloud, where requests may cost money.' : '')
+  const idle = !s.shared && !s.front && s.state !== 'failing' && s.state !== 'needs-key'
+  return h('li', { 'data-key': s.place }, h('div', h('b', what(s)), h('span.small.soft', `${engine(s)}, port ${s.port}`), why && h('p.small.soft', why)),
+    h('.acts', idle ? null : offered(m, s) || s.state === 'failing' || s.state === 'needs-key' || (s.shared && s.state === 'loading') ? status(s.state) : status('off'),
+      idle ? h('button', { onclick: () => share(s.place, true), 'aria-label': `Use ${what(s)}` }, 'Use') : s.shared && offered(m, s) && h('button.plain', { onclick: () => share(s.place, false), 'aria-label': `Stop using ${what(s)}` }, 'Stop using')))
+}
+
 export function machines() {
   if (!state.machines.length) return welcome()
   return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.')), h('button.main', { onclick: add }, icon('plus'), 'Add a machine')),
     h('.cards', state.machines.map((m) => {
       const row = rowOf('machine ' + m.id)
       return h('section.panel.card', { 'data-key': 'machine ' + m.id, 'aria-label': m.name }, h('header', h('div', h('h2', m.name), h('p.small.soft', [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', '))), m.online ? status('ready', 'Online') : status('away', 'Away')),
-        h('ul', m.online && m.servers.length ? m.servers.map((s) => h('li', { 'data-key': s.place }, h('div', h('b', what(s)), h('span.small.soft', `${engine(s)}, port ${s.port}`)), offered(m, s) || s.state === 'failing' || s.state === 'needs-key' || s.state === 'loading' ? status(s.state) : status('off'))) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started.')),
+        h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started.')),
         h('footer', h('span.small.soft', held(row) || `Agent ${m.version || 'unknown'}`), h('.acts', limitButton(row), h('button.plain.danger', { 'aria-label': 'Remove ' + m.name, onclick: () => drop(m) }, 'Remove'))))
     })))
 }

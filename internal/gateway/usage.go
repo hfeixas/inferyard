@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -43,6 +44,12 @@ type Record struct {
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
 	Path []Step `json:"path,omitempty"`
 }
+
+// failed says that it got no answer, or half of one. A client that left has changed its mind; nothing failed.
+func (r *Record) failed() bool { return r.Status != 499 && (r.Status != 200 || r.Error != "") }
+
+// waited is how long it took to begin an answer, or to fail to.
+func (r *Record) waited() int { return cmp.Or(int(r.FirstMs), int(r.Ms)) }
 
 // Step is one thing that happened on a request's way to its answer.
 type Step struct {
@@ -139,6 +146,15 @@ func (l *ledger) latest(n int, keep func(Record) bool) []Record {
 	return out
 }
 
+// back visits the requests since a moment, the latest first. They aren't to be kept or changed.
+func (l *ledger) back(since time.Time, visit func(*Record)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := len(l.all) - 1; i >= 0 && l.all[i].At.After(since); i-- {
+		visit(&l.all[i])
+	}
+}
+
 // speed is the middle of a model's last requests, each counted only for what it can show.
 func (l *ledger) speed(at, model string) Speed {
 	var write, read, first []float64
@@ -192,8 +208,10 @@ func totals(all []Record, by func(Record) string) []Total {
 		var first, write []float64
 		for _, r := range rs {
 			t.In, t.Cached, t.Out = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out
-			if r.Status != 200 || r.Error != "" {
+			if r.failed() {
 				t.Failed++
+			}
+			if r.Status != 200 || r.Error != "" {
 				continue
 			}
 			if r.FirstMs > 0 {
@@ -245,7 +263,7 @@ func overTime(all []Record, hours int, now time.Time) []Stretch {
 			continue
 		}
 		s := &out[i]
-		if s.Requests++; r.Status != 200 || r.Error != "" {
+		if s.Requests++; r.failed() {
 			s.Failed++
 		}
 		s.Cached, s.Fresh, s.Out = s.Cached+r.Cached, s.Fresh+r.In-r.Cached, s.Out+r.Out

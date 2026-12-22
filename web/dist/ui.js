@@ -1,7 +1,7 @@
 // What every page is made of. No framework and no build step: these files are what runs.
 export const $ = (id) => document.getElementById(id)
 export const dialog = $('dialog')
-export const state = { machines: null, every: [], aliases: [], auto: [], board: null, usage: null, hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+export const state = { machines: null, every: [], aliases: [], auto: [], autoUse: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
 
@@ -24,7 +24,7 @@ export function h(tag, props, ...kids) {
 const shapes = {
   copy: 'M6 6V3.5A1.5 1.5 0 0 1 7.5 2h5A1.5 1.5 0 0 1 14 3.5v5a1.5 1.5 0 0 1-1.5 1.5H10M3.5 6h5A1.5 1.5 0 0 1 10 7.5v5A1.5 1.5 0 0 1 8.5 14h-5A1.5 1.5 0 0 1 2 12.5v-5A1.5 1.5 0 0 1 3.5 6z',
   limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
-  plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', to: 'M3 8h10M9.5 4.5 13 8l-3.5 3.5', up: 'M8 13V3M4 7l4-4 4 4', down: 'M8 3v10M4 9l4 4 4-4',
+  plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', to: 'M3 8h10M9.5 4.5 13 8l-3.5 3.5', up: 'M8 13V3M4 7l4-4 4 4', find: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.4 10.4 13.5 13.5', down: 'M8 3v10M4 9l4 4 4-4', open: 'M4.5 6.5 8 10l3.5-3.5', check: 'M3.5 8.5 6.5 11.5 12.5 4.5',
 }
 export function icon(name) {
   const box = document.createElement('template')
@@ -65,11 +65,15 @@ export async function api(method, path, body) {
 }
 
 let toastTimer
-export function toast(text) {
-  $('toast').textContent = text
-  $('toast').classList.add('on')
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 2200)
+/** Says what was done, and for a while offers to take it back. */
+export function toast(text, undo) {
+  const box = $('toast'), hide = () => { if (box.matches(':popover-open')) box.hidePopover() }
+  const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, undo ? 9000 : 2400) }
+  hide(); box.showPopover() // again, so that it lies above a panel
+  box.replaceChildren(h('span', text), ...(undo ? [h('button', { type: 'button', onclick: async () => { hide(); try { await undo(); await page.load(); toast('Undone') } catch (e) { toast(e.message) } } }, 'Undo')] : []))
+  box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer)
+  box.onpointerleave = box.onfocusout = wait
+  wait()
 }
 
 export async function copy(text) {
@@ -94,9 +98,9 @@ export const ago = (t) => { const n = (Date.now() - new Date(t)) / 1000; return 
 export const engine = (s) => s.name + (s.version ? ' ' + s.version : '')
 
 const marks = {
-  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 1.5a5.5 5.5 0 1 0 .01 0M7 4.2v3l2 1.2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', spent: 'M7 3v5M7 11v0', off: 'M3 7h8', away: 'M3 7h8',
+  ready: 'M3 7.5 6 10.5 11.5 4', busy: 'M4 3v8M7 3v8M10 3v8', loading: 'M7 1.5a5.5 5.5 0 1 0 .01 0M7 4.2v3l2 1.2', failing: 'M4 4l6 6M10 4l-6 6', 'needs-key': 'M4 4l6 6M10 4l-6 6', resting: 'M7 3v5M7 11v0', spent: 'M7 3v5M7 11v0', fallback: 'M3 4v3a3 3 0 0 0 3 3h5M8.5 7.5 11 10l-2.5 2.5', full: 'M4 3v8M7 3v8M10 3v8', down: 'M4 4l6 6M10 4l-6 6', off: 'M3 7h8', away: 'M3 7h8',
 }
-const words = { ready: 'Ready', busy: 'Busy', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', off: 'Not offered', away: 'Offline' }
+const words = { ready: 'Ready', busy: 'Full', loading: 'Checking', failing: 'Not answering', 'needs-key': 'Needs its key', resting: 'Not answering', spent: 'Used up today', fallback: 'On fallback', full: 'Full', down: 'Down', off: 'Not in use', away: 'Offline' }
 export function status(kind, word = words[kind]) {
   const s = h('span.state.' + kind)
   s.innerHTML = `<svg viewBox="0 0 14 14" aria-hidden="true"><path d="${marks[kind]}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>` // fixed text only
@@ -114,11 +118,25 @@ let drawn = null
 export function sheet(draw, { live = false, wide = false } = {}) {
   dialog.className = 'sheet' + (wide ? ' wide' : '')
   dialog.replaceChildren(draw())
-  drawn = live ? draw : null
+  drawn = live ? () => settle(dialog.firstChild, draw()) : null
   if (!dialog.open) dialog.showModal()
 }
-export const redraw = () => { if (drawn && dialog.open) settle(dialog.firstChild, drawn()) }
-dialog.addEventListener('close', () => { drawn = null })
+export const redraw = () => { if (drawn && dialog.open) drawn() }
+dialog.addEventListener('close', () => { drawn = null; dialog.removeAttribute('style') })
+
+/** Opens a small list under a button, or in the middle of the page. */
+export function drop(from, content, draw) {
+  dialog.className = 'menu'
+  dialog.replaceChildren(content)
+  drawn = draw
+  const at = from?.getBoundingClientRect(), below = at && innerHeight - at.bottom - 20, up = at && below < 300 && at.top > below
+  if (at && innerWidth > 700) {
+    dialog.style.left = Math.max(12, Math.min(at.left, innerWidth - 480 - 12)) + 'px'
+    dialog.style[up ? 'bottom' : 'top'] = (up ? innerHeight - at.top + 6 : at.bottom + 6) + 'px'
+    dialog.style.maxHeight = Math.min(480, up ? at.top - 20 : below) + 'px'
+  }
+  dialog.showModal()
+}
 dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close() }) // beside it
 
 /** A panel's parts: what it is, what is in it, and its buttons. With save it is a form. */

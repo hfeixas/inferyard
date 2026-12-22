@@ -16,7 +16,8 @@ const settings = {
 function setup() {
   const names = askable().filter((n) => !n.endsWith('*'))
   if (!names.includes(state.name)) state.name = names[0] || ''
-  const alias = state.aliases.find((a) => a.name === state.name), hit = (alias ? alias.targets : [state.name]).flatMap(answers)[0]
+  const alias = state.aliases.find((a) => a.name === state.name), all = (alias ? alias.targets : [state.name]).flatMap(answers).map((l) => l.x.context).filter(Boolean)
+  const room = all.length ? Math.min(...all) : 0 // what fits every model it may go to
   const make = async (e) => {
     e.preventDefault()
     try { const r = await api('POST', '/keys', { name: $('keyname').value.trim() || state.tool }); state.secret = r.secret; state.made = r.key; state.heard = null; await page.load(); page.render() } catch (x) { toast(x.message) }
@@ -24,11 +25,11 @@ function setup() {
   return h('ol.steps',
     h('li', h('h3', 'Which tool?'), h('.chips', { role: 'group', 'aria-label': 'Tool' }, Object.keys(settings).map((t) => h('button', { type: 'button', 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; page.render() } }, t)))),
     h('li', h('h3', h('label', { for: 'model', style: { font: 'inherit' } }, 'Which model does it ask for?')), h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; page.render() } }, names.length ? names.map((n) => h('option', { value: n, selected: n === state.name }, n)) : h('option', 'Nothing is running')),
-      alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name of yours on the Models page to be free to change it later.')),
+      alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name on the Models page, and you can change the model later without touching the tool.')),
     h('li', { 'data-key': state.secret ? 'made' : 'make' }, h('h3', state.secret ? 'Its key is made' : 'A key of its own'), state.secret
       ? h('p.small.soft', 'It is filled in below, and shown only now. ', h('button.link', { type: 'button', onclick: () => limit(keyRows().find((k) => k.id === state.made.id)) }, 'Give it limits'))
       : h('form.buttons', { onsubmit: make }, h('input', { id: 'keyname', 'aria-label': 'Name for the key', placeholder: state.tool, autocomplete: 'off', style: { flex: '1 1 180px', width: 'auto' } }), h('button.main', { type: 'submit' }, 'Make the key'))),
-    h('li', h('h3', 'Its settings'), settings[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('.tight', h('p.small.soft', t), code(c))), state.made && heard()))
+    h('li', h('h3', 'Its settings'), settings[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', room).map(([t, c]) => h('.tight', h('p.small.soft', t), code(c))), state.made && heard()))
 }
 
 /** Whether the tool that was just given a key has got through, and what it got. */

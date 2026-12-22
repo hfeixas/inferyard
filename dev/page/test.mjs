@@ -44,10 +44,11 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
+const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
-  ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'adding a name'], ['#/', '.name:has-text("coding")', 'a name'], ['#/usage', '.blocks .link', 'one request']]
+  ['#/', 'tr.auto .swap', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
+  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.runs .act button', 'using a model for a name'], ['#/', '.runs th .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
 
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(1280, scheme)
@@ -74,12 +75,31 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
   }
 })(), (async () => { // many models on one server's disk
-  const page = await open(1280, 'light'); await page.goto(base); await page.waitForSelector('.more')
-  say(/6 more models on disk in Ollama/.test(await page.locator('.more summary').innerText()), 'models on disk are folded away', await page.locator('.more summary').innerText())
-  await page.locator('.more summary').click(); await page.waitForTimeout(5000)
-  say(await page.locator('.more .model').first().isVisible(), 'and stay open while the page changes')
-  say(/Writes down speech/.test(await page.locator('.more').innerText()), 'each says what it is for')
-})(), (async () => { // the gateway comes back with other pages
+  const page = await open(1280, 'light'); await page.goto(base); await page.waitForSelector('.fold')
+  say(/6 more on disk in Ollama/.test(await page.locator('.fold').innerText()) && !await page.locator('.runs tr', { hasText: 'phi5:14b' }).count(), 'models on disk are folded away', await page.locator('.fold').innerText())
+  await page.locator('.fold button').click(); await page.waitForTimeout(5000)
+  say(await page.locator('.runs tr', { hasText: 'phi5:14b' }).isVisible(), 'and stay open while the page changes')
+  say(/Writes down speech/.test(await page.locator('.runs tr', { hasText: 'whisper' }).innerText()), 'each says what it is for')
+})(), (async () => { // what the first page is for, with the mouse
+  const page = await open(1440, 'light'); await page.goto(base); await page.waitForSelector('.home-list')
+  const row = (n) => page.locator(`tr[data-key="name ${n}"]`), says = async (n, what) => page.waitForFunction(([n, w]) => new RegExp(w).test(document.querySelector(`tr[data-key="name ${n}"]`)?.innerText), [n, what], { timeout: 5000 }).then(() => true, () => false)
+  await row('claude-*').locator('.swap').click(); await page.locator('.option', { hasText: 'Mistral-5-Nano' }).click()
+  say(await says('claude-*', '^claude-\\*\\s+Mistral-5-Nano-Q4_K_M\\s+then DeepSeek-V4.1-Flash\\s+tower'), 'two clicks put another model behind a name, and keep the old one as its fallback', await row('claude-*').innerText())
+  await page.locator('#toast button').click(); say(await says('claude-*', '^claude-\\*\\s+DeepSeek-V4.1-Flash\\s+(No fallback|New requests wait)'), 'and one takes it back', await row('claude-*').innerText())
+  await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type('claude mistr'); await page.keyboard.press('Enter'); say(await says('claude-*', 'Mistral'), 'it can be typed: a name and a model'); await page.locator('#toast button').click(); await says('claude-*', 'DeepSeek')
+  await row('claude-*').locator('.swap').click(); await page.keyboard.type('deepsek'); say((await page.locator('.option b').first().innerText()) === 'DeepSeek-V4.1-Flash', 'a slip of the keys still finds it')
+  await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('nonsense'); await page.keyboard.press('Enter')
+  say(await page.locator('dialog.menu').isVisible() && /anyway/.test(await page.locator('.option').innerText()), 'Enter never saves a model that doesn’t exist'); await page.keyboard.press('Escape')
+  say(/Down/.test(await row('vision').innerText()) && /vision is down\s+Muse-Glimmer-1.5-30B isn't running/.test(await page.locator('.news').innerText()), 'a name with nothing behind it says so, and why', await page.locator('.news').innerText())
+  const fresh = page.locator('.notice', { hasText: 'Gemma-5-27B' }); await fresh.waitFor(); say(await page.locator('.notice', { hasText: 'started on' }).count() === 1, 'a model that has just started is offered, and only that one')
+  await fresh.getByRole('button', { name: 'Use it for…' }).click(); await page.locator('.option', { hasText: 'vision' }).click(); say(await says('vision', 'Gemma-5-27B-it-Q6_K') && await fresh.waitFor({ state: 'detached' }).then(() => true), 'and can be put to use from there')
+  await page.getByRole('button', { name: 'Edit vision' }).click(); await page.getByRole('button', { name: 'Remove name' }).click(); await row('vision').waitFor({ state: 'detached' }); await page.locator('#toast button').click()
+  say(await says('vision', 'Gemma-5-27B-it-Q6_K'), 'a name that was removed can be brought back')
+  await page.goto(base + '/#/usage'); await page.getByRole('button', { name: 'Month' }).click(); await page.waitForFunction(() => /\d+ failed/.test(document.querySelector('.figures')?.innerText)); await page.waitForTimeout(500); await page.locator('.figures a').click()
+  await page.waitForSelector('.blocks .failing'); const n = await page.locator('.blocks tbody tr').count(), red = await page.locator('.blocks .failing').count()
+  say(n > 5 && n === red, 'every failure of the month can be found, with its reason', `${n} rows, ${red} reasons`)
+  say(!page.errors.length, 'no errors by mouse', page.errors.join('\n    '))
+})().catch((e) => say(false, 'by mouse', e.message.split('\n')[0])), (async () => { // the gateway comes back with other pages
   const page = await open(1280, 'light'); let hellos = 0, loads = 0
   page.on('load', () => loads++)
   await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 300\nevent: hello\ndata: {"page":"${++hellos < 3 ? 'old' : 'new'}"}\n\n` }))
@@ -97,19 +117,19 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(await page.evaluate(() => document.activeElement.id === 'main'), 'keyboard: the menu can be skipped')
   await to(/^Add a name/); await press('Enter'); await page.waitForSelector('dialog[open]')
   await page.locator('#name').focus(); await page.keyboard.type('by-keyboard'); await press('Tab')
-  await to(/pick|Add a model/i); await page.keyboard.type('Qwen4-35B-A3B-4bit'); await press('Enter')
+  await to(/^Add a model/); await page.keyboard.type('qwen4'); await press('Enter')
   await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
-  const card = page.locator('.name', { hasText: 'by-keyboard' }); await card.waitFor()
+  const card = page.locator('tr[data-key="name by-keyboard"]'), button = card.locator('.swap'); await card.waitFor()
   say(true, 'keyboard: made a name')
-  say(await page.evaluate(() => document.querySelectorAll('.map svg.apart path').length >= 6), 'the lines are drawn')
   // Focus stays on it while the figures beside it change.
-  await card.focus()
-  const before = await page.locator('.yard').innerText()
-  await page.waitForFunction((was) => document.querySelector('.yard').innerText !== was, before, { timeout: 20000 })
+  await button.focus()
+  const before = await page.locator('.home').innerText()
+  await page.waitForFunction((was) => document.querySelector('.home').innerText !== was, before, { timeout: 20000 })
   say(/by-keyboard/.test(await focused()), 'focus stays while the page changes', 'it went to ' + await focused())
   await press('Enter'); await page.waitForSelector('dialog[open]'); await press('Escape'); await page.waitForSelector('dialog', { state: 'hidden' })
   say(/by-keyboard/.test(await focused()), 'closing a dialog goes back to where it was opened', 'it went to ' + await focused())
-  await press('Enter'); await page.waitForSelector('dialog[open]'); await to(/^Remove name/); await press('Enter'); await card.waitFor({ state: 'detached' })
+  await press('Enter'); await page.waitForSelector('dialog[open]'); await page.keyboard.type('mistral'); await press('ArrowDown'); await press('ArrowUp'); await press('Enter'); await page.waitForFunction(() => /Mistral-5[^]*then Qwen4/.test(document.querySelector('tr[data-key="name by-keyboard"]').innerText)); say(true, 'keyboard: switched its model')
+  await card.getByRole('button', { name: 'Edit by-keyboard' }).focus(); await press('Enter'); await page.waitForSelector('dialog[open]'); await to(/^Remove name/); await press('Enter'); await card.waitFor({ state: 'detached' })
   say(true, 'keyboard: removed it')
   const opens = async (name) => { await page.getByRole('button', { name, exact: true }).first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]') }
   const saves = async () => { await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }) }
@@ -143,10 +163,10 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const third = await ask('fast'); say(third.ok, 'a tool can be let off it', String(third.status)); await third.text()
   await opens('Limits for Every tool'); await page.locator('#perMinute').fill(''); await saves()
   await page.locator('.board tr', { hasText: 'studio' }).first().locator('.cell').first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
-  say(await focused() === 'tokens', 'a figure opens its own limit', await focused()); await page.keyboard.type('1'); await saves()
+  say(await focused() === 'tokens', 'a figure opens its own limit', await focused()); await page.keyboard.type('1'); say(/used already, so this stops it until midnight/.test(await page.locator('dialog').innerText()), 'a limit that would stop it now says so before it is saved'); await saves()
   await page.waitForFunction(() => /of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); say(true, 'keyboard: gave a machine a limit')
   const spent = await ask('fast'), words = await spent.text(); say(spent.status === 429 && /studio/.test(words), 'a machine that has used its day is not asked', `${spent.status} ${words}`)
-  await page.goto(base + '/#/'); await page.waitForFunction(() => /Used up today/.test(document.querySelector('.yard')?.innerText)); say(true, 'and Models says why')
+  await page.goto(base + '/#/'); await page.waitForFunction(() => /Used up today/.test(document.querySelector('.runs')?.innerText) && /fast is stopped until midnight/.test(document.querySelector('.news')?.innerText)); say(true, 'and Models says why, for the model and for the name')
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
   await page.waitForFunction(() => !/of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); const again = await ask('fast'); say(again.ok, 'keyboard: took it off again', String(again.status)); await again.text()
   // A machine that is removed is gone, and stays gone, with its agent still running.
@@ -155,7 +175,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const left = await page.locator('.card h2').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())
   await opens('Add a machine'); await to(/^Make a new join key/); await press('Enter')
   await page.waitForFunction(() => /iy_join_[\w-]+\.[\w-]{43}/.test(document.querySelector('dialog .steps').innerText)); say(true, 'keyboard: made a new join key'); await press('Escape')
-  await page.locator('nav a').nth(1).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
+  await page.locator('nav a', { hasText: 'Usage' }).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())
   say(!page.errors.length, 'no errors by keyboard', page.errors.join('\n    '))

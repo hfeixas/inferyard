@@ -2,14 +2,19 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hfeixas/inferyard/internal/detect"
 )
 
 func (y *yard) rule(id string, l Limits) {
@@ -335,5 +340,157 @@ func TestAPlaceGivenUpInLineIsNotTaken(t *testing.T) {
 	third.drop()
 	if u, _ := g.today(machineScope("box")); u.Now != 0 {
 		t.Fatalf("%d places are still taken", u.Now)
+	}
+}
+
+// The page says how each name is doing, by the same rules that route its requests, and who asks for it.
+func TestHowNamesAreDoing(t *testing.T) {
+	y := newYard(t)
+	hold := make(chan bool)
+	y.engine("first", []string{"big"}, 1, func(w http.ResponseWriter, r *http.Request) {
+		if body, _ := io.ReadAll(r.Body); strings.Contains(string(body), "wait") {
+			<-hold
+		}
+		spends(10, 0, 5, 0)(w, r)
+	})
+	y.engine("second", []string{"small"}, 50, spends(10, 0, 5, 0))
+	for _, a := range []Alias{{Name: "work", Targets: []string{"big", "small"}, Spill: true}, {Name: "patient", Targets: []string{"big", "small"}},
+		{Name: "claude-*", Targets: []string{"small"}}, {Name: "older", Targets: []string{"gone", "small"}}, {Name: "idle", Targets: []string{"gone"}}, {Name: "only", Targets: []string{"big"}}} {
+		if err := y.g.store.SetAlias(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is := func(when, name, state, model, next, why string) {
+		t.Helper()
+		all, _ := y.g.names()
+		n := all[slices.IndexFunc(all, func(n NameView) bool { return n.Name == name })]
+		if n.State != state || n.Model != model || n.Next != next || n.Why != why {
+			t.Errorf("%s, %s is %q, goes to %q then %q, because %q", when, name, n.State, n.Model, n.Next, n.Why)
+		}
+		// And what it says is what happens.
+		if res, text := y.post("/v1/chat/completions", `{"model":"`+strings.Replace(name, "*", "opus", 1)+`","messages":[]}`); state != nameFull || next != "" {
+			if got := y.last().Model; model != "" && got != cmp.Or(next, model) || (res.StatusCode == 200) != (model != "") {
+				t.Errorf("%s, %s went to %q with %d: %s", when, name, got, res.StatusCode, text)
+			}
+		}
+	}
+	is("at rest", "work", nameReady, "big", "", "")
+	is("at rest", "claude-*", nameReady, "small", "", "")
+	is("at rest", "older", nameFallback, "small", "", "gone isn't running.")
+	is("at rest", "idle", nameDown, "", "", "gone isn't running.")
+	all, _ := y.g.names()
+	for _, n := range all {
+		if want := map[string]int{"work": 1, "claude-*": 1, "older": 1, "idle": 1}[n.Name]; n.Requests != want || n.Name == "idle" && n.Failed != 1 || want > 0 && (len(n.Tools) != 1 || n.Last.IsZero()) {
+			t.Errorf("%s was used %+v", n.Name, n.Uses)
+		}
+	}
+
+	done := make(chan bool)
+	go func() {
+		y.post("/v1/chat/completions", `{"model":"big","messages":[{"role":"user","content":"wait"}]}`)
+		close(done)
+	}()
+	for i := 0; ; i++ {
+		if n, _ := y.g.names(); n[0].State == nameFull {
+			break
+		} else if i > 200 {
+			t.Fatal("it never got full")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	is("full", "work", nameFull, "big", "small", "")
+	if n, _ := y.g.names(); n[1].State != nameFull || n[1].Next != "" {
+		t.Errorf("a name that waits is said to be %q, going on to %q", n[1].State, n[1].Next)
+	}
+	close(hold)
+	<-done
+
+	y.rule(machineScope("first"), Limits{Tokens: 1})
+	is("used up", "work", nameFallback, "small", "", "big on first has used its tokens for today.")
+	is("used up", "only", nameSpent, "", "", "big on first has used its tokens for today.")
+}
+
+func TestFindingRequests(t *testing.T) {
+	y := newYard(t)
+	y.g.store.SetAlias(Alias{Name: "claude-*", Targets: []string{"big"}})
+	now := time.Now()
+	for i := range 300 { // the failures are older than the latest sixty
+		r := Record{At: now.Add(-time.Duration(300-i) * time.Second), Client: "Codex", Asked: "claude-opus", Model: "big", Status: 200, FirstMs: 100 + i, Ms: 500}
+		switch {
+		case i < 3:
+			r.Client, r.Status, r.Error = "Night script", 502, "It said nothing."
+		case i == 3:
+			r.Status, r.Error = 499, "The client left." // changed its mind: not a failure
+		case i == 4:
+			r.Asked, r.FirstMs = "big", 90000
+		}
+		y.g.ledger.keep(r)
+	}
+	ask := func(q string) (out struct {
+		Total, Failed        int
+		Requests             []Record
+		Names, Tools, Models []string
+	}) {
+		res, text := y.send("GET", "/api/requests?"+q, "", y.admin()...)
+		if err := json.Unmarshal([]byte(text), &out); err != nil || res.StatusCode != 200 {
+			t.Fatal(res.StatusCode, text)
+		}
+		return out
+	}
+	if a := ask(""); a.Total != 300 || a.Failed != 3 || len(a.Requests) != 50 || !a.Requests[0].At.After(a.Requests[1].At) || strings.Join(a.Names, ",") != "big,claude-*" || strings.Join(a.Tools, ",") != "Codex,Night script" {
+		t.Errorf("%d in all, %d failed, %d sent, names %v, tools %v", a.Total, a.Failed, len(a.Requests), a.Names, a.Tools)
+	}
+	if a := ask("failed=1"); a.Total != 3 || a.Requests[0].Error != "It said nothing." || len(a.Tools) != 2 {
+		t.Errorf("%+v", a)
+	}
+	if a := ask("sort=slow&limit=2"); a.Requests[0].FirstMs != 90000 || a.Requests[1].FirstMs != 399 {
+		t.Errorf("%+v", a.Requests)
+	}
+	if a := ask("name=claude-*&tool=Codex&from=290"); a.Total != 296 || len(a.Requests) != 6 {
+		t.Errorf("%d in all, %d sent", a.Total, len(a.Requests))
+	}
+	if a := ask("name=nothing"); a.Total != 0 || a.Requests == nil {
+		t.Errorf("%+v", a)
+	}
+	if res, _ := y.send("GET", "/api/requests", "", "Authorization", ""); res.StatusCode != 401 {
+		t.Error("without a key:", res.StatusCode)
+	}
+	y.limited(Limits{Tokens: 1000})
+	if _, text := y.send("GET", "/api/requests", ""); !strings.Contains(text, `"total":0`) {
+		t.Error("a key with limits reads what others asked:", text)
+	}
+}
+
+func TestANewModelIsKnownAsNew(t *testing.T) {
+	m := &machine{}
+	state := detect.Ready
+	up := func(ids ...string) []detect.Server {
+		s := detect.Server{Port: 8000, State: state}
+		for _, id := range ids {
+			s.Models = append(s.Models, detect.Model{ID: id, Loaded: true})
+		}
+		return []detect.Server{s}
+	}
+	state = "loading" // an agent's first report comes before it has tried what it found
+	m.starts(up("old"))
+	state = detect.Ready
+	m.starts(up("old"))
+	m.starts(up("old", "new"))
+	if was := m.began["8000 new"]; !m.began["8000 old"].IsZero() || time.Since(was) > time.Second {
+		t.Fatal(m.began)
+	}
+	was := m.began["8000 new"]
+	m.starts(up("old", "new"))
+	state = "failing"
+	m.starts(up("old", "new"))
+	state = detect.Ready
+	m.starts(up("old", "new"))
+	if m.began["8000 new"] != was {
+		t.Fatal("it started again without stopping")
+	}
+	m.starts(up("old"))
+	m.starts(up("old", "new"))
+	if m.began["8000 new"] == was {
+		t.Fatal("a model that came back is as new")
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -36,6 +37,9 @@ type pretend struct {
 }
 
 var trouble atomic.Bool
+
+// late starts a few seconds after the rest, as a model does that someone has just begun to try.
+const late = "Gemma-5-27B-it-Q6_K"
 
 func main() {
 	at := "127.0.0.1:4142"
@@ -75,9 +79,10 @@ func main() {
 	fleet := map[string][]pretend{
 		"studio":   {{"studio", "darwin", "mlx-lm", "0.31.2", "Qwen4-35B-A3B-4bit", 262144, 4, 160, []string{"chat"}}, {"studio", "darwin", "ollama", "0.40.9", "nomic-embed-text:latest", 8192, 0, 0, []string{"chat"}}},
 		"spark-01": {{"spark-01", "linux", "vllm", "0.21.0", "DeepSeek-V4.1-Flash", 1048576, 2, 70, []string{"chat", "messages", "responses"}}},
-		"tower":    {{"tower", "linux", "llama.cpp", "b7340", "Mistral-5-Nano-Q4_K_M", 131072, 8, 40, []string{"chat"}}},
+		"tower":    {{"tower", "linux", "llama.cpp", "b7340", "Mistral-5-Nano-Q4_K_M", 131072, 8, 40, []string{"chat"}}, {"tower", "linux", "llama.cpp", "b7340", late, 262144, 4, 55, []string{"chat"}}},
 	}
 	u, _ := url.Parse(home)
+	began := time.Now()
 	for name, servers := range fleet {
 		var found []detect.Server
 		var busy []*atomic.Int32
@@ -104,7 +109,7 @@ func main() {
 		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", Log: quiet, Describe: func(r *agent.Report) {
 			r.OS, r.Arch, r.MemoryGB = servers[0].os, "arm64", map[string]int{"studio": 512, "spark-01": 121, "tower": 192}[name]
 		}, Find: func(context.Context, detect.Options) ([]detect.Server, error) {
-			now := append([]detect.Server(nil), found...)
+			now := slices.DeleteFunc(slices.Clone(found), func(s detect.Server) bool { return s.Models[0].ID == late && time.Since(began) < 6*time.Second })
 			for i := range now {
 				detect.Refresh(context.Background(), &now[i])
 			}

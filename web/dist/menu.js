@@ -1,0 +1,62 @@
+// A list to choose from by clicking, typing or the arrow keys.
+import { dialog, drop, h, icon, settle } from './ui.js'
+
+const words = (typed) => typed.toLowerCase().split(/\s+/).filter(Boolean)
+const inOrder = (text, word) => { let i = 0; for (const c of text) if (c === word[i]) i++; return i === word.length }
+
+/** The items that have every word typed, or, when none has, those that have its letters in order: "deepsek" finds DeepSeek. */
+export function find(items, typed) {
+  const all = words(typed), text = (x) => `${x.text} ${x.find || ''}`.toLowerCase()
+  const right = items.filter((x) => all.every((w) => text(x).includes(w)))
+  return right.length ? right : items.filter((x) => !x.quiet && all.every((w) => w.length > 2 && inOrder(x.text.toLowerCase(), w)))
+}
+
+let n = 0
+/**
+ * A field with its list. items() gives { group, id, text, note, end, act }; a quiet one comes up only when typed for.
+ * other(typed) may give one more, for what is on no list: it has to be chosen on purpose, never by a stray Enter.
+ */
+export function chooser({ label, placeholder, items, other, most = 60 }) {
+  const id = 'list' + ++n
+  let at = 0, shown = []
+  const input = h('input', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': id, 'aria-autocomplete': 'list', 'aria-label': label, placeholder, autocomplete: 'off', spellcheck: 'false' })
+  const list = h('.options', { id, role: 'listbox', 'aria-label': label }), none = h('p.none', { role: 'status', hidden: true }, 'Nothing matches.')
+  const look = () => {
+    const typed = input.value.trim(), all = items(typed)
+    shown = (typed ? find(all, typed) : all.filter((x) => !x.quiet)).slice(0, most)
+    const more = typed && !all.some((x) => x.text.toLowerCase() === typed.toLowerCase()) && other?.(typed)
+    if (more) shown.push({ ...more, unsure: true })
+  }
+  const draw = () => {
+    const was = shown[at]?.id
+    look()
+    const same = shown.findIndex((x) => x.id === was)
+    at = same >= 0 ? same : shown.findIndex((x) => !x.unsure)
+    paint()
+  }
+  const paint = () => {
+    const groups = Map.groupBy(shown, (x) => x.group || '')
+    settle(list, h('.options', { id, role: 'listbox', 'aria-label': label }, [...groups].map(([name, all]) => h('div', { role: 'group', 'aria-label': name || label, 'data-key': 'group ' + name }, name && h('p', { 'aria-hidden': 'true' }, name), all.map((x) => {
+      const i = shown.indexOf(x)
+      return h('.option', { role: 'option', id: `${id}-${i}`, 'data-key': x.id, 'aria-selected': String(i === at), onclick: () => x.act(), onpointermove: () => { if (at !== i) { at = i; paint() } } },
+        h('div', h('b', x.text), x.note && h('span.small', x.note)), x.end && h('.end', x.end))
+    })))))
+    none.hidden = shown.length > 0
+    at >= 0 ? input.setAttribute('aria-activedescendant', `${id}-${at}`) : input.removeAttribute('aria-activedescendant')
+  }
+  const go = (to) => { at = (to + shown.length) % shown.length; paint(); list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }
+  input.oninput = () => { at = -1; shown = []; draw(); list.scrollTop = 0 }
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown' && shown.length) { e.preventDefault(); go(at + 1) } else if (e.key === 'ArrowUp' && shown.length) { e.preventDefault(); go(at < 0 ? -1 : at - 1) } else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); shown[at]?.act() }
+  }
+  draw()
+  return { el: h('.chooser', h('.typed', icon('find'), input), list, none), input, draw }
+}
+
+/** Opens a chooser under a button. It closes before what was chosen is done. */
+export function menu(from, title, { items, other, ...rest }) {
+  const closing = (x) => x && { ...x, act: () => { dialog.close(); x.act() } }
+  const c = chooser({ label: title, ...rest, items: (typed) => items(typed).map(closing), other: other && ((typed) => closing(other(typed))) })
+  drop(from, h('div', h('h2', { id: 'says' }, title), c.el), c.draw)
+  c.input.focus()
+}

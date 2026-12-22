@@ -21,6 +21,7 @@ const goneAfter = 15 * time.Second
 type machine struct {
 	agent.Report
 	seen      time.Time
+	began     map[string]time.Time // when each model was first ready, by port and name; zero if it was before we looked
 	pool      *tunnel.Pool
 	transport *http.Transport
 }
@@ -72,6 +73,7 @@ func (f *fleet) report(r agent.Report) {
 			}
 		}
 	}
+	m.starts(r.Servers)
 	m.Report, m.seen = r, time.Now()
 	if m.pool == nil {
 		m.pool = tunnel.NewPool()
@@ -81,6 +83,23 @@ func (f *fleet) report(r agent.Report) {
 	if back || was != shape(r.Servers) {
 		f.changed()
 	}
+}
+
+// starts notes which models have come up since the last report. What is there at the first look may have run for days, and
+// one that stops answering for a while, or is loaded from disk again, isn't new.
+func (m *machine) starts(all []detect.Server) {
+	first, began := m.began == nil, map[string]time.Time{}
+	for _, s := range all {
+		for _, model := range s.Models {
+			key := strconv.Itoa(s.Port) + " " + model.ID
+			if at, known := m.began[key]; known || first {
+				began[key] = at
+			} else if s.State == detect.Ready && !s.Cloud {
+				began[key] = time.Now()
+			}
+		}
+	}
+	m.began = began
 }
 
 // shape is what matters of a machine's servers to someone choosing a model: not how busy they are.
@@ -408,8 +427,10 @@ type ModelView struct {
 	Spent string `json:"spent,omitempty"`
 	// Answered is when it last answered, a request or a test.
 	Answered *time.Time `json:"answered,omitempty"`
-	Speed    Speed      `json:"speed"`
-	Aliases  []string   `json:"aliases"`
+	// Since is when it came up, if that was after the gateway began to look.
+	Since   *time.Time `json:"since,omitempty"`
+	Speed   Speed      `json:"speed"`
+	Aliases []string   `json:"aliases"`
 }
 
 type ServerView struct {
@@ -470,6 +491,10 @@ func (f *fleet) view() []MachineView {
 					if stop := f.limit(server(rules, backend{machine: id, name: m.Name, model: model})); stop != nil && stop.quota {
 						mv.Spent = stop.short
 					}
+				}
+				if t := m.began[strconv.Itoa(s.Port)+" "+model.ID]; !t.IsZero() {
+					t = t.UTC().Truncate(time.Second)
+					mv.Since = &t
 				}
 				last := f.answered(at, model.ID)
 				if s.Tested != nil && s.Tested.Model == model.ID { // its clock may differ from ours

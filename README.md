@@ -8,7 +8,7 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/models-dark.png">
-  <img src="docs/models-light.png" alt="The Models page: names such as coding and fast on the left, with a line from each to the model that answers for it on one of three machines">
+  <img src="docs/models-light.png" alt="The Models page: one line for each name, such as coding and fast, with the model behind it, its machine, how it is doing, its speed and the tools that use it">
 </picture>
 
 *A demo with pretend machines and figures: `go run ./dev/demo`.*
@@ -19,8 +19,11 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
-- **Keeps your names steady.** Point `coding` at a model, and at others to fall back on. Change it in one place. When two
-  machines run the same model under different names, it offers to put both behind yours.
+- **Keeps your names steady.** Click the model beside `coding`, click another, and every tool uses it from the next request.
+  Or press Cmd K (Ctrl K) and type `coding qwen`. The old one stays as the fallback, and one click takes it all back. When
+  two machines run the same model under different names, it offers to put both behind yours.
+- **Says what is wrong.** Each name shows whether its model is ready, full, down, or replaced by a fallback, and why. A
+  model that has just started is offered at the top. Every failed request can be found, with its reason.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
   pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
   You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
@@ -206,9 +209,10 @@ Any tool's key can read these, so another program can plan its work around what 
 
 | Address | What it gives |
 |---|---|
-| `GET /api/fleet` | Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
+| `GET /api/fleet` | Each name, the model it goes to now and how it is doing. Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
+| `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow` |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add
 `run=` or `task=` to the usage address to see only those. Each answer names its model and machine in `X-Inferyard-Model`
@@ -228,4 +232,4 @@ them: `{"id": "machine spark-01", "tokens": 25000000, "atOnce": 4}`. The id is `
 
 ## Licence
 
-Apache 2.0. The typeface is [Overpass](https://github.com/RedHatOfficial/Overpass), under the SIL Open Font License.
+Apache 2.0.

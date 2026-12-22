@@ -2,12 +2,13 @@
 import { $, api, code, copy, dialog, h, icon, page, redraw, settle, state, sure, toast } from './ui.js'
 import { limits } from './limits.js'
 import { machines } from './machines.js'
-import { models, tracks } from './models.js'
+import { models, palette } from './models.js'
+import { readProblems, readRequests, requests } from './requests.js'
 import { tools } from './tools.js'
 import { readUsage, usage } from './usage.js'
 
-const main = $('main'), pages = { '': models, usage, limits, tools, machines }
-const route = () => { const r = location.hash.replace(/^#\/?/, '').replace(/^connect$/, 'tools'); return r in pages ? r : '' }
+const main = $('main'), pages = { '': models, requests, usage, limits, tools, machines }
+const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replace(/^connect$/, 'tools'); return r in pages ? r : '' }
 
 let arrived = false // a page was gone to and its heading hasn't been drawn yet
 page.render = () => {
@@ -19,8 +20,6 @@ page.render = () => {
   fresh.dataset.key = 'page-' + route()
   main.firstChild ? settle(main.firstChild, fresh) : main.append(fresh)
   redraw()
-  const map = main.querySelector('.map')
-  if (map) requestAnimationFrame(() => tracks(map))
   const top = arrived && main.querySelector('h1')
   if (top) { arrived = false; top.tabIndex = -1; top.focus() } // so that a screen reader says where we are
 }
@@ -32,8 +31,8 @@ page.load = async () => {
     if (!state.every.length) state.every = ((await (await fetch('/v1/models')).json()).data || []).map((m) => m.id)
   } else state.every = []
   // Drawn again only when something a person can see has changed.
-  const now = JSON.stringify([f.aliases, f.auto, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
-  Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], board: { ...board, each: board.each || {} } })
+  const now = JSON.stringify([f.aliases, f.auto, f.autoUse, board, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
+  Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, board: { ...board, each: board.each || {} } })
   if (now !== last) { last = now; if (route() !== 'usage') page.render() }
 }
 
@@ -76,7 +75,7 @@ function renewed(version) {
 }
 function start() {
   page.load().then(() => {
-    page.render()
+    page.render(); readProblems()
     source?.close()
     source = new EventSource('/api/events')
     source.addEventListener('hello', (e) => { $('live').textContent = ''; renewed(JSON.parse(e.data).page); page.load().catch(() => {}) })
@@ -84,7 +83,7 @@ function start() {
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
-      clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage() }, 300) })
+      clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') readRequests(); if (r.error) readProblems() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting…' }
   }).catch(() => {})
 }
@@ -94,11 +93,10 @@ addEventListener('hashchange', () => {
   if (dialog.open) dialog.close()
   state.join = state.secret = state.made = ''; state.heard = null
   if (route() === 'usage') state.usage = null
+  if (route() === 'requests') state.requests = null
   arrived = true; page.render(); scrollTo(0, 0)
 })
-const redrawn = () => { const m = document.querySelector('.map'); if (m) tracks(m) }
-new ResizeObserver(redrawn).observe(document.body)
-document.fonts?.ready.then(redrawn)
+addEventListener('keydown', (e) => { if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !$('top').hidden) { e.preventDefault(); palette() } })
 $('skip').onclick = (e) => { e.preventDefault(); main.focus() } // the address says which page, so the link can't use it
 const link = location.hash.match(/^#\/open\/([\w-]+)$/)?.[1]
 if (link) { // from "inferyard open". The code is taken out of the address before anything else.
