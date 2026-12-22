@@ -44,6 +44,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   its prompt should need, is left alone, and requests go to the next choice. It is tested, never while it is busy, and
   used again by itself once it answers. A long prompt is never cut off: another server is asked beside it, and the first
   to answer is used.
+- **Tells you when something is down.** Give it a webhook from Slack, Discord, Google Chat or Mattermost, or an ntfy.sh topic
+  for your phone. [Prometheus](#watching-it) can read it too, and usage downloads as a file.
 
 It never starts, stops or changes a model server.
 
@@ -227,6 +229,38 @@ the request is refused and says so.
 
 If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
 
+## Watching it
+
+**Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and
+when it is back; if you like, the same of every model. Each change is told once, and only after it has lasted 30 seconds,
+so a restart makes no noise. A message that doesn't arrive is tried three more times over two and a half minutes.
+
+Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any other address gets a `POST` like this:
+
+```json
+{"text": "coding is on its fallback, Qwen4-35B on studio. DeepSeek-V4.1-Flash isn't running.",
+ "changes": [{"kind": "name", "name": "coding", "state": "fallback", "text": "…", "since": "2026-12-21T21:40:07Z"}]}
+```
+
+`kind` is `name` or `model`, a model also has its `machine`, and `state` is `ready`, `fallback` or `down`.
+
+**Prometheus** reads `/metrics` with any tool's key that has no limits. The panel behind the bell makes one and gives you the
+lines for `prometheus.yml`.
+
+| Metric | What it says |
+|---|---|
+| `inferyard_name_up`, `inferyard_name_on_fallback`, `inferyard_name_running` | How each name is doing, and how many of its requests are running |
+| `inferyard_model_up`, `inferyard_machine_up` | Whether each model that is offered can answer, and each machine is connected. A model that has stopped leaves the list, so watch the names your tools use. Models at clouds are left out |
+| `inferyard_server_slots`, `inferyard_server_running`, `inferyard_server_waiting` | How busy each server says it is |
+| `inferyard_requests_total` | Requests by tool, model, machine and how they ended: `answered`, `failed`, `limited`, or `left` by the tool |
+| `inferyard_tokens_total` | Tokens `read`, `cached` and `written`, by tool, model and machine |
+| `inferyard_first_token_seconds`, `inferyard_request_seconds` | How long answers took to begin and to end, as histograms by model and machine |
+
+The totals begin again when the gateway restarts, which Prometheus expects.
+
+**A file.** Download on the Usage page, or `GET /api/usage.csv?hours=24`, gives one line for each request, without a word of what
+was said. Its sums are the page's.
+
 ## For other programs
 
 Any tool's key can read these, so another program can plan its work around what is running:
@@ -236,6 +270,7 @@ Any tool's key can read these, so another program can plan its work around what 
 | `GET /api/fleet` | Each name, the model it goes to now and how it is doing. Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
 | `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
+| `GET /api/usage.csv?hours=24` | The same requests one by one, for a spreadsheet |
 | `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow` |
 
 Send `X-Inferyard-Run`, `X-Inferyard-Task` or `X-Inferyard-Agent` with a request to have it counted under them, and add

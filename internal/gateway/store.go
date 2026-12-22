@@ -55,6 +55,8 @@ type state struct {
 	Auto map[string]string `json:"auto,omitempty"`
 	// Limits are those of everything together, of each key without its own, and of machines and models, by scope.
 	Limits map[string]Rule `json:"limits,omitempty"`
+	// Tell is who hears when a name can't be answered.
+	Tell Tell `json:"tell,omitzero"`
 	// Sessions are the browsers signed in to the page.
 	Sessions []Session `json:"sessions,omitempty"`
 }
@@ -416,6 +418,26 @@ func (st *Store) DropAlias(name string) error {
 	defer st.mu.Unlock()
 	st.s.Aliases = slices.DeleteFunc(st.s.Aliases, func(a Alias) bool { return a.Name == name })
 	return st.save()
+}
+
+func (st *Store) Tell() Tell {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.s.Tell
+}
+
+func (st *Store) SetTell(t Tell) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.s.Tell = t
+	return st.save()
+}
+
+// joined says whether a machine is still one of ours.
+func (st *Store) joined(id string) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return slices.ContainsFunc(st.s.Machines, func(m Machine) bool { return m.ID == id })
 }
 
 func (st *Store) shared(at string, byDefault bool) bool {

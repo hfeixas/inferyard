@@ -1,5 +1,5 @@
 // Usage: how much was asked for, when, by whom and of which model.
-import { api, capital, count, h, page, plural, rate, span, state } from './ui.js'
+import { api, capital, count, h, icon, page, plural, rate, span, state } from './ui.js'
 import { clock, table } from './requests.js'
 
 const reading = async () => { state.usage = await api('GET', '/usage?hours=' + state.hours); page.render() }
@@ -10,7 +10,7 @@ export function usage() {
   if (!u) { readUsage(); return h('p.soft', 'Reading the log…') }
   const sum = (k) => u.clients.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
   const period = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; readUsage() } }, t)))
-  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), period)
+  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), h('.buttons', period, u.requests > 0 && h('a.button', { href: '/api/usage.csv?hours=' + state.hours, download: '' }, icon('save'), 'Download')))
   if (!u.requests) return h('div', head, h('.panel.row', h('p.soft', 'No requests in this period.')))
   const legend = h('.legend', h('span', h('i.kept'), 'Read from a cache'), h('span', h('i'), 'Not cached'))
   const groups = [['By tool', 'clients', 1], ['By run', 'runs', 0]].filter(([, k, n]) => u[k].length > n)

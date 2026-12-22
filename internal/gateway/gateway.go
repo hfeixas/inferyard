@@ -32,6 +32,7 @@ type Gateway struct {
 	paths   paths
 	events  *events
 	doors   *doors
+	watcher *watcher
 	log     *slog.Logger
 	version string
 	// identity is what agents know this gateway by.
@@ -56,7 +57,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit = gate.full
@@ -115,7 +116,12 @@ func (g *Gateway) Handler() http.Handler {
 		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": names, "auto": g.autos(), "autoUse": auto, "autoNow": g.paths.of(Auto)})
 	}))
 	mux.HandleFunc("GET /api/usage", g.usage)
+	mux.HandleFunc("GET /api/usage.csv", g.usageFile)
 	mux.HandleFunc("GET /api/requests", g.requests)
+	mux.HandleFunc("GET /metrics", g.reads(g.metrics))
+	for _, how := range []string{"GET", "PUT", "POST"} {
+		mux.HandleFunc(how+" /api/tell", g.admin(g.tell))
+	}
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
 	mux.HandleFunc("POST /api/session", g.signIn)
 	mux.HandleFunc("DELETE /api/session", g.signOut)

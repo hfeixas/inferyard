@@ -44,6 +44,10 @@ func started(t *testing.T, find func() []detect.Server) (*Agent, func() Report) 
 	var mu sync.Mutex
 	var got Report
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/report" { // another agent on this machine finds this server too, and asks what it is
+			http.NotFound(w, r)
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		got = Report{}

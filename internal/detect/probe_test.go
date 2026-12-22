@@ -12,6 +12,9 @@ import (
 func TestADroppedConnectionIsTriedAgain(t *testing.T) {
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" { // an agent that runs on this machine, asking what this is
+			return
+		}
 		if n.Add(1)%2 == 1 {
 			c, _, _ := http.NewResponseController(w).Hijack()
 			c.Close()

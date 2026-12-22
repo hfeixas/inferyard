@@ -102,6 +102,8 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			if g.gate.tell(client.ID, stop) {
 				g.ledger.add(rec)
 				g.events.say("request", rec)
+			} else { // the log hears of it once in a while, the counters each time
+				g.ledger.tallies.add(rec)
 			}
 		}
 		limited := func(stop *refusal) {

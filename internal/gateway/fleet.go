@@ -529,6 +529,13 @@ func (f *fleet) view() []MachineView {
 	return out
 }
 
+func (f *fleet) online(id string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	m := f.machines[id]
+	return m != nil && time.Since(m.seen) <= goneAfter
+}
+
 func (f *fleet) forget(id string) {
 	f.mu.Lock()
 	if m := f.machines[id]; m != nil {

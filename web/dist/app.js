@@ -1,4 +1,5 @@
 // The gateway's pages: which one is open, keeping it up to date, and signing in.
+import { alerts, readAlerts } from './alerts.js'
 import { $, api, code, copy, dialog, h, icon, page, redraw, settle, state, sure, toast } from './ui.js'
 import { limits } from './limits.js'
 import { machines } from './machines.js'
@@ -59,6 +60,8 @@ const freshKey = () => sure('Make a new admin key?', ['The old one stops working
 
 const away = (act) => async () => { $('me').hidePopover(); await act() }
 $('who').append(icon('person'))
+$('bell').append(icon('bell'))
+$('bell').onclick = alerts
 $('me').append(h('p.small.soft', 'This browser is signed in for 90 days, with a key of its own.'),
   h('button.plain', { onclick: away(async () => { await api('DELETE', '/session'); location.reload() }) }, 'Sign out'),
   h('button.plain', { onclick: away(async () => { await api('DELETE', '/sessions'); toast('Every other browser is signed out') }) }, 'Sign out everywhere else'),
@@ -77,7 +80,7 @@ function renewed(version) {
 }
 function start() {
   page.load().then(() => {
-    page.render(); readProblems()
+    page.render(); readProblems(); readAlerts().catch(() => {})
     source?.close()
     source = new EventSource('/api/events')
     source.addEventListener('hello', (e) => { $('live').textContent = ''; renewed(JSON.parse(e.data).page); page.load().catch(() => {}) })

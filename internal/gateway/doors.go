@@ -107,7 +107,7 @@ func tooMany(w http.ResponseWriter, wait time.Duration) string {
 func (g *Gateway) watched(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := first(keyOf(r), g.sessionOf(r))
-		if p := r.URL.Path; p == "/api/session" || !(apiAt(p) != "" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/agent/")) {
+		if p := r.URL.Path; p == "/api/session" || !(apiAt(p) != "" || p == "/metrics" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/agent/")) {
 			key = "" // the page itself opens for anyone, and signing in knocks for itself
 		}
 		if wait := g.doors.knock(address(r), key, func() bool { return g.store.knows(key) }); wait > 0 {

@@ -8,6 +8,7 @@
 // MODULES may name a folder that has playwright-core and axe-core already, and BROWSER a Chromium to use.
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 
 const from = (names) => {
   for (const dir of [...(process.env.MODULES || '').split(':').filter(Boolean), process.cwd()]) for (const n of names) {
@@ -45,7 +46,7 @@ async function check(page, where) {
 }
 
 const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
-const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'],
+const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
   ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', '.model h4 .link', 'one model'], ['#/requests', '.blocks .link', 'one request']]
@@ -220,6 +221,24 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('nav a', { hasText: 'Usage' }).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())
+  // Alerts, to an address that listens here, and then to one that doesn't.
+  const got = [], ear = createServer((q, a) => { let s = ''; q.on('data', (d) => { s += d }); q.on('end', () => { got.push(JSON.parse(s)); a.end() }) })
+  await new Promise((r) => ear.listen(0, '127.0.0.1', r)); const here = `http://127.0.0.1:${ear.address().port}/hook`
+  await page.locator('#bell').focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
+  await page.locator('#tellurl').focus(); await page.keyboard.type('nowhere'); await press('Enter')
+  await page.waitForFunction(() => /must start with https/.test(document.querySelector('#tellerr')?.innerText)); say(await page.locator('#tellurl').getAttribute('aria-invalid') === 'true', 'an address that is none is refused, beside its field')
+  await page.locator('#tellurl').fill(here); await to(/^Save and send a test/); await press('Enter')
+  await page.waitForFunction(() => /It should be there now/.test(document.querySelector('#toast').innerText)); say(got.length === 1 && /can reach you here/.test(got[0].text), 'keyboard: set an address for alerts, and a test arrives', JSON.stringify(got))
+  await to(/^Save$/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }); say(await page.locator('#bell').getAttribute('aria-label') === 'Alerts, on', 'the bell says they are on')
+  ear.closeAllConnections(); ear.close(); await page.locator('#bell').click(); await page.locator('button:has-text("Save and send a test")').click()
+  await page.waitForFunction(() => /didn’t arrive|didn't arrive/.test(document.querySelector('#tellerr')?.innerText)); say(/didn’t arrive/.test(await page.locator('#bell').getAttribute('aria-label')), 'one that doesn’t arrive is said in the panel and on the bell', await page.locator('#bell').getAttribute('aria-label'))
+  await page.locator('#tellurl').fill(''); await page.locator('dialog button:text-is("Save")').click(); await page.waitForSelector('dialog', { state: 'hidden' }); say(await page.locator('#bell').getAttribute('aria-label') === 'Alerts, off', 'an empty address turns them off')
+  // Usage as a file, and metrics with the key the panel makes.
+  const [file] = await Promise.all([page.waitForEvent('download'), page.locator('a:has-text("Download")').click()]), rows = readFileSync(await file.path(), 'utf8').trim().split('\n')
+  say(/^inferyard-usage-\d{4}-\d\d-\d\d\.csv$/.test(file.suggestedFilename()) && rows[0].startsWith('at,tool,') && rows.length > 100, 'usage comes as a file', `${file.suggestedFilename()}, ${rows.length} rows`)
+  await page.locator('#bell').click(); await page.locator('.more summary').click(); await page.locator('button:has-text("Make a key and copy")').click()
+  const key = await (await page.waitForFunction(() => document.querySelector('dialog pre').innerText.match(/credentials: (iy_[\w-]+)/)?.[1])).jsonValue(), read = await fetch(base + '/metrics', { headers: { Authorization: 'Bearer ' + key } })
+  say(read.ok && /^inferyard_name_up\{name="coding"\} 1$/m.test(await read.text()), 'Prometheus can read the metrics with the key made for it', String(read.status)); await press('Escape')
   say(!page.errors.length, 'no errors by keyboard', page.errors.join('\n    '))
 })().catch((e) => say(false, 'keyboard', e.message.split('\n')[0]))])
 await browser.close()

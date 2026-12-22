@@ -365,3 +365,8 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
  .pane>header{padding-left:18px}.pane>.body,.pane>footer{padding-inline:18px}
  .targets li{grid-template-columns:auto minmax(0,1fr) auto auto auto}
 }
+
+/* Alerts */
+#bell{position:relative}
+#bell.bad::after{content:'';position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--bad);border:1.5px solid var(--bg)}
+.more{border-top:1px solid var(--rule);margin-top:20px;padding-top:14px}.more summary{cursor:pointer;min-height:24px;font-weight:550;font-size:14px}.more[open] summary{margin-bottom:10px}
