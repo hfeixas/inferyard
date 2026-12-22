@@ -26,24 +26,17 @@ type AzurePrice struct {
 
 var (
 	meterWords = strings.NewReplacer("data zone", "dz", "-", " ", "_", " ")
-	// Words that say what a line is for. The rest is the model.
+	// Words that say what a line is for. The rest is the model, or the model in bulk, sooner, trained or by sound, which is then
+	// no name of a model.
 	meterSays = map[string]string{
 		"inp": "in", "in": "in", "input": "in", "inpt": "in", "outp": "out", "out": "out", "opt": "out", "output": "out", "outpt": "out",
 		"cd": "cached", "cached": "cached", "cache": "cached", "cchd": "cached", "ch": "cached", "wr": "saved",
 		"gl": "global", "glb": "global", "glbl": "global", "global": "global", "dz": "zone", "dzone": "zone", "datazone": "zone",
 		"l": "long", "longco": "long", "loco": "long", "shortco": "", "shco": "", "std": "", "new": "", "us": "", "usa": "",
 	}
-	// Words of lines that aren't for asking a model in the usual way: in bulk, sooner, later, trained, or by sound.
-	meterNot = map[string]bool{}
 	families = []string{"deepseek", "kimi", "grok", "mistral", "llama", "phi", "mai", "gpt", "glm", "minimax"}
 	kimiK    = regexp.MustCompile(`^k(\d)`)
 )
-
-func init() {
-	for _, w := range strings.Fields("batch flex pp priority ft sft rft finetuned dev prefill sample train training grader hosting regnl rgnl regional txt text img image aud audio rt 12hr") {
-		meterNot[w] = true
-	}
-}
 
 // AzureName is what a model's name and Azure's names for its prices have in common. hint is the family that a product is of.
 func AzureName(id, hint string) string {
@@ -108,14 +101,12 @@ func AzurePrices(list []AzureMeter) map[string]AzurePrice {
 			continue
 		}
 		price = math.Round(price*1e6) / 1e6
-		at, name, usual := slot{}, "", true
+		at, name := slot{}, ""
 		for _, w := range words {
 			says, known := meterSays[w]
 			switch {
 			case w == "sp":
 				name += "speciale"
-			case meterNot[w] && !(w == "text" && strings.Contains(m.Name, "embedding")):
-				usual = false
 			case !known:
 				name += w
 			case says == "zone":
@@ -129,7 +120,7 @@ func AzurePrices(list []AzureMeter) map[string]AzurePrice {
 		if at.what == "" && strings.Contains(name, "embedding") {
 			at.what = "in"
 		}
-		if !usual || name == "" || at.what == "" || price < 0 {
+		if name == "" || at.what == "" || price < 0 {
 			continue
 		}
 		if strings.Contains(product, "fireworks") && !strings.HasPrefix(name, "fw") {
