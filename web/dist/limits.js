@@ -1,17 +1,26 @@
 // Limits: what everything may use, on one board, and the panel that sets them.
-import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, page, pane, plural, sheet, state, toast } from './ui.js'
+import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, money, page, pane, plural, sheet, state, toast } from './ui.js'
+import { priceNote } from './prices.js'
 
 const nice = (from, to) => { const out = []; for (let d = from; d <= to; d *= 10) for (const m of [1, 1.5, 2, 3, 4, 5, 6, 8]) if (d * m <= to) out.push(d * m); return out }
 const tokens = nice(1e4, 5e8)
 
-/** The four things that can be limited. stops are what the slider offers, before "No limit". */
+/** What can be limited. stops are what the slider offers, before "No limit". */
 const kinds = {
   tokens: { title: 'Tokens a day', short: 'Tokens today', now: 'used today', stops: tokens, ticks: [1e4, 1e5, 1e6, 1e7, 1e8], hint: 'Read and written. What comes from a cache is free.', used: (u) => u.tokens, best: (u) => [u.busiest, 'busiest earlier day this week'], say: (n) => `${count(n)} tokens a day` },
   cloud: { title: 'Cloud tokens a day', short: 'Cloud tokens today', now: 'used today', stops: [0, ...tokens], ticks: [0, 1e5, 1e6, 1e7, 1e8], hint: 'Counted in the above too. These may cost money.', used: (u) => u.cloud, best: (u) => [u.busiestCloud, 'busiest earlier day this week'], say: (n) => n ? `${count(n)} at clouds a day` : 'never a cloud' },
+  money: { title: 'Dollars a day', short: 'Spent today', now: 'spent today', stops: [0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000], ticks: [0.5, 2, 10, 50, 200], hint: 'What clouds ask, by the prices you set.', used: (u) => u.money, best: (u) => [u.busiestMoney, 'busiest earlier day this week'], say: (n) => `${money(n)} a day` },
+  month: { title: 'Dollars a month', short: 'Spent this month', now: 'spent this month', stops: [5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000], ticks: [5, 20, 75, 300, 1500], hint: 'It starts again on the first of the month.', used: (u) => u.month, best: (u) => [u.lastMonth, 'last month'], say: (n) => `${money(n)} a month` },
   atOnce: { title: 'Requests at once', short: 'Running now', now: 'running now', stops: [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64], ticks: [1, 2, 4, 8, 16, 32], hint: 'How many may run at the same time.', used: (u) => u.now, best: (u) => [u.peak, 'most so far'], say: (n) => `${n} at once` },
   perMinute: { title: 'Requests a minute', short: 'This minute', now: 'in the last minute', stops: [1, 2, 3, 4, 6, 8, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300, 400, 600, 1000], ticks: [1, 4, 10, 40, 100, 400], hint: 'How many may start in any 60 seconds.', used: (u) => u.minute, best: (u) => [u.peakMinute, 'most so far'], say: (n) => `${n.toLocaleString()} a minute` },
 }
-const shown = (kind, n) => kind === 'cloud' && n === 0 ? 'Never' : count(n)
+const dollars = (kind) => kind === 'money' || kind === 'month'
+const much = (kind, n) => dollars(kind) ? money(n) : count(n)
+const shown = (kind, n) => kind === 'cloud' && n === 0 ? 'Never' : much(kind, n)
+
+/** These are about clouds alone, so they are left out where there is none, and no limit for one. */
+const away = ['cloud', 'money', 'month']
+const inUse = () => { const b = state.board, rows = [b.all, b.each, ...b.keys]; return Object.keys(kinds).filter((k) => !away.includes(k) || state.clouds.length > 0 || rows.some((r) => holds(r, k) !== undefined || (r.use && kinds[k].used(r.use) > 0))) }
 
 /** What holds for a row: its own limit, or for a tool the one every tool has. */
 function holds(row, kind) {
@@ -40,31 +49,31 @@ export function limits() {
   if (!b) return h('p.soft', 'One moment…')
   const all = { ...b.all, name: 'Everything together' }, each = { ...b.each, id: 'each', name: 'Every tool', kind: 'each' }
   const left = Math.max(0, new Date(b.ends) - Date.now()), hours = Math.floor(left / 36e5), wait = hours ? `${plural(hours, 'hour')}` : plural(Math.max(1, Math.round(left / 6e4)), 'minute')
-  const group = (name, note, rows) => rows.length ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 5, scope: 'rowgroup' }, name, note && h('small', note))), rows) : null
+  const group = (name, note, rows) => rows.length ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note))), rows) : null
   return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Click any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`))),
-    h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', Object.keys(kinds).map((k) => gauge(all, k)))),
-    h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board', h('colgroup', h('col'), Object.keys(kinds).map(() => h('col'))),
-      h('thead', h('tr', h('td'), Object.values(kinds).map((k) => h('th', { scope: 'col' }, k.short)))),
+    h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', { style: { '--n': inUse().length } }, inUse().map((k) => gauge(all, k)))),
+    h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
+      h('thead', h('tr', h('td'), inUse().map((k) => h('th', { scope: 'col' }, kinds[k].short)))),
       group('Tools', 'A tool that reaches a limit is told why, and when to ask again.', [row(each, 'For each one without a limit of its own'), ...keyRows().map((k) => row(k, k.use.refused ? `Turned away ${plural(k.use.refused, 'time')} today` : ''))]),
       group('Machines', 'Requests go to the next choice, or wait their turn.', b.machines.map((m) => row({ ...m, kind: 'machine' }, m.here ? '' : 'Offline'))),
-      group('Models', '', b.models.map((m) => row({ ...m, kind: 'model' }, m.here ? '' : 'Not running'))))))
+      group('Models', '', b.models.map((m) => row({ ...m, kind: 'model' }, m.here ? '' : 'Not running'))))), priceNote())
 }
 
 const rules = (r) => [r.models?.length && 'Only ' + listed(r.models), r.until && (over(r) ? 'Ended on ' : 'Until ') + lastDay(r.until)].filter(Boolean)
 const row = (r, note) => h('tr' + (r.kind === 'machine' || r.kind === 'model' ? '.three' : ''), { 'data-key': 'limits ' + r.id }, h('th', { scope: 'row' }, h('button.link', { 'aria-label': 'Limits for ' + r.name, onclick: () => limit(r) }, r.name), [...rules(r), note].filter(Boolean).map((t) => h('small', t))),
-  Object.keys(kinds).map((k) => k === 'cloud' && (r.kind === 'machine' || r.kind === 'model') ? h('td.no', h('span.na', { title: 'Set it for a tool, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
+  inUse().map((k) => away.includes(k) && (r.kind === 'machine' || r.kind === 'model') ? h('td.no', h('span.na', { title: 'Set it for a tool, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
 
 function cell(r, k) {
   const most = holds(r, k), what = kinds[k], used = r.use ? what.used(r.use) : undefined
   const open = { onclick: () => limit(r, k) }, says = h('span.sr', `${what.short}, ${r.name}: `)
   if (!r.use) return h('button.cell', open, h('span', says, most === undefined ? 'No limit' : h('b', shown(k, most)), h('span.set', most === undefined ? 'Set' : 'Change')))
   if (most === 0) return h('button.cell', open, h('span', says, h('span.never', 'Never'), h('span.set', 'Change')))
-  return h('button.cell' + (most === undefined ? '.free' : ''), open, h('span', says, h('b', count(used)), most !== undefined ? ` of ${count(most)}` : h('span.set', 'Set a limit')), most !== undefined && meter(used, most))
+  return h('button.cell' + (most === undefined ? '.free' : ''), open, h('span', says, h('b', much(k, used)), most !== undefined ? ` of ${much(k, most)}` : h('span.set', 'Set a limit')), most !== undefined && meter(used, most))
 }
 
 function gauge(r, k) {
   const most = holds(r, k), what = kinds[k], used = what.used(r.use)
-  return h('button.gauge', { onclick: () => limit(r, k) }, h('span.what', what.short), h('span.much', count(used)), h('span.of', most === undefined ? 'No limit' : most === 0 ? 'Clouds are never used' : `of ${count(most)}`), most > 0 && meter(used, most))
+  return h('button.gauge', { onclick: () => limit(r, k) }, h('span.what', what.short), h('span.much', much(k, used)), h('span.of', most === undefined ? 'No limit' : most === 0 ? 'Clouds are never used' : `of ${much(k, most)}`), most > 0 && meter(used, most))
 }
 
 // The panel --------------------------------------------------------------------------------------------------------------
@@ -78,8 +87,9 @@ function place(stops, n) {
   return (i - 1 + (a ? Math.log(n / a) / Math.log(b / a) : n / b)) / stops.length
 }
 
-/** A number as people write it: 500000, 500K, 1.5M. */
-export function amount(text) {
+/** A number as people write it: 500000, 500K, 1.5M, and dollars with their cents. */
+export function amount(text, cents) {
+  if (cents) { const n = text.trim().replace(/^\$\s*/, '').replaceAll(',', ''); return /^\d+(\.\d+)?$/.test(n) ? Math.round(n * 100) / 100 : NaN }
   const m = text.trim().replaceAll(/[ ,_]/g, '').match(/^(\d+(?:\.\d+)?)([kmb]?)$/i)
   return m ? Math.round(m[1] * { '': 1, k: 1e3, m: 1e6, b: 1e9 }[m[2].toLowerCase()]) : NaN
 }
@@ -103,9 +113,9 @@ function dial(kind, own, use, rest, hits) {
     range.setAttribute('aria-valuetext', n === undefined ? 'No limit' : what.say(n))
     track.style.setProperty('--at', n === undefined ? 1 : Math.min(1, place(stops, n)))
     track.className = 'track' + (n === undefined ? ' free' : used > 0 && used >= n && kind !== 'atOnce' ? ' past' : '')
-    if (!typing) { field.value = now === undefined ? '' : now === -1 ? 'No limit' : kind === 'cloud' && now === 0 ? 'Never' : written(now); err.textContent = ''; field.removeAttribute('aria-invalid') }
+    if (!typing) { field.value = now === undefined ? '' : now === -1 ? 'No limit' : kind === 'cloud' && now === 0 ? 'Never' : dollars(kind) ? money(now) : written(now); err.textContent = ''; field.removeAttribute('aria-invalid') }
     same.hidden = rest === undefined || now === undefined
-    already.textContent = n > 0 && used >= n && (kind === 'tokens' || kind === 'cloud') ? `${count(used)} are used already, so this stops it until midnight.${hits.length ? ` ${listed(hits)} ${hits.length === 1 ? 'uses' : 'use'} it now.` : ''}` : ''
+    already.textContent = n > 0 && used >= n && (kind === 'tokens' || away.includes(kind)) ? `${dollars(kind) ? `${money(used)} is spent already, so this keeps it from clouds until ${kind === 'money' ? 'midnight' : 'the end of the month'}` : `${count(used)} are used already, so this stops it until midnight`}.${hits.length ? ` ${listed(hits)} ${hits.length === 1 ? 'uses' : 'use'} it now.` : ''}` : ''
   }
   range.oninput = () => { const i = +range.value; now = i === end ? (rest === undefined ? undefined : -1) : stops[i]; draw() }
   const read = () => {
@@ -114,21 +124,21 @@ function dial(kind, own, use, rest, hits) {
     else if (/^(no limit|none|no)$/i.test(t)) now = rest === undefined ? undefined : -1
     else if (kind === 'cloud' && /^never$/i.test(t)) now = 0
     else {
-      const n = amount(t)
-      if (isNaN(n) || (n === 0 && kind !== 'cloud')) { err.textContent = `Write a number, such as ${kind === 'atOnce' ? '4' : kind === 'perMinute' ? '30' : '500K or 2M'}, or leave it empty.`; field.setAttribute('aria-invalid', 'true'); return false }
+      const n = amount(t, dollars(kind))
+      if (isNaN(n) || (n === 0 && kind !== 'cloud')) { err.textContent = `Write a number, such as ${kind === 'atOnce' ? '4' : kind === 'perMinute' ? '30' : dollars(kind) ? '5 or 2.50' : '500K or 2M'}, or leave it empty.`; field.setAttribute('aria-invalid', 'true'); return false }
       now = n
     }
     draw(document.activeElement === field)
     err.textContent = ''
     return true
   }
-  field.oninput = () => { if (!isNaN(amount(field.value)) || !field.value.trim()) read() }
+  field.oninput = () => { if (!isNaN(amount(field.value, dollars(kind))) || !field.value.trim()) read() }
   field.onchange = () => { if (read()) draw() }
   draw()
   return { kind, field, read, value: () => now,
     el: h('.dial', h('.over', h('label', { for: kind }, what.title), h('small', what.hint), field), track,
       h('.ticks', { 'aria-hidden': 'true' }, what.ticks.map((n) => h('span', { style: { '--p': place(stops, n) } }, shown(kind, n))), h('span', 'No limit')),
-      h('.marks', used !== undefined && h('span', used > 0 && h('i.today'), h('b', count(used)), ' ' + what.now), best > 0 && h('span', h('i.best'), h('b', count(best)), ' ' + bestSays), same), already, err) }
+      h('.marks', used !== undefined && h('span', used > 0 && h('i.today'), h('b', much(kind, used)), ' ' + what.now), best > 0 && h('span', h('i.best'), h('b', much(kind, best)), ' ' + bestSays), same), already, err) }
 }
 
 const about = {
@@ -140,10 +150,10 @@ const about = {
 export function limit(r, focus) {
   const isKey = r.kind === 'key', place = r.id.startsWith('machine ') || r.id.startsWith('model '), rest = isKey ? state.board.each : {}
   const hits = state.aliases.filter((a) => r.id === 'model ' + (a.model || '').toLowerCase() || (r.id.startsWith('machine ') && a.machine === r.name)).map((a) => a.name)
-  const dials = Object.keys(kinds).filter((k) => !(place && k === 'cloud')).map((k) => dial(k, r[k], r.use, rest[k] || (k === 'cloud' && rest[k] === 0) ? rest[k] : undefined, hits))
+  const dials = Object.keys(kinds).filter((k) => !away.includes(k) || !place && inUse().includes(k)).map((k) => dial(k, r[k], r.use, rest[k] || (k === 'cloud' && rest[k] === 0) ? rest[k] : undefined, hits))
   const err = h('p.err', { role: 'alert' }), name = isKey && h('input', { id: 'called', value: r.name, autocomplete: 'off', maxlength: 60 })
   const only = isKey ? someModels(r.models || []) : null, until = isKey ? ending(r.until) : null
-  const old = Object.fromEntries(['tokens', 'cloud', 'atOnce', 'perMinute', 'models', 'until'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))
+  const old = Object.fromEntries(['tokens', 'cloud', 'money', 'month', 'atOnce', 'perMinute', 'models', 'until'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))
   const back = () => isKey ? api('PUT', '/keys/' + r.id, { name: r.name, ...old }) : api('PUT', '/limits', { id: r.id, name: r.name, ...old })
   const send = async (wish) => {
     try { await (isKey ? api('PUT', '/keys/' + r.id, { name: name.value, ...wish }) : api('PUT', '/limits', { id: r.id, name: r.name, ...wish })); dialog.close(); await page.load(); page.render(); toast('Saved', back) } catch (x) { err.textContent = x.message }

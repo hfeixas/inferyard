@@ -47,7 +47,7 @@ async function check(page, where) {
 
 const pages = { Models: '#/', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
-  ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'],
+  ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
   ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
@@ -241,6 +241,19 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.goto(base + '/#/'); await page.waitForFunction(() => /Used up today/.test(document.querySelector('.yard')?.innerText) && /fast is stopped until midnight/.test(document.querySelector('.titled')?.innerText)); say(true, 'and Models says why, for the model and for the name')
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
   await page.waitForFunction(() => !/of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); const again = await ask('fast'); say(again.ok, 'keyboard: took it off again', String(again.status)); await again.text()
+  // Prices, and a limit in dollars that keeps to them.
+  await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Set prices')
+  say((await page.locator('.prices tbody th').first().innerText()).startsWith('grok-4.7'), 'the models in use come first among the prices', await page.locator('.prices tbody').innerText())
+  await to(/^Show 1\d models/); await press('Enter'); await page.getByLabel('gpt-6-luna, Read').focus(); await page.keyboard.type('a lot'); await press('Enter')
+  await page.waitForFunction(() => /gpt-6-luna: write what/.test(document.querySelector('dialog .err')?.textContent)); say(/gpt-6-luna, Read/.test(await focused()), 'a price that is no number is explained, and you are taken to it', await focused())
+  await page.getByLabel('gpt-6-luna, Read').fill('$1000'); await page.getByLabel('gpt-6-luna, Written').fill('2000'); await saves()
+  await opens('Limits for keyboard test'); await page.locator('#cloud').fill(''); await page.locator('#money').fill('0.5'); await to(/^Any$/); await press('Enter'); await saves()
+  const dear = await ask('gpt-6-luna'), why = await dear.text(); say(dear.status === 429 && /could cost \$16\.\d\d\. This key has \$0\.50 of its \$0\.50 left for today/.test(why), 'a request that could cost more than is left is not sent', `${dear.status} ${why}`)
+  const blind = await ask('gpt-5.4-mini'), says = await blind.text(); say(blind.status === 403 && /gpt-5\.4-mini has no price/.test(says), 'nor one whose price nobody knows', `${blind.status} ${says}`)
+  const paid = await ask('grok-4.7'); say(paid.ok, 'and one that fits is', String(paid.status)); await paid.text()
+  await page.waitForFunction(() => /\$0\.00006\s*of \$0\.50/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'the board shows what it cost')
+  await page.goto(base + '/#/usage'); await page.waitForSelector('.figures.four'); say(/Spent at clouds\s+\$\d/.test(await page.locator('.figures').innerText()), 'Usage says what was spent', await page.locator('.figures').innerText())
+  await page.getByRole('button', { name: 'Dollars', exact: true }).focus(); await press('Enter'); await page.waitForFunction(() => /^Dollars over time/.test(document.querySelector('[aria-label="Over time"]').innerText)); say(/\$/.test(await page.locator('.plot .grid').first().innerText()), 'keyboard: and when, in dollars')
   // A machine that is removed is gone, and stays gone, with its agent still running.
   await mouse // which uses the model that tower runs
   await page.goto(base + '/#/machines'); await page.waitForSelector('.card'); await opens('Remove tower')

@@ -63,7 +63,7 @@ func (y *yard) settled(id string) Use {
 			y.g.gate.mu.Lock()
 			defer y.g.gate.mu.Unlock()
 			for scope, a := range y.g.gate.all {
-				if a.now != 0 || a.held != 0 || a.heldCloud != 0 {
+				if a.now != 0 || a.held != 0 || a.heldCloud != 0 || a.heldMoney != 0 {
 					y.t.Fatalf("nothing is running, and still something is held for %s: %+v", scope, a)
 				}
 			}

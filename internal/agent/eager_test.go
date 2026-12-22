@@ -93,6 +93,10 @@ func TestABurstIsNotLost(t *testing.T) {
 func TestWorkIsNotAskedForTwice(t *testing.T) {
 	var asked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" { // an agent that runs on this machine has found the port, and wants to know what it is
+			w.WriteHeader(404)
+			return
+		}
 		asked.Add(1)
 		io.ReadAll(r.Body)
 		time.Sleep(unseen + 50*time.Millisecond)

@@ -3,6 +3,7 @@ package gateway
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hfeixas/inferyard/internal/detect"
 )
 
 // Limits are what a key, a machine, a model or everything together may use. What is zero has no limit. Models and Until are
@@ -20,6 +23,8 @@ type Limits struct {
 	PerMinute int       `json:"perMinute,omitempty"` // requests started in any 60 seconds
 	Tokens    int       `json:"tokens,omitempty"`    // a day, read fresh and written
 	Cloud     *int      `json:"cloud,omitempty"`     // a day at clouds, those from a cache too, as clouds charge for them; 0 is never
+	Money     Money     `json:"money,omitempty"`     // dollars a day
+	Month     Money     `json:"month,omitempty"`     // and a month
 	Until     time.Time `json:"until,omitzero"`
 }
 
@@ -27,11 +32,11 @@ type Limits struct {
 const none = -1
 
 func (l Limits) any() bool {
-	return len(l.Models) > 0 || l.AtOnce > 0 || l.PerMinute > 0 || l.Tokens > 0 || (l.Cloud != nil && *l.Cloud >= 0) || !l.Until.IsZero()
+	return len(l.Models) > 0 || l.AtOnce > 0 || l.PerMinute > 0 || l.Tokens > 0 || l.Money > 0 || l.Month > 0 || (l.Cloud != nil && *l.Cloud >= 0) || !l.Until.IsZero()
 }
 
 func (l Limits) empty() bool {
-	return len(l.Models) == 0 && l.AtOnce == 0 && l.PerMinute == 0 && l.Tokens == 0 && l.Cloud == nil && l.Until.IsZero()
+	return len(l.Models) == 0 && l.AtOnce == 0 && l.PerMinute == 0 && l.Tokens == 0 && l.Money == 0 && l.Month == 0 && l.Cloud == nil && l.Until.IsZero()
 }
 
 func (l Limits) over() bool { return !l.Until.IsZero() && !time.Now().Before(l.Until) }
@@ -45,6 +50,7 @@ func (l Limits) or(each Limits) Limits {
 		return max(own, 0)
 	}
 	l.AtOnce, l.PerMinute, l.Tokens = pick(l.AtOnce, each.AtOnce), pick(l.PerMinute, each.PerMinute), pick(l.Tokens, each.Tokens)
+	l.Money, l.Month = Money(pick(int(l.Money), int(each.Money))), Money(pick(int(l.Month), int(each.Month)))
 	if l.Cloud == nil {
 		l.Cloud = each.Cloud
 	}
@@ -66,7 +72,7 @@ func (l *Limits) tidy(least int) error {
 	switch {
 	case len(models) > 200 || slices.ContainsFunc(models, func(m string) bool { return len(m) > 200 }):
 		return errors.New("a key can be limited to at most 200 models")
-	case min(l.AtOnce, l.PerMinute, l.Tokens) < least || (l.Cloud != nil && *l.Cloud < least):
+	case min(l.AtOnce, l.PerMinute, l.Tokens) < least || (l.Cloud != nil && *l.Cloud < least) || min(l.Money, l.Month) < Money(least)*dollar:
 		return errors.New("a limit can't be below zero")
 	case l.PerMinute > 10000:
 		return errors.New("more than 10,000 requests a minute is no limit: leave it out")
@@ -119,7 +125,7 @@ func (st *Store) countsTokens(k Key) bool {
 		return true
 	}
 	for _, r := range st.Limits() {
-		if r.Tokens > 0 || r.Cloud != nil {
+		if r.Tokens > 0 || r.Cloud != nil || r.Money > 0 || r.Month > 0 {
 			return true
 		}
 	}
@@ -165,8 +171,12 @@ type Use struct {
 	Now    int `json:"now"`
 	Minute int `json:"minute"` // requests started in the last one
 	// The most in one of the last seven days, today left out.
-	Busiest      int `json:"busiest"`
-	BusiestCloud int `json:"busiestCloud"`
+	Busiest      int   `json:"busiest"`
+	BusiestCloud int   `json:"busiestCloud"`
+	BusiestMoney Money `json:"busiestMoney"`
+	// What clouds asked for this month, and the last.
+	Month     Money `json:"month"`
+	LastMonth Money `json:"lastMonth"`
 	// The most since the gateway started.
 	Peak       int `json:"peak"`
 	PeakMinute int `json:"peakMinute"`
@@ -174,24 +184,31 @@ type Use struct {
 
 // Day is what was used in one.
 type Day struct {
-	Requests int `json:"requests"`
-	Refused  int `json:"refused"` // for going past a limit
-	Tokens   int `json:"tokens"`
-	Cloud    int `json:"cloud"`
+	Requests int   `json:"requests"`
+	Refused  int   `json:"refused"` // for going past a limit
+	Tokens   int   `json:"tokens"`
+	Cloud    int   `json:"cloud"`
+	Money    Money `json:"money"`
 }
 
 // account is what the gate knows of one scope.
 type account struct {
 	name             string // as last seen in a request
 	days             map[int]*Day
+	months           map[int]Money
 	now, held        int // held: the tokens that what is running may come to
 	heldCloud        int
+	heldMoney        Money
 	starts           []time.Time // in the last minute
 	peak, peakMinute int
 	told             map[string]time.Time
 }
 
 func dayOf(t time.Time) int { y, m, d := t.Date(); return y*10000 + int(m)*100 + d }
+
+func monthOf(t time.Time) int { return dayOf(t) / 100 }
+
+func monthBefore(t time.Time) int { return monthOf(t.AddDate(0, 0, -t.Day())) }
 
 func (a *account) day(n int) *Day {
 	d := a.days[n]
@@ -227,11 +244,16 @@ func endOf(t time.Time) time.Time {
 	return time.Date(y, m, d+1, 0, 0, 0, 0, t.Location())
 }
 
+func endOfMonth(t time.Time) time.Time {
+	y, m, _ := t.Date()
+	return time.Date(y, m+1, 1, 0, 0, 0, 0, t.Location())
+}
+
 // of is a scope's account. The gate is locked.
 func (t *gate) of(id string) *account {
 	a := t.all[id]
 	if a == nil {
-		a = &account{days: map[int]*Day{}, told: map[string]time.Time{}}
+		a = &account{days: map[int]*Day{}, months: map[int]Money{}, told: map[string]time.Time{}}
 		t.all[id] = a
 	}
 	return a
@@ -247,13 +269,15 @@ func (t *gate) today(id string) (Use, time.Time) {
 
 func (a *account) use(now time.Time) Use {
 	n, old := dayOf(now), dayOf(now.AddDate(0, 0, -7))
-	u := Use{Day: *a.day(n), Now: a.now, Minute: a.minute(now), Peak: a.peak, PeakMinute: a.peakMinute}
+	u := Use{Day: *a.day(n), Now: a.now, Minute: a.minute(now), Peak: a.peak, PeakMinute: a.peakMinute, Month: a.months[monthOf(now)], LastMonth: a.months[monthBefore(now)]}
+	maps.DeleteFunc(a.months, func(m int, _ Money) bool { return m < monthBefore(now) })
 	for k, d := range a.days {
 		switch {
 		case k < old:
 			delete(a.days, k)
 		case k != n:
 			u.Busiest, u.BusiestCloud = max(u.Busiest, d.Tokens), max(u.BusiestCloud, d.Cloud)
+			u.BusiestMoney = max(u.BusiestMoney, d.Money)
 		}
 	}
 	return u
@@ -272,10 +296,14 @@ func (t *gate) seen(kind string) map[string]string {
 	return out
 }
 
-// count adds a finished request to the day it ended in. The gate is locked.
+// count adds a finished request to the day and the month it ended in. The gate is locked.
 func (t *gate) count(r Record) {
-	ended := r.At.Add(time.Duration(r.Ms) * time.Millisecond).In(t.now().Location())
-	n := dayOf(ended)
+	now := t.now()
+	ended := r.At.Add(time.Duration(r.Ms) * time.Millisecond).In(now.Location())
+	n, month, lately := dayOf(ended), monthOf(ended), now.Sub(r.At) < 8*24*time.Hour
+	if !lately && (r.Cost == 0 || month < monthBefore(now)) {
+		return
+	}
 	if r.Limit != "" {
 		for _, id := range turnedBy(r.Key, r.By) {
 			t.of(id).day(n).Refused++
@@ -285,10 +313,14 @@ func (t *gate) count(r Record) {
 	add := func(id, name string) {
 		a := t.of(id)
 		a.name = first(name, a.name)
+		if a.months[month] += r.Cost; !lately {
+			return
+		}
 		d := a.day(n)
 		d.Requests++
 		d.Tokens += r.In - r.Cached + r.Out + r.About
 		d.Cloud += r.Cloud
+		d.Money += r.Cost
 	}
 	add(everything, "")
 	if r.Key != "" {
@@ -312,9 +344,7 @@ func turnedBy(key, by string) []string {
 func (t *gate) remember(r Record) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.now().Sub(r.At) < 8*24*time.Hour {
-		t.count(r)
-	}
+	t.count(r)
 }
 
 // tell counts a refusal, and says whether it should go in the log too: a client that keeps asking shouldn't fill it.
@@ -337,8 +367,9 @@ func (t *gate) tell(key string, stop *refusal) bool {
 type hold struct {
 	t     *gate
 	on    []scope
-	size  int // tokens it may come to
-	most  int // the same at a cloud, once it may go to one
+	size  int   // tokens it may come to
+	most  int   // the same at a cloud, once it may go to one
+	bill  Money // what it may cost there
 	ready chan struct{}
 	in    bool
 	stop  *refusal // why it isn't in: for good once ready is closed, or for now
@@ -507,6 +538,57 @@ func (h *hold) cloud(name string, n func() need) *refusal {
 	return nil
 }
 
+// pay asks for room for what a request could cost at one cloud. What isn't known can't be held to a limit, so where dollars
+// are limited, a model without a price isn't used.
+func (h *hold) pay(name string, b backend, p *detect.Price, n func() need) *refusal {
+	if !slices.ContainsFunc(h.on, func(s scope) bool { return s.Money > 0 || s.Month > 0 }) {
+		return nil
+	}
+	only := fmt.Sprintf("%q can only go to a cloud right now, and ", name)
+	if p == nil {
+		return &refusal{status: 403, kind: "price", short: b.model.ID + " has no price, and there is a limit in dollars.",
+			message: only + b.model.ID + " has no price, so a limit in dollars can't be kept there. Set its price on the gateway's Limits page."}
+	}
+	bill := worst(*p, n())
+	if bill == 0 {
+		return nil
+	}
+	h.t.mu.Lock()
+	defer h.t.mu.Unlock()
+	now := h.t.now()
+	for _, s := range h.on {
+		a := h.t.of(s.id)
+		held := a.heldMoney - h.bill
+		for _, l := range []struct {
+			most, used Money
+			when       string
+			ends       time.Time
+		}{{s.Money, a.day(dayOf(now)).Money, "today", endOf(now)}, {s.Month, a.months[monthOf(now)], "this month", endOfMonth(now)}} {
+			stop := &refusal{status: 429, kind: "money", on: s.id, quota: true, again: l.ends.Sub(now)}
+			switch {
+			case l.most <= 0:
+				continue
+			case l.used >= l.most:
+				stop.short = s.name + " has spent its dollars for " + l.when + "."
+				stop.message = only + fmt.Sprintf("%s has spent its %v for %s. %s", s.who, l.most, l.when, until(now, l.ends))
+			case l.used+held+bill > l.most:
+				stop.short = "It could cost more than " + strings.Replace(s.name, "Its", "its", 1) + " has left for " + l.when + "."
+				stop.message = only + fmt.Sprintf("this request could cost %v. %s has %v of its %v left for %s. %s", bill, startCase(s.who), max(0, l.most-l.used-held), l.most, l.when, until(now, l.ends))
+			default:
+				continue
+			}
+			return stop
+		}
+	}
+	if more := bill - h.bill; more > 0 {
+		h.bill = bill
+		for _, s := range h.on {
+			h.t.of(s.id).heldMoney += more
+		}
+	}
+	return nil
+}
+
 // free gives a place back. The gate is locked.
 func (h *hold) free() {
 	h.t.line = slices.DeleteFunc(h.t.line, func(o *hold) bool { return o == h })
@@ -516,7 +598,7 @@ func (h *hold) free() {
 	h.in = false
 	for _, s := range h.on {
 		a := h.t.of(s.id)
-		a.now, a.held, a.heldCloud = a.now-1, a.held-h.size, a.heldCloud-h.most
+		a.now, a.held, a.heldCloud, a.heldMoney = a.now-1, a.held-h.size, a.heldCloud-h.most, a.heldMoney-h.bill
 	}
 }
 
@@ -543,12 +625,16 @@ func (h *hold) leave(r Record) {
 }
 
 // later says when the day's tokens start again.
-func later(now time.Time) string {
-	ends := endOf(now)
+func later(now time.Time) string { return until(now, endOf(now)) }
+
+func until(now, ends time.Time) string {
 	left := ends.Sub(now).Round(time.Minute)
 	in := fmt.Sprintf("%d minutes", max(1, int(left.Minutes())))
 	if left >= 2*time.Hour {
 		in = fmt.Sprintf("%d hours", int(left.Round(time.Hour).Hours()))
+	}
+	if left > 48*time.Hour {
+		return "It starts again on " + ends.Format("2 January") + "."
 	}
 	return "It starts again at " + ends.Format("15:04 MST") + ", in " + in + "."
 }

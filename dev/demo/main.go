@@ -138,11 +138,12 @@ func main() {
 	}
 	admin("POST", "/api/share", map[string]any{"place": "studio:8899", "on": true})
 	for _, rule := range []map[string]any{
-		{"id": "all", "tokens": 60_000_000, "atOnce": 16}, {"id": "each", "perMinute": 60, "cloud": 500_000},
+		{"id": "all", "tokens": 60_000_000, "atOnce": 16, "month": 150}, {"id": "each", "perMinute": 60, "cloud": 5_000_000},
 		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
 	} {
 		admin("PUT", "/api/limits", rule)
 	}
+	admin("PUT", "/api/prices", map[string]any{"prices": map[string]any{"grok-4.7": grok, "gpt-6.1-sol": map[string]any{"read": 1.25, "cached": 0.125, "written": 10}}})
 	ask := func(name string, i int) {
 		body := fmt.Sprintf(`{"model":%q,"stream":true,"messages":[{"role":"user","content":"%s, %d"}]}`, name, []string{"Fix the function in main.go", "Answer yes or no", "Prove it", "Tell me about the sea"}[i/6%4], i)
 		req, _ := http.NewRequest("POST", home+"/v1/chat/completions", strings.NewReader(body))
@@ -151,7 +152,7 @@ func main() {
 			key = tools[1]
 		} else if name == "fast" && i%4 == 0 {
 			key = tools[2]
-		} else if i%7 == 3 {
+		} else if i%7 == 3 || name == "grok-4.7" {
 			key = tools[3]
 		}
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -168,6 +169,9 @@ func main() {
 		if trouble.Load() && i%2 == 0 {
 			name = "review"
 		}
+		if i%16 == 15 {
+			name = "grok-4.7"
+		}
 		go ask(name, i)
 		time.Sleep(time.Duration(900+rand.IntN(1200)) * time.Millisecond)
 	}
@@ -177,7 +181,7 @@ func main() {
 func past(dir string, g *gateway.Gateway, admin string) []string {
 	var tools, ids []string
 	names := []string{"Claude Code", "Codex", "Night script", "opencode"}
-	for _, k := range []map[string]any{{}, {"tokens": 5_000_000, "atOnce": 4, "cloud": 0}, {"models": []string{"fast", "auto"}, "tokens": 400_000, "until": time.Now().AddDate(0, 1, 0)}, {"tokens": 2_000_000}} {
+	for _, k := range []map[string]any{{}, {"tokens": 5_000_000, "atOnce": 4, "cloud": 0}, {"models": []string{"fast", "auto"}, "tokens": 400_000, "until": time.Now().AddDate(0, 1, 0)}, {"tokens": 2_000_000, "money": 8}} {
 		k["name"] = names[len(tools)]
 		body, _ := json.Marshal(k)
 		req, res := httptest.NewRequest("POST", "/api/keys", bytes.NewReader(body)), httptest.NewRecorder()
@@ -200,7 +204,7 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 	runs := []struct {
 		asked, model, machine string
 		write                 int
-	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}}
+	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}, {"grok-4.7", "grok-4.7", "studio", 90}}
 	type going struct{ n, left, in int } // each tool's conversation now
 	talks := make([]going, len(names))
 	for at := time.Now().AddDate(0, 0, -30); at.Before(time.Now().Add(-time.Minute)); {
@@ -211,6 +215,9 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		m, who, in, out := runs[rand.IntN(len(runs))], []int{0, 0, 0, 1, 1, 3}[rand.IntN(6)], 0, 60+rand.IntN(900)
 		if m.asked == "fast" && rand.IntN(2) == 0 {
 			who = 2
+		}
+		if m.asked == "grok-4.7" {
+			who = 3
 		}
 		t := &talks[who]
 		if t.left == 0 {
@@ -227,12 +234,19 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 		if rand.IntN(90) == 0 {
 			r.Status, r.Error, r.Out = 502, "The server said nothing for 60 seconds.", 0
 		}
+		if m.asked == "grok-4.7" {
+			r.Cloud, r.Priced = r.In+r.Out, true
+			r.Cost = gateway.Money(float64(in-cached)*grok["read"]*1000 + float64(cached)*grok["cached"]*1000 + float64(r.Out)*grok["written"]*1000)
+		}
 		line, _ := json.Marshal(r)
 		f.Write(append(line, '\n'))
 		at = at.Add(time.Duration(rand.ExpFloat64() * 4 / share * float64(time.Minute)))
 	}
 	return tools
 }
+
+// grok is a made up price, like all in the demo.
+var grok = map[string]float64{"read": 2, "cached": 0.5, "written": 6}
 
 // inCloud are the models that are set up at the pretend cloud. It lists each of them with a dozen dates too, which aren't.
 var inCloud = strings.Fields("gpt-6.3-astra gpt-6.1-sol gpt-6-luna gpt-5.3-codex gpt-5.4-mini gpt-oss-120b grok-4.7 grok-4.6 DeepSeek-V4.1-Flash-1017 DeepSeek-V4-Pro Kimi-K3.1-Pro Kimi-K2.7-Code Mistral-Large-3 Llama-3.3-70B-Instruct Phi-4 text-embedding-3-large gpt-image-2 gpt-4o-mini-tts")

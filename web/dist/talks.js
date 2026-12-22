@@ -1,16 +1,18 @@
 // Conversations: the many requests of one task as one row, which opens to its turns.
 import { api, count, h, icon, listed, page, pane, plural, sheet, shut, span, state } from './ui.js'
 import { clock, request, table, when } from './requests.js'
+import { bill } from './prices.js'
 
 const part = (r) => (r.in ? Math.round(r.cached / r.in * 100) : 0)
 const lasted = (t) => { const ms = new Date(t.last) - new Date(t.at); return ms < 60000 ? span(Math.max(0, ms)) : ms < 36e5 ? `${Math.round(ms / 60000)} min` : `${+(ms / 36e5).toFixed(1)} h` }
 const labels = (t) => [t.run, t.task].filter(Boolean).join(', ')
 
-export const talks = (all) => table(['When', 'By', 'Asked for', '#Requests', '#Read', '#Written', '#Lasted'], all.map((t) => [
+const paid = (all) => all.some((t) => t.cost || t.unpriced)
+export const talks = (all) => table(['When', 'By', 'Asked for', '#Requests', '#Read', '#Written', ...(paid(all) ? ['#Cost'] : []), '#Lasted'], all.map((t) => [
   h('button.link', { 'aria-label': `Open the conversation of ${t.client} at ${when(t.last)}`, onclick: (e) => { e.stopPropagation(); talk(t.id) } }, when(t.last)),
   h('div', t.client, labels(t) && h('span.small', ' ' + labels(t))),
   h('.went', h('b', listed(t.names, 2)), t.models.join() !== t.names.join() && t.models.length > 0 && [icon('to'), h('span', listed(t.models, 2))], t.failed > 0 && h('span.small.failing', `${count(t.failed)} failed`)),
-  count(t.requests), h('div', count(t.in), t.cached > 0 && h('span.small', ` ${part(t)}% cached`)), count(t.out), h('div', lasted(t))]), '.blocks', (i) => talk(all[i].id))
+  count(t.requests), h('div', count(t.in), t.cached > 0 && h('span.small', ` ${part(t)}% cached`)), count(t.out), ...(paid(all) ? [t.cost || t.unpriced ? bill(t) : '–'] : []), h('div', lasted(t))]), '.blocks', (i) => talk(all[i].id))
 
 let open = null // the conversation in the panel: its id, and its requests from the first to the last
 async function read(id) {
@@ -31,7 +33,8 @@ function draw() {
   const { turns, total } = open, one = turns.at(-1), sum = (k) => turns.reduce((n, r) => n + (r[k] || 0), 0)
   const most = Math.max(...turns.map((r) => r.ms), 1), models = new Set(turns.map((r) => r.model).filter(Boolean)), failed = turns.filter((r) => r.error && r.status !== 499).length
   const all = { in: sum('in'), cached: sum('cached'), at: turns[0].at, last: +new Date(one.at) + one.ms }
-  const facts = [['Read', `${count(all.in)} tokens${all.cached ? `, ${part(all)}% from a cache` : ''}`], ['Wrote', `${count(sum('out'))} tokens`], ['Waited for first tokens', span(sum('firstMs'))], ['Models worked', span(sum('ms'))], ['Failed', failed || '']]
+  const cost = { cost: sum('cost'), unpriced: turns.filter((r) => r.cloud && !r.priced).length }
+  const facts = [['Read', `${count(all.in)} tokens${all.cached ? `, ${part(all)}% from a cache` : ''}`], ['Wrote', `${count(sum('out'))} tokens`], ['Waited for first tokens', span(sum('firstMs'))], ['Models worked', span(sum('ms'))], ['Cost', cost.cost || cost.unpriced ? bill(cost) : ''], ['Failed', failed || '']]
   return pane({ title: [one.client, labels(one)].filter(Boolean).join(', '), sub: `${plural(total, 'request')} over ${lasted(all)}, answered by ${listed([...models], 3) || 'nobody'}`,
     body: [h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))),
       h('.stack', h('.over2', h('h3', total > turns.length ? `The latest ${turns.length} requests` : 'Every request'), h('.legend', h('span', h('i.kept'), 'Until the first token'), h('span', h('i'), 'Writing'))),

@@ -161,12 +161,27 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 		}
 		var without []Step
 		if i := slices.IndexFunc(order, backend.cloud); i >= 0 {
-			if stop := pass.cloud(name, needs); stop != nil {
-				without = []Step{{Model: order[i].model.ID, Machine: order[i].name, What: "was left out. " + stop.short}}
-				if order = slices.DeleteFunc(order, backend.cloud); len(order) == 0 {
-					limited(stop)
-					return
+			all := pass.cloud(name, needs) // what keeps it from every cloud
+			var stop *refusal
+			order = slices.DeleteFunc(order, func(b backend) bool {
+				if !b.cloud() {
+					return false
 				}
+				no := all
+				if no == nil {
+					no = pass.pay(name, b, g.priceFor(api, b), needs)
+				}
+				if no != nil && (all == nil || stop == nil) {
+					without = append(without, Step{Model: b.model.ID, Machine: b.name, What: "was left out. " + no.short})
+				}
+				if stop == nil {
+					stop = no
+				}
+				return no != nil
+			})
+			if len(order) == 0 {
+				limited(stop)
+				return
 			}
 		}
 		if len(order) == 0 {
@@ -313,33 +328,61 @@ type exchange struct {
 	counted bool        // someone has limits, so tokens no server counted must be guessed
 	atCloud bool        // the server it is with, or was last, is a cloud
 	pieces  int         // of an answer that carried something
-	beside  int         // clouds that were asked as well, and stopped when another answered
+	beside  []backend   // clouds that were asked as well, and stopped when another answered
+	unsent  bool        // the client left while it still waited for its turn
+	server  backend     // the server it is with, or was last
+	m       meter
 }
 
 // tally works out what a request cost beyond what the servers said. A client that leaves early, or a server that doesn't
 // count, must not make tokens free.
 func (x *exchange) tally() {
 	r, n := x.rec, x.needs
-	if x.counted && (r.Status == 200 && r.In+r.Out == 0 || r.Status == 499 || (r.Status == 502 && x.pieces > 0)) {
+	about := amounts{}
+	if x.counted && !x.unsent && (r.Status == 200 && r.In+r.Out == 0 || r.Status == 499 || (r.Status == 502 && x.pieces > 0)) {
 		if r.In == 0 {
-			r.About = n().prompt
+			about.read = n().prompt
 		}
-		r.About += max(0, x.pieces-r.Out)
+		about.written = max(0, x.pieces-r.Out)
+		r.About = about.read + about.written
 	}
 	if x.atCloud {
-		r.Cloud = r.In + r.Out + r.About
+		r.Cloud, r.Priced = r.In+r.Out+r.About, true
+		if x.m.cost != nil && r.About == 0 {
+			r.Cost = *x.m.cost
+		} else if r.Cloud > 0 || r.Status == 200 {
+			x.charge(x.server, amounts{r.In + about.read, r.Cached, x.m.saved, r.Out + about.written})
+		}
 	}
-	if x.beside > 0 {
-		r.About += x.beside * n().prompt
-		r.Cloud += x.beside * n().prompt
+	for i, b := range x.beside {
+		r.Priced = r.Priced || i == 0 && !x.atCloud
+		r.About += n().prompt
+		r.Cloud += n().prompt
+		x.charge(b, amounts{read: n().prompt})
 	}
+}
+
+// charge adds what a cloud asks for a request.
+func (x *exchange) charge(b backend, u amounts) {
+	if p := x.g.priceFor(x.api, b); p != nil {
+		x.rec.Cost += costs(*p, u)
+	} else {
+		x.rec.Priced = false
+	}
+}
+
+// left is for a client that went away before there was an answer.
+func (x *exchange) left(open []*attempt) {
+	last := len(open) - 1
+	x.rec.Status, x.rec.Error, x.unsent = 499, "The client went away.", open[last].waits
+	x.drop(open[:last])
 }
 
 // drop stops servers whose answers aren't wanted any more.
 func (x *exchange) drop(open []*attempt) {
 	for _, o := range open {
 		if o.quit(); o.b.cloud() && !o.waits {
-			x.beside++
+			x.beside = append(x.beside, o.b)
 		}
 	}
 }
@@ -674,8 +717,7 @@ func (x *exchange) run(order []backend) string {
 	for {
 		select {
 		case <-x.r.Context().Done():
-			x.rec.Status, x.rec.Error = 499, "The client went away."
-			x.drop(open[:len(open)-1])
+			x.left(open)
 			return ""
 		case <-quiet.C:
 			x.stillHere()
@@ -700,8 +742,7 @@ func (x *exchange) run(order []backend) string {
 			}
 		case a := <-arrived:
 			if x.r.Context().Err() != nil {
-				x.rec.Status, x.rec.Error = 499, "The client went away."
-				x.drop(open[:len(open)-1])
+				x.left(open)
 				return ""
 			}
 			x.about(a)
@@ -772,7 +813,8 @@ func (x *exchange) step(a *attempt, what string) {
 // about records which server the request is with.
 func (x *exchange) about(a *attempt) {
 	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = a.b.model.ID, a.b.name, a.b.place, a.b.full()
-	x.atCloud = a.b.cloud()
+	x.server, x.atCloud = a.b, a.b.cloud()
+	x.counted = x.counted || x.atCloud
 	x.at(a.b.key())
 	x.rec.Tries, x.rec.Before = a.nth, int(a.began.Sub(x.started).Milliseconds())
 }
@@ -822,7 +864,7 @@ func plainly(d time.Duration) string {
 func (x *exchange) whole(a *attempt) {
 	data := a.body
 	var err error
-	var m meter
+	m := &x.m
 	m.read(data)
 	x.rec.In, x.rec.Cached, x.rec.Out = m.in, m.cached, m.out
 	kind := jobs[x.api].kind
@@ -908,7 +950,7 @@ func (x *exchange) pour(a *attempt) {
 			}
 		}
 	}()
-	var m meter
+	m := &x.m
 	var made translate.Events // when the server doesn't speak the client's API
 	if !a.native() {
 		switch x.api {

@@ -1,6 +1,7 @@
 // Models: each name your tools ask for, what is running, and the way from one to the other.
 import { answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, still, toast } from './ui.js'
 import { held, limit, rowOf } from './limits.js'
+import { cost, prices } from './prices.js'
 import { welcome } from './machines.js'
 import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
@@ -151,13 +152,13 @@ function cloud(s) {
   const again = async () => { try { await api('POST', '/clouds', { place: s.place }); toast('Checking which models are set up there') } catch (e) { toast(e.message) } }
   const sorted = (all) => all.toSorted((a, b) => a.id.localeCompare(b.id, undefined, { sensitivity: 'base', numeric: true }))
   const pick = (from) => menu(from, 'Choose a cloud model', { placeholder: 'Find a model', items: () => [
-    ...sorted(chat).map((x) => ({ group: 'Chat', id: x.id, text: x.id, note: names(x.id).length > 0 && `Used by ${listed(names(x.id))}`, act: () => useFor(from, x.id) })),
+    ...sorted(chat).map((x) => ({ group: 'Chat', id: x.id, text: x.id, note: [names(x.id).length > 0 && `Used by ${listed(names(x.id))}`, cost(x.price)].filter(Boolean).join(', '), act: () => useFor(from, x.id) })),
     ...sorted(rest).map((x) => ({ group: 'Other work. Copies the name, for a tool to ask for', id: x.id, text: x.id, note: sorts[x.kind], act: () => copy(x.id) }))] })
   return h('.model', { 'data-key': 'cloud ' + s.place, 'data-model': 'cloud ' + s.place }, h('h4', s.engine === 'azure' ? s.name : 'Cloud models'),
     h('.right', status(s.state), mine.length > 0 && h('button.plain', { onclick: (e) => pick(e.currentTarget) }, 'Choose a model…')),
     h('.facts', h('span', h('b', String(chat.length)), ' for chat'), rest.length > 0 && h('span', h('b', String(rest.length)), ' for other work'), h('span', 'may cost money'), used.length > 0 && h('span.used', `behind ${listed(used)}`)),
     h('p.why.soft', s.checking ? `Finding out which models are set up there. ${s.checking} to go.` : s.unset > 0 && `${s.unset} more are listed, but aren’t set up there, so they can’t answer.`, ' ',
-      !s.checking && s.checked && [h('button.link', { onclick: again }, 'Check again'), ' '], h('button.link', { onclick: () => share(s.place, false) }, 'Stop using')))
+      !s.checking && s.checked && [h('button.link', { onclick: again }, 'Check again'), ' '], mine.length > 0 && [h('button.link', { onclick: prices }, 'Prices'), ' '], h('button.link', { onclick: () => share(s.place, false) }, 'Stop using')))
 }
 
 /** A server's models. The ones only on its disk are folded away when there are many, unless a name points to them. */

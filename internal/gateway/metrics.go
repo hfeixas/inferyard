@@ -41,11 +41,12 @@ type tallies struct {
 	mu            sync.Mutex
 	requests      map[string]int
 	tokens        map[string]int
+	cost          map[string]Money
 	first, length map[string]*histogram
 }
 
 func newTallies() *tallies {
-	return &tallies{requests: map[string]int{}, tokens: map[string]int{}, first: map[string]*histogram{}, length: map[string]*histogram{}}
+	return &tallies{requests: map[string]int{}, tokens: map[string]int{}, cost: map[string]Money{}, first: map[string]*histogram{}, length: map[string]*histogram{}}
 }
 
 func (t *tallies) add(r Record) {
@@ -68,6 +69,9 @@ func (t *tallies) add(r Record) {
 		if k.n > 0 {
 			t.tokens[labels("tool", r.Client, "model", r.Model, "machine", r.Machine, "kind", k.kind)] += k.n
 		}
+	}
+	if r.Cost > 0 {
+		t.cost[labels("tool", r.Client, "model", r.Model, "machine", r.Machine)] += r.Cost
 	}
 	if how != "answered" {
 		return
@@ -171,6 +175,11 @@ func (g *Gateway) metrics(w http.ResponseWriter, r *http.Request) {
 	}
 	counters("inferyard_requests_total", "Requests since the gateway started, by how they ended.", t.requests)
 	counters("inferyard_tokens_total", "Tokens read, taken from a cache and written.", t.tokens)
+	spent := map[string]string{}
+	for l, m := range t.cost {
+		spent[l] = m.dollars()
+	}
+	lines("inferyard_cost_dollars_total", "counter", "What clouds ask for the requests, where the price is known.", spent)
 	for _, h := range []struct {
 		name, help string
 		all        map[string]*histogram
@@ -196,11 +205,14 @@ func (h *histogram) write(w io.Writer, name, labels string) {
 
 // Usage as a file --------------------------------------------------------------------------------------------------------
 
-var columns = []string{"at", "tool", "asked for", "model", "machine", "status", "tokens read", "of them cached", "tokens written", "tokens at clouds", "first token ms", "total ms", "for", "chosen by auto because", "run", "task", "agent", "error"}
+var columns = []string{"at", "tool", "asked for", "model", "machine", "status", "tokens read", "of them cached", "tokens written", "tokens at clouds", "cost in dollars", "first token ms", "total ms", "for", "chosen by auto because", "run", "task", "agent", "error"}
 
 func (r *Record) row() []string {
-	n := strconv.Itoa
-	return []string{r.At.UTC().Format("2006-01-02T15:04:05.000Z"), r.Client, r.Asked, r.Model, r.Machine, n(r.Status), n(r.In), n(r.Cached), n(r.Out), n(r.Cloud), n(r.FirstMs), n(r.Ms), cmp.Or(r.Job, "chat"), r.Why, r.Run, r.Task, r.Agent, r.Error}
+	n, cost := strconv.Itoa, r.Cost.dollars()
+	if r.unpriced() > 0 {
+		cost = "not known"
+	}
+	return []string{r.At.UTC().Format("2006-01-02T15:04:05.000Z"), r.Client, r.Asked, r.Model, r.Machine, n(r.Status), n(r.In), n(r.Cached), n(r.Out), n(r.Cloud), cost, n(r.FirstMs), n(r.Ms), cmp.Or(r.Job, "chat"), r.Why, r.Run, r.Task, r.Agent, r.Error}
 }
 
 // usageFile is every request of a period, for a spreadsheet. A key with limits gets only its own.

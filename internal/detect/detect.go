@@ -41,6 +41,8 @@ type Model struct {
 	Kind string `json:"kind"`
 	// Only is the one API this model answers in, when that isn't what its server's others do.
 	Only string `json:"only,omitempty"`
+	// Price is what its server says it costs.
+	Price *Price `json:"price,omitempty"`
 }
 
 // Load is how busy a server is, as it says itself. Slots is 0 when it doesn't say.
@@ -187,6 +189,7 @@ type listed struct {
 		Labels       []string `json:"labels"`
 		Capabilities can      `json:"capabilities"`
 		Lifecycle    string   `json:"lifecycle_status"`
+		Pricing      *said    `json:"pricing"`
 	} `json:"data"`
 }
 
@@ -257,6 +260,7 @@ func (s *Server) models(list listed) (owner string) {
 		if chats, says := m.Capabilities["chat_completion"]; says && !chats && x.Kind == "chat" {
 			x.Kind = "other"
 		}
+		x.Price = m.Pricing.price()
 		s.Models = append(s.Models, x)
 	}
 	return owner

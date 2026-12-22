@@ -38,12 +38,14 @@ type need struct {
 
 // most is what a request could come to: a prompt of code or Chinese has more tokens than its length suggests, and one that
 // sets no end to its answer may get a long one.
-func (n need) most() int {
-	answer := n.answer
-	if answer <= 0 {
-		answer = 8192
+func (n need) most() int { return n.prompt*3/2 + n.answered() }
+
+// answered is how long the answer may get.
+func (n need) answered() int {
+	if n.answer <= 0 {
+		return 8192
 	}
-	return n.prompt*3/2 + answer
+	return n.answer
 }
 
 var (

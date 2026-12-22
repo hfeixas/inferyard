@@ -107,6 +107,8 @@ type Talk struct {
 	In       int       `json:"in"`
 	Cached   int       `json:"cached"`
 	Out      int       `json:"out"`
+	Cost     Money     `json:"cost"`
+	Unpriced int       `json:"unpriced,omitempty"`
 	Ms       int       `json:"ms"` // that models worked on it
 
 	names, models map[string]int
@@ -125,6 +127,7 @@ func (t *Talk) add(r *Record) {
 	}
 	t.Client, t.Run, t.Task = r.Client, cmp.Or(t.Run, r.Run), cmp.Or(t.Task, r.Task)
 	t.In, t.Cached, t.Out, t.Ms = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out, t.Ms+r.Ms
+	t.Cost, t.Unpriced = t.Cost+r.Cost, t.Unpriced+r.unpriced()
 	t.names[r.Asked]++
 	t.models[r.Model]++
 }

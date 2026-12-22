@@ -178,7 +178,7 @@ dialog.menu h2{font-size:13px;font-weight:550;color:var(--soft);padding:11px 14p
 .acts{flex:none;display:flex;gap:4px;align-items:center;justify-content:end}
 
 /* Limits */
-.gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule);margin-top:14px}
+.gauges{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));border-top:1px solid var(--rule);margin-top:14px}
 .gauge{display:grid;align-content:start;justify-content:stretch;gap:2px;text-align:left;padding:16px 18px 18px;border:0;border-radius:0;background:none;font-weight:450;border-left:1px solid var(--rule)}
 .gauge:first-child{border-left:0;border-radius:0 0 0 12px}.gauge:last-child{border-radius:0 0 12px 0}
 .gauge .what{font-size:13px;color:var(--soft)}
@@ -186,7 +186,7 @@ dialog.menu h2{font-size:13px;font-weight:550;color:var(--soft);padding:11px 14p
 .gauge .of{font-size:13px;color:var(--soft);min-height:20px}
 .gauge .meter{margin-top:8px}
 .board{width:100%;border-collapse:collapse;table-layout:fixed}
-.board col:first-child{width:34%}
+.board col:first-child{width:34%}.board.many col:first-child{width:27%}
 .board thead th{text-align:left;font-weight:500;font-size:13px;color:var(--soft);padding:12px 12px 10px}
 .board th:first-child{padding-left:18px}
 .board .group th{text-align:left;padding:9px 18px;font-size:13px;font-weight:600;background:var(--raise);border-block:1px solid var(--rule)}
@@ -238,6 +238,7 @@ dialog.menu h2{font-size:13px;font-weight:550;color:var(--soft);padding:11px 14p
 
 /* Usage */
 .figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0}
+.figures.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .figures>div{padding:16px 18px;border-left:1px solid var(--rule)}.figures>div:first-child{border:0}
 .figures dt{font-size:13px;color:var(--soft)}
 .figures dd{margin:0;font-size:25px;font-weight:650;letter-spacing:-.015em;line-height:1.25}
@@ -283,6 +284,14 @@ table.list{border-collapse:collapse;width:100%;font-size:14px;margin-top:4px}
 ol.steps{margin:0;padding:0;list-style:none;display:grid;gap:26px;counter-reset:s}
 ol.steps>li{display:grid;gap:10px;position:relative;padding-left:38px;counter-increment:s}
 ol.steps>li::before{content:counter(s);position:absolute;left:0;top:-2px;width:26px;height:26px;border-radius:50%;background:var(--raise);display:grid;place-items:center;font-size:13px;font-weight:600}
+.prices{width:100%;border-collapse:collapse;table-layout:fixed}.prices thead td{width:36%}.prices+button{justify-self:start}
+.prices thead th{text-align:right;font-weight:500;font-size:13px;color:var(--soft);padding:0 4px 8px}
+.prices tbody tr>*{border-top:1px solid var(--rule);padding:8px 4px}
+.prices tbody th{text-align:left;font-weight:600;padding-left:0;overflow-wrap:anywhere}
+.prices tbody th small{display:block;font-weight:450;color:var(--soft);line-height:1.45}
+.prices td input{width:100%;text-align:right}.prices td.rest{color:var(--soft);font-size:13px}
+.looks{display:grid;gap:8px;justify-items:start}.looks p:empty{display:none}
+.apart2{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding:16px 18px}.apart2 p{margin:2px 0 0}
 .empty{display:grid;gap:18px;max-width:760px}.empty .panel{padding:24px}
 .code{position:relative;background:var(--raise);border-radius:9px;padding:12px 88px 12px 14px;overflow-x:auto}
 .code pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -341,7 +350,7 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
 .door{max-width:400px;margin:12vh auto 0;display:grid;gap:18px;padding:28px}
 
 @media(max-width:920px){
- .gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.gauge:nth-child(3){border-left:0}.gauge:nth-child(n+3){border-top:1px solid var(--rule)}.gauge{border-radius:0!important}
+ .gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.gauge:nth-child(odd){border-left:0}.gauge:nth-child(n+3){border-top:1px solid var(--rule)}.gauge{border-radius:0!important}
 }
 @media(max-width:1000px){ /* no room for lines: each name says where its model runs, and each model who uses it */
  .map{display:block}.names{margin-bottom:28px}.plug{display:none}.place{display:inline}.used{position:static;width:auto;height:auto;clip-path:none}
@@ -356,6 +365,8 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
  #me{inset:54px 16px auto auto}
  .pick{grid-template-columns:minmax(0,1fr)}
  .row{grid-template-columns:minmax(0,1fr) auto}.row>:nth-child(2):not(:last-child){grid-column:1/-1;grid-row:2}
+ .figures.four{grid-template-columns:repeat(2,minmax(0,1fr))}.figures.four>div:nth-child(3){border-left:0;padding-left:18px}.figures.four>div:nth-child(n+3){border-top:1px solid var(--rule)}
+ .prices,.prices tbody{display:block}.prices thead{display:none}.prices tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--rule);padding:8px 0}.prices tbody tr>*{border:0;padding:2px}.prices tbody th{grid-column:1/-1}.prices td{width:auto}.prices td[data-of]::before{content:attr(data-of);display:block;font-size:12px;color:var(--soft)}
  .figures dd,.gauge .much{font-size:23px}.figures>div{padding:14px 12px}.figures>div:first-child{padding-left:18px}
  .board,.board tbody{display:block}.board thead,.board col{display:none}
  .board tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:8px 8px 10px}.board tr.three{grid-template-columns:repeat(3,minmax(0,1fr))}.board tr.group{display:block;padding:0}.board .group th{display:block}.board .group th small{display:block;margin:0}

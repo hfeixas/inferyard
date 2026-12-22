@@ -39,6 +39,8 @@ type Gateway struct {
 	catalogue *catalogue
 	log       *slog.Logger
 	version   string
+	// publicList is where public prices are looked up, when it isn't the usual place.
+	publicList string
 	// identity is what agents know this gateway by.
 	identity trust.Identity
 }
@@ -170,6 +172,9 @@ func (g *Gateway) Handler() http.Handler {
 		done(w, g.store.SetLimits(in.ID, in.Rule))
 		g.events.say("fleet", nil)
 	}))
+	mux.HandleFunc("GET /api/prices", g.admin(g.prices))
+	mux.HandleFunc("PUT /api/prices", g.admin(g.setPrices))
+	mux.HandleFunc("POST /api/prices/public", g.admin(g.publicPrices))
 	mux.HandleFunc("PUT /api/aliases", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		var a Alias
 		if json.NewDecoder(r.Body).Decode(&a) != nil {
@@ -598,6 +603,13 @@ func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
 		return x.At.After(since) && (only == "" || x.Key == only) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
 	})
 	out["hours"], out["requests"], out["latest"] = hours, len(all), all[:min(60, len(all))]
+	var cost Money
+	unpriced := 0
+	for i := range all {
+		cost += all[i].Cost
+		unpriced += all[i].unpriced()
+	}
+	out["cost"], out["unpriced"] = cost, unpriced
 	if run == "" && task == "" {
 		out["series"] = overTime(all, hours, time.Now())
 	}

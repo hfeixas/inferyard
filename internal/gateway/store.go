@@ -55,6 +55,8 @@ type state struct {
 	Auto map[string]string `json:"auto,omitempty"`
 	// Limits are those of everything together, of each key without its own, and of machines and models, by scope.
 	Limits map[string]Rule `json:"limits,omitempty"`
+	// Prices are what models cost at clouds, by their names in small letters.
+	Prices map[string]Priced `json:"prices,omitempty"`
 	// Tell is who hears when a name can't be answered.
 	Tell Tell `json:"tell,omitzero"`
 	// Sessions are the browsers signed in to the page.
@@ -324,7 +326,7 @@ func (st *Store) SetLimits(id string, r Rule) error {
 		return errors.New("say what the limits are for")
 	case len(r.Models) > 0 || !r.Until.IsZero():
 		return errors.New("only a key can be limited to some models, or to a last day")
-	case one && r.Cloud != nil:
+	case one && (r.Cloud != nil || r.Money != 0 || r.Month != 0):
 		return errors.New("a limit for clouds goes on a key, or on everything")
 	}
 	if err := r.tidy(0); err != nil {

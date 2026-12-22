@@ -39,16 +39,26 @@ type Record struct {
 	Why     string    `json:"why,omitempty"`   // what auto took the request for
 	Job     string    `json:"job,omitempty"`   // what it was for, when that isn't chat
 	Error   string    `json:"error,omitempty"`
-	Limit   string    `json:"limit,omitempty"` // the limit that turned it away
-	By      string    `json:"by,omitempty"`    // whose limit that was, by its scope
-	About   int       `json:"about,omitempty"` // tokens it must have used that no server counted, as when the client left early
-	Cloud   int       `json:"cloud,omitempty"` // of all its tokens, those at a cloud
+	Limit   string    `json:"limit,omitempty"`  // the limit that turned it away
+	By      string    `json:"by,omitempty"`     // whose limit that was, by its scope
+	About   int       `json:"about,omitempty"`  // tokens it must have used that no server counted, as when the client left early
+	Cloud   int       `json:"cloud,omitempty"`  // of all its tokens, those at a cloud
+	Cost    Money     `json:"cost,omitempty"`   // what a cloud asks for it, in dollars
+	Priced  bool      `json:"priced,omitempty"` // whether that is known: a free model costs nothing
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
 	Path []Step `json:"path,omitempty"`
 }
 
 // failed says that it got no answer, or half of one. A client that left has changed its mind; nothing failed.
 func (r *Record) failed() bool { return r.Status != 499 && (r.Status != 200 || r.Error != "") }
+
+// unpriced is 1 for a request that cost something nobody knows.
+func (r *Record) unpriced() int {
+	if r.Cloud > 0 && !r.Priced {
+		return 1
+	}
+	return 0
+}
 
 // waited is how long it took to begin an answer, or to fail to.
 func (r *Record) waited() int { return cmp.Or(int(r.FirstMs), int(r.Ms)) }
@@ -202,6 +212,8 @@ type Total struct {
 	In       int     `json:"in"`
 	Cached   int     `json:"cached"`
 	Out      int     `json:"out"`
+	Cost     Money   `json:"cost"`
+	Unpriced int     `json:"unpriced,omitempty"` // requests whose cost isn't known
 	FirstMs  int     `json:"firstMs"`
 	Write    float64 `json:"write"`
 }
@@ -219,6 +231,7 @@ func totals(all []Record, by func(Record) string) []Total {
 		var first, write []float64
 		for _, r := range rs {
 			t.In, t.Cached, t.Out = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out
+			t.Cost, t.Unpriced = t.Cost+r.Cost, t.Unpriced+r.unpriced()
 			if r.failed() {
 				t.Failed++
 			}
@@ -247,6 +260,7 @@ type Stretch struct {
 	Cached   int       `json:"cached"`
 	Fresh    int       `json:"fresh"` // read, and not from a cache
 	Out      int       `json:"out"`
+	Cost     Money     `json:"cost"`
 }
 
 // overTime cuts the hours before now into stretches that begin on the clock's own marks where the gateway runs.
@@ -277,13 +291,17 @@ func overTime(all []Record, hours int, now time.Time) []Stretch {
 		if s.Requests++; r.failed() {
 			s.Failed++
 		}
-		s.Cached, s.Fresh, s.Out = s.Cached+r.Cached, s.Fresh+r.In-r.Cached, s.Out+r.Out
+		s.Cached, s.Fresh, s.Out, s.Cost = s.Cached+r.Cached, s.Fresh+r.In-r.Cached, s.Out+r.Out, s.Cost+r.Cost
 	}
 	return out
 }
 
 // meter reads what an answer used from the answer itself, in whichever API it is.
-type meter struct{ in, cached, out int }
+type meter struct {
+	in, cached, out int
+	saved           int    // of in, what was kept in a cache for later
+	cost            *Money // what a cloud says it asks for this answer
+}
 
 var usageWord = []byte(`"usage"`)
 
@@ -295,15 +313,16 @@ func (m *meter) read(data []byte) {
 		Cached int `json:"cached_tokens"`
 	}
 	type usage struct {
-		Prompt        int     `json:"prompt_tokens"`
-		Completion    int     `json:"completion_tokens"`
-		Details       details `json:"prompt_tokens_details"`
-		Input         int     `json:"input_tokens"`
-		Output        int     `json:"output_tokens"`
-		CacheRead     int     `json:"cache_read_input_tokens"`
-		CacheWrite    int     `json:"cache_creation_input_tokens"`
-		ResponsesMore details `json:"input_tokens_details"`
-		Total         int     `json:"total_tokens"` // all that some say for a prompt without an answer
+		Prompt        int             `json:"prompt_tokens"`
+		Completion    int             `json:"completion_tokens"`
+		Details       details         `json:"prompt_tokens_details"`
+		Input         int             `json:"input_tokens"`
+		Output        int             `json:"output_tokens"`
+		CacheRead     int             `json:"cache_read_input_tokens"`
+		CacheWrite    int             `json:"cache_creation_input_tokens"`
+		ResponsesMore details         `json:"input_tokens_details"`
+		Total         int             `json:"total_tokens"` // all that some say for a prompt without an answer
+		Cost          json.RawMessage `json:"cost"`         // in dollars, where it is a number
 	}
 	var e struct {
 		Usage    *usage `json:"usage"`
@@ -320,10 +339,14 @@ func (m *meter) read(data []byte) {
 		if u.Prompt > 0 {
 			m.in, m.cached = u.Prompt, u.Details.Cached
 		} else if u.Input+u.CacheRead+u.CacheWrite > 0 {
-			m.in, m.cached = u.Input+u.CacheRead+u.CacheWrite, max(u.CacheRead, u.ResponsesMore.Cached)
+			m.in, m.cached, m.saved = u.Input+u.CacheRead+u.CacheWrite, max(u.CacheRead, u.ResponsesMore.Cached), u.CacheWrite
 		} else if u.Completion+u.Output == 0 && u.Total > 0 {
 			m.in = u.Total
 		}
 		m.out = max(m.out, u.Completion, u.Output)
+		var said Money
+		if len(u.Cost) > 0 && u.Cost[0] != 'n' && json.Unmarshal(u.Cost, &said) == nil && said >= 0 {
+			m.cost = &said
+		}
 	}
 }

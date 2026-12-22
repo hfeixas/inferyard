@@ -96,6 +96,8 @@ export const still = () => Date.now() - stirred > 1000
 // Numbers and words ------------------------------------------------------------------------------------------------------
 
 export const count = (n) => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
+/** Dollars. Small amounts keep two figures that say something. */
+export const money = (n) => '$' + (n >= 1000 ? Math.round(n).toLocaleString() : n === 0 ? '0' : n >= 0.1 ? n.toFixed(2).replace('.00', '') : n < 1e-6 ? '0.000001' : +n.toFixed(Math.min(6, 1 - Math.floor(Math.log10(n)))))
 export const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
 export const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
 export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`

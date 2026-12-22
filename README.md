@@ -43,6 +43,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   read a long prompt for as long as it needs, because the gateway keeps the connection alive.
 - **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
   everything together, each tool, each machine and each model. Set them beside what is really used.
+- **Knows what clouds cost.** See what each tool, model and conversation spent, and set a limit in dollars for a day or a
+  month. It is kept before the money is spent, not reported after.
 - **Counts, and doesn't listen.** Tokens, cache use and speed are kept for each request. What was said is not.
 - **Notices when a model stops answering.** One that fails, or takes a request and then says nothing for far longer than
   its prompt should need, is left alone, and requests go to the next choice. It is tested, never while it is busy, and
@@ -183,6 +185,7 @@ figure to limit it. A limit holds from the next request, and none is set until y
 |---|---|---|
 | Tokens a day | Anything | Read and written, until midnight in the gateway's time zone. Those read from a cache are free |
 | Tokens a day at clouds | Everything, tools | The same, but cached ones count too, because clouds charge for them. `0` means never a cloud |
+| Dollars a day, dollars a month | Everything, tools | What clouds ask, by [the prices you set](#what-clouds-cost). A month is a calendar month |
 | Requests at once | Anything | Those running now |
 | Requests a minute | Anything | Those begun in the last 60 seconds |
 | Models it may ask for | Tools | `claude-*` allows every name that starts so |
@@ -200,6 +203,23 @@ What happens when one is reached depends on whose it is:
 A running request holds as many tokens as it could come to, so many at the same moment can't slip through together. The
 last one let in may still finish, so a day can end up to one request over. At clouds nothing is let in that could go
 over, judged by the length of the prompt and the longest answer it asks for. Counts survive a restart.
+
+### What clouds cost
+
+Press **Set prices** on the Limits page and fill in what your cloud asks for a million tokens: read, read from a cache, put
+into a cache, and written. **Look up public prices** fills in what the makers of the models ask, from the list that
+openrouter.ai publishes. The gateway fetches that list only when you press the button, and sends nothing about you. Your
+cloud may ask something else, and open models have no one price, so check the ones you use.
+
+- A cloud that lists its own prices, as OpenRouter does, needs none from you. One that says what an answer cost is believed.
+- Some models cost more once a prompt passes a certain length. Those rates are looked up and counted too.
+- Each request is counted at the price that held when it was made. A new price changes nothing about the past.
+- With a limit in dollars, a model without a price isn't used, because nobody could say what it spends. **Set prices** shows which have none.
+- Before a request goes to a cloud, the most it could cost is held back. It is sent only if that fits in what is left.
+- Models on your own machines cost nothing here.
+
+Usage, conversations and single requests all show the cost, and so do the file and Prometheus. The figures are sums of your
+prices, not your cloud's bill.
 
 ## What can be asked
 
@@ -261,6 +281,7 @@ lines for `prometheus.yml`.
 | `inferyard_server_slots`, `inferyard_server_running`, `inferyard_server_waiting` | How busy each server says it is |
 | `inferyard_requests_total` | Requests by tool, model, machine and how they ended: `answered`, `failed`, `limited`, or `left` by the tool |
 | `inferyard_tokens_total` | Tokens `read`, `cached` and `written`, by tool, model and machine |
+| `inferyard_cost_dollars_total` | What clouds ask for the requests, by tool, model and machine, where the price is known |
 | `inferyard_first_token_seconds`, `inferyard_request_seconds` | How long answers took to begin and to end, as histograms by model and machine |
 
 The totals begin again when the gateway restarts, which Prometheus expects.
@@ -280,7 +301,7 @@ Any tool's key can read these, so another program can plan its work around what 
 |---|---|
 | `GET /api/fleet` | Each name, the model it goes to now and how it is doing. Machines, servers, models, free slots, requests waiting, measured speeds, and whether a model has been seen using tools |
 | `GET /api/events` | A stream that says when any of that changes, and when each request ends |
-| `GET /api/usage?hours=24` | Tokens, cache use, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
+| `GET /api/usage?hours=24` | Tokens, cache use, cost, failures and speed, by model, client, run, task and agent, over time, and what is left of the key's own limits |
 | `GET /api/usage.csv?hours=24` | The same requests one by one, for a spreadsheet |
 | `GET /api/requests?failed=1` | Single requests, the latest first. Narrow them with `name=`, `tool=`, `model=` and `hours=`, or put the slowest first with `sort=slow`. `conversation=ID` gives those of one conversation |
 | `GET /api/conversations?hours=24` | The same, with one entry for each conversation: its requests, tokens, cache use, time, names and models. It can be narrowed in the same way |
