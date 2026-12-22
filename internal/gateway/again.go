@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -39,8 +41,7 @@ type pastRead struct {
 
 // prompt is what a request says, as hashes. A cache holds it from the start to the first difference.
 type prompt struct {
-	tools, orders part // its tools and its instructions
-	said          []part
+	tools, orders, said []part // its tools, its instructions in pieces, and its messages
 }
 
 type part struct {
@@ -89,34 +90,56 @@ func (a *again) look(body []byte) prompt {
 		Tools, System, Instructions, Messages, Input json.RawMessage
 	}
 	json.Unmarshal(translate.Unbilled(body), &top)
-	p := prompt{tools: a.part(top.Tools), orders: a.part(first2(top.System, top.Instructions))}
-	var said []json.RawMessage
-	raw := first2(top.Messages, top.Input)
-	if json.Unmarshal(raw, &said) != nil {
-		said = []json.RawMessage{raw} // all of it in one piece of text
+	p := prompt{tools: a.each(top.Tools), orders: a.pieces(first2(top.System, top.Instructions))}
+	said := first2(top.Messages, top.Input)
+	var list []json.RawMessage
+	var first struct{ Role string }
+	if len(p.orders) == 0 && json.Unmarshal(said, &list) == nil && len(list) > 1 && json.Unmarshal(list[0], &first) == nil && (first.Role == "system" || first.Role == "developer") {
+		p.orders = a.pieces(list[0])
+		said, _ = json.Marshal(list[1:])
 	}
-	for i, m := range said {
-		var who struct{ Role string }
-		if i == 0 && p.orders.size == 0 {
-			if json.Unmarshal(m, &who); who.Role == "system" || who.Role == "developer" {
-				p.orders = a.part(m)
-				continue
-			}
-		}
-		p.said = append(p.said, a.part(m))
-	}
+	p.said = a.each(said)
 	return p
 }
 
-// part is the hash of something said, whatever marks for a cache are on it, and whether it is one text or a list of one.
-func (a *again) part(raw json.RawMessage) part {
-	var h maphash.Hash
-	h.SetSeed(a.seed)
-	n := digest(&h, raw, 0)
-	return part{h.Sum64(), n}
+// each is a part for every member of a list. What isn't a list is one part.
+func (a *again) each(raw json.RawMessage) (out []part) {
+	var list []json.RawMessage
+	if len(raw) == 0 {
+		return nil
+	} else if json.Unmarshal(raw, &list) != nil {
+		list = []json.RawMessage{raw}
+	}
+	for _, one := range list {
+		var h maphash.Hash
+		h.SetSeed(a.seed)
+		size := digest(&h, one, 0)
+		out = append(out, part{h.Sum64(), size})
+	}
+	return out
 }
 
-func digest(h *maphash.Hash, raw json.RawMessage, depth int) (size int) {
+// pieces cuts a long text after certain words, about every thirty. A change in one place, such as the time of day, then
+// leaves the other pieces as they were, wherever they have moved to.
+func (a *again) pieces(raw json.RawMessage) (out []part) {
+	var text bytes.Buffer
+	digest(&text, raw, 0)
+	all, from, word := text.Bytes(), 0, 0
+	for i, c := range all {
+		if c != ' ' && c != '\\' && i < len(all)-1 { // a new line is \n in JSON
+			continue
+		}
+		if i == len(all)-1 || i > word && maphash.Bytes(a.seed, all[word:i])%30 == 0 {
+			out = append(out, part{maphash.Bytes(a.seed, all[from:i+1]), i + 1 - from})
+			from = i + 1
+		}
+		word = i + 1
+	}
+	return out
+}
+
+// digest writes down something said, without the marks for a cache on it, and the same whether it is one text or a list of one.
+func digest(h io.Writer, raw json.RawMessage, depth int) (size int) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return 0
 	}
@@ -136,12 +159,12 @@ func digest(h *maphash.Hash, raw json.RawMessage, depth int) (size int) {
 			return pictureSize
 		}
 		for _, k := range slices.Sorted(maps.Keys(fields)) {
-			h.WriteString(k)
+			io.WriteString(h, k)
 			size += digest(h, fields[k], depth+1)
 		}
 	default:
 		h.Write(raw)
-		h.WriteByte(0)
+		h.Write([]byte{0})
 		size = len(raw)
 	}
 	return size
@@ -150,44 +173,42 @@ func digest(h *maphash.Hash, raw json.RawMessage, depth int) (size int) {
 // repeats is how much of an earlier prompt this one says again, and how much of that comes before the first change, both
 // as shares of the earlier one. what is that change.
 func (p prompt) repeats(was prompt) (share, untouched float64, what string) {
-	first := 0
-	for first < min(len(p.said), len(was.said)) && p.said[first] == was.said[first] {
-		first++
-	}
-	had, all, again, start := map[uint64]int{}, 0, 0, 0
-	for _, m := range p.said {
-		had[m.sum]++
-	}
-	for i, m := range was.said {
-		if all += m.size; i < first {
-			start += m.size
-		}
-		if had[m.sum] > 0 {
-			had[m.sum]--
-			again += m.size
-		}
-	}
-	if again == 0 || again*2 < all {
+	tools, orders, said := compare(p.tools, was.tools), compare(p.orders, was.orders), compare(p.said, was.said)
+	if said.again == 0 || said.again*2 < said.all {
 		return 0, 0, "" // another thread of the session, or one that was summed up to begin afresh
 	}
-	if first < len(was.said) {
-		what = fmt.Sprintf("message %d of %d", first+1, len(was.said))
+	start := tools.all + orders.all + said.start
+	switch { // whichever of tools and instructions a model is given first, nothing after a change in them is kept
+	case !slices.Equal(p.tools, was.tools):
+		what, start = "tools", 0
+	case !slices.Equal(p.orders, was.orders):
+		what, start = "instructions", orders.start
+	case said.first < len(was.said):
+		what = fmt.Sprintf("message %d of %d", said.first+1, len(was.said))
 	}
-	head := was.tools.size + was.orders.size
-	if p.orders == was.orders {
-		again += was.orders.size
-	} else {
-		what = "instructions"
+	all := float64(tools.all + orders.all + said.all)
+	return float64(tools.again+orders.again+said.again) / all, float64(start) / all, what
+}
+
+// shared is what two lists of parts have in common, by size: in all, and before the first that differs.
+type shared struct{ first, all, again, start int }
+
+func compare(now, was []part) (out shared) {
+	for out.first < min(len(now), len(was)) && now[out.first] == was[out.first] {
+		out.start += was[out.first].size
+		out.first++
 	}
-	if p.tools == was.tools {
-		again += was.tools.size
-	} else {
-		what = "tools"
+	had := make(map[uint64]int, len(now))
+	for _, m := range now {
+		had[m.sum]++
 	}
-	if start += head; p.orders != was.orders || p.tools != was.tools {
-		start = 0
+	for _, m := range was {
+		if out.all += m.size; had[m.sum] > 0 {
+			had[m.sum]--
+			out.again += m.size
+		}
 	}
-	return float64(again) / float64(head+all), float64(start) / float64(head+all), what
+	return out
 }
 
 // reads looks at what a request says while a model works on it, and gives what of it was read again once that is done.
@@ -268,7 +289,7 @@ func (t *readings) lost(r *Record, now pastRead) *Again {
 func (a *again) keep(t *readings, now pastRead) {
 	before := t.size()
 	t.all = slices.DeleteFunc(t.all, func(was pastRead) bool {
-		return was.where == now.where && was.tools == now.tools && was.orders == now.orders && len(was.said) <= len(now.said) && slices.Equal(was.said, now.said[:len(was.said)])
+		return was.where == now.where && slices.Equal(was.tools, now.tools) && slices.Equal(was.orders, now.orders) && len(was.said) <= len(now.said) && slices.Equal(was.said, now.said[:len(was.said)])
 	})
 	if len(t.all) >= mostReadings {
 		t.all = slices.Delete(t.all, 0, 1)
@@ -288,7 +309,7 @@ func (a *again) keep(t *readings, now pastRead) {
 
 func (t *readings) size() (n int) {
 	for _, r := range t.all {
-		n += len(r.said) + 8
+		n += len(r.tools) + len(r.orders) + len(r.said) + 8
 	}
 	return n
 }

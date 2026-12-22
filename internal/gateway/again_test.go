@@ -72,7 +72,14 @@ type task struct {
 	replies int
 }
 
-func long(what string, words int) string { return strings.TrimSpace(strings.Repeat(what+" ", words)) }
+// long is a text of so many times what, no two the same.
+func long(what string, times int) string {
+	var out strings.Builder
+	for i := range times {
+		fmt.Fprintf(&out, "%s %d\n", what, i)
+	}
+	return out.String()
+}
 
 func (c *task) body(model string) string {
 	var all []string
@@ -97,7 +104,7 @@ func (c *task) ask(model string) *Again {
 	c.y.settled(c.y.g.store.Keys()[0].ID)
 	r := c.y.last()
 	c.replies++
-	c.said = append(c.said, "Hi", long(fmt.Sprintf("result%d", c.replies), 900))
+	c.said = append(c.said, "Hi", long(fmt.Sprintf("result%d", c.replies), 600))
 	return r.Again
 }
 
@@ -136,8 +143,13 @@ func TestWhatWasReadAgain(t *testing.T) {
 
 	c := grown("instructions", "m")
 	c.system = "It is 14:05. " + c.system
-	is("a clock at the start", c.ask("m"), againChanged, "instructions", 4500, 9000) // all but the instructions themselves
+	is("a clock at the start", c.ask("m"), againChanged, "instructions", 9000, 15000)
 	nothing("the turn after it", c.ask("m"))
+
+	c = begin("early")
+	c.ask("m")
+	c.system = "It is 14:05. " + c.system
+	is("a clock at the start of a short conversation", c.ask("m"), againChanged, "instructions", 4000, 5500) // the tools come first at this server, and are still there
 
 	c = grown("tools", "m")
 	c.tools += " And a picture."
@@ -150,11 +162,11 @@ func TestWhatWasReadAgain(t *testing.T) {
 
 	c = grown("evicted", "m")
 	one.forget()
-	is("a server that let go", c.ask("m"), againGone, "m on one", 9000, 14000)
+	is("a server that let go", c.ask("m"), againGone, "m on one", 9000, 16000)
 	nothing("and has it again", c.ask("m"))
 
 	c = grown("switched", "m")
-	is("another model", c.ask("n"), againMoved, "m on one", 9000, 15000)
+	is("another model", c.ask("n"), againMoved, "m on one", 9000, 17000)
 	nothing("which goes on with it", c.ask("n"))
 	is("and back, where two turns are missing", c.ask("m"), againMoved, "n on two", 3500, 5600)
 
@@ -168,7 +180,7 @@ func TestWhatWasReadAgain(t *testing.T) {
 	c.said = []string{"In short: " + long("it was fixed", 900)}
 	nothing("a conversation that was summed up", c.ask("m"))
 	c = begin("title")
-	c.said[0] = long("pasted", 2500)
+	c.said[0] = long("pasted", 800)
 	for range 4 {
 		c.ask("m")
 	}
@@ -207,10 +219,10 @@ func TestWhatWasReadAgain(t *testing.T) {
 			t.Errorf("a conversation that lost its cache %d times read %d tokens again", talk.Losses, talk.Again)
 		}
 	}
-	if sums[1] != 4 || sums[2] != 1 || len(sums) != 3 {
+	if sums[1] != 5 || sums[2] != 1 || len(sums) != 3 {
 		t.Errorf("conversations by how often they lost it: %v", sums)
 	}
-	for path, want := range map[string]int{"/api/requests?again=1": 6, "/api/conversations?again=1": 5} {
+	for path, want := range map[string]int{"/api/requests?again=1": 7, "/api/conversations?again=1": 6} {
 		var some struct{ Total int }
 		if _, text = y.send("GET", path, "", y.admin()...); json.Unmarshal([]byte(text), &some) != nil || some.Total != want {
 			t.Errorf("%s finds %d, not %d", path, some.Total, want)
