@@ -123,14 +123,33 @@ shows. Beyond reading, the agent sends short test requests to see that a model a
 
 ## Who can do what
 
-**Keep it on a network you trust.** The gateway speaks plain HTTP. Put it on a private network or VPN, or behind a proxy
-that adds HTTPS.
-
 | Key | What it allows |
 |---|---|
-| Admin | Everything on the web page: names, keys, and which servers are offered |
+| Admin | Everything on the web page: names, keys, machines, and which servers are offered |
 | A tool's key | Asking for any offered model, and reading what is running and everyone's usage counts. With limits, only what they leave, and reading its own use |
-| Join | Adding a machine. Requests can then be sent to that machine, prompts included, so treat it like a password |
+| Join | Adding a machine, and nothing else. Requests can then be sent to that machine, prompts included, so treat it like a password |
+| A machine's | Made by the machine itself when it joins. It speaks for that machine only |
+
+**Between a machine and the gateway everything is encrypted**, with nothing to set up. The join key holds the gateway's
+fingerprint, so an agent knows its gateway from the first contact, and says nothing to anything else that answers at that
+address. If a proxy with a certificate stands in front of the gateway, give the agent the proxy's https address.
+
+**Your tools and browsers** can use http or https, on the same port. With http, their keys and prompts can be read on the
+network between, so keep to one you trust, or give the gateway a certificate:
+
+```sh
+inferyard install gateway --listen 0.0.0.0:4141 --cert yard.crt --cert-key yard.key
+```
+
+Other machines must then use https. The files are read again when they change, so a renewed certificate needs no restart.
+
+**To cut a machine off**, remove it on the Machines page. That ends its key and the join key, and every other machine stays.
+**If a tool's key gets out**, remove it on the Connect page. **If the admin key does**, or a browser you signed in is lost,
+the same page signs out every other browser and makes a new admin key.
+
+The gateway stores only a hash of each key. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
+Keys that already work from there go on working. An agent passes on only requests to a model, and only to servers it found
+itself; the gateway can't use it to reach anything else on the machine.
 
 ### Limits for a key
 
@@ -148,10 +167,6 @@ Every refusal says which limit it was and when it ends, with `Retry-After` where
 as many tokens as it could come to, so many at the same moment can't slip through together. The last one let in may still
 finish, so a day can end up to one request over. At clouds nothing is let in that could go over, judged by the
 length of the prompt and the longest answer it asks for. Counts survive a restart.
-
-The gateway stores only a hash of each key. If one gets out, remove it on the Connect page, or make a new join key on the
-Machines page. An agent passes on only requests to a model, and only to servers it found itself; the gateway can't use it to
-reach anything else on the machine.
 
 ## Asking for a model
 

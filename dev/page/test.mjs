@@ -45,7 +45,7 @@ async function check(page, where) {
 }
 
 const pages = { Models: '#/', Usage: '#/usage', Connect: '#/connect', Machines: '#/machines' }
-const dialogs = [['#/connect', '.key-row button', 'a key’s limits'], ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'Add a name'], ['#/usage', '.link', 'one request']]
+const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/connect', 'button:has-text("New admin key")', 'a new admin key'], ['#/connect', '.key-row button', 'a key’s limits'], ['#/', '.name.auto', 'auto'], ['#/', '.names .add', 'Add a name'], ['#/usage', '.link', 'one request']]
 
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(1280, scheme)
@@ -116,6 +116,12 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(/Never a cloud, only fast/.test(await row.innerText()), 'keyboard: gave it limits', await row.innerText())
   const no = await ask('coding'); say(no.status === 403 && /It may ask for fast/.test(await no.text()), 'a model it may not ask for is refused', String(no.status))
   await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')
+  // A machine that is removed is gone, and stays gone, with its agent still running.
+  await page.goto(base + '/#/machines'); await page.waitForSelector('.row'); await page.getByRole('button', { name: 'Remove tower' }).focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
+  await to(/^Remove it/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }); await page.waitForTimeout(6000)
+  const left = await page.locator('.row b').allInnerTexts(); say(left.join() === 'spark-01,studio', 'keyboard: removed a machine, and it stays away', left.join())
+  await page.getByRole('button', { name: 'Make a new join key' }).focus(); await press('Enter')
+  await page.waitForFunction(() => /iy_join_[\w-]+\.[\w-]{43}/.test(document.querySelector('.steps').innerText)); say(true, 'keyboard: made a new join key')
   await page.locator('nav a').nth(1).focus(); await press('Enter'); await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Usage')
   await page.waitForFunction(() => document.activeElement.tagName === 'H1').catch(() => {})
   say(await page.evaluate(() => document.activeElement.tagName === 'H1' && document.title.startsWith('Usage')), 'a new page is announced by its heading', await focused())

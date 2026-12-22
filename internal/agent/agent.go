@@ -5,7 +5,10 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,6 +26,7 @@ import (
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/detect"
+	"github.com/hfeixas/inferyard/internal/trust"
 	"github.com/hfeixas/inferyard/internal/tunnel"
 )
 
@@ -39,8 +43,10 @@ type Report struct {
 
 type Options struct {
 	Gateway *url.URL
-	Token   string
+	Token   string // the join key
 	ID      string
+	Secret  string // this machine's own, which its key for a gateway is made from; New makes one when there is none
+	Plain   bool   // speak plain HTTP to the gateway, without knowing who it is
 	Name    string
 	Version string
 	// Keys by port, for servers that want one.
@@ -56,6 +62,14 @@ type Options struct {
 
 type Agent struct {
 	o       Options
+	wrong   error       // with the options
+	home    *url.URL    // the gateway, as it is really reached
+	secure  *tls.Config // how it is known; nil when plain
+	invite  string      // the secret in the join key
+	key     string      // this machine's own at that gateway
+	client  *http.Client
+	asked   time.Time // when it last asked to join
+	refused string    // what the gateway said then
 	mu      sync.Mutex
 	servers []detect.Server
 	checked map[string]*check
@@ -88,13 +102,35 @@ func New(o Options) *Agent {
 	if o.Find == nil {
 		o.Find = new(detect.Finder).Find
 	}
-	return &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, now: make(chan struct{}, 1), direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
+	a := &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, now: make(chan struct{}, 1), direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
+	home := *o.Gateway
+	a.home = &home
+	print := ""
+	if o.Plain {
+		a.invite, print, _ = strings.Cut(o.Token, ".")
+	} else {
+		a.invite, print, a.wrong = trust.Split(o.Token)
+		a.secure = trust.Config(home.Hostname(), print, home.Scheme == "https")
+		if home.Port() == "" && home.Scheme == "http" {
+			home.Host = net.JoinHostPort(home.Hostname(), "80")
+		}
+		home.Scheme = "https"
+	}
+	if o.Secret == "" {
+		o.Secret = rand.Text()
+	}
+	a.key = trust.MachineKey(o.Secret, print)
+	a.client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: a.secure, MaxIdleConnsPerHost: 2, IdleConnTimeout: time.Minute}}
+	return a
 }
 
 // Run looks, reports and serves until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
-	header := http.Header{"Authorization": {"Bearer " + a.o.Token}, "X-Machine": {a.o.ID}}
+	if a.wrong != nil {
+		return a.wrong
+	}
+	header := http.Header{"Authorization": {"Bearer " + a.key}, "X-Machine": {a.o.ID}}
 	a.scan(ctx)
 	connected := true
 	var once sync.Mutex
@@ -102,17 +138,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		once.Lock()
 		defer once.Unlock()
 		if err != nil && connected {
-			a.o.Log.Warn("can't reach the gateway, trying again", "gateway", a.o.Gateway.Redacted(), "err", err)
+			a.o.Log.Warn("can't reach the gateway, trying again", "gateway", a.o.Gateway.Redacted(), "err", a.plainly(err))
 		} else if err == nil && !connected {
 			a.o.Log.Info("connected to the gateway again")
 		}
 		connected = err == nil
 	}
 	if err := a.report(ctx); err != nil {
-		a.o.Log.Warn("the gateway didn't take the first report", "err", err)
+		a.o.Log.Warn("the gateway didn't take the first report", "err", a.plainly(err))
 	}
 	go tunnel.Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
-		return tunnel.Dial(ctx, a.o.Gateway, "/agent/tunnel", header)
+		return tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
 	}, a, lost)
 	tick := time.NewTicker(lookEvery)
 	defer tick.Stop()
@@ -313,24 +349,73 @@ func (a *Agent) report(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", a.o.Gateway.JoinPath("/agent/report").String(), bytes.NewReader(body))
+	status, said, err := a.tell(ctx, "/agent/report", a.key, body)
+	if status == 401 { // it doesn't know this machine yet, or not any more
+		if err := a.join(ctx); err != nil {
+			return err
+		}
+		status, said, err = a.tell(ctx, "/agent/report", a.key, body)
+	}
+	if err == nil && status != 200 {
+		err = fmt.Errorf("the gateway answered %d: %s", status, said)
+	}
+	return err
+}
+
+// join shows the gateway the join key, and gives it the key this machine will use from then on.
+func (a *Agent) join(ctx context.Context) error {
+	if time.Since(a.asked) < time.Minute && a.refused != "" {
+		return errors.New(a.refused)
+	}
+	a.asked = time.Now()
+	body, _ := json.Marshal(map[string]string{"id": a.o.ID, "key": a.key})
+	status, said, err := a.tell(ctx, "/agent/join", a.invite, body)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.o.Token)
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
+	if status != 200 {
+		if a.refused != said {
+			a.o.Log.Warn("the gateway doesn't let this machine in", "gateway", a.o.Gateway.Redacted(), "it said", said)
+		}
+		a.refused = first(said, "it answered "+strconv.Itoa(status))
+		return errors.New(a.refused)
+	}
+	a.refused = ""
+	a.o.Log.Info("joined the gateway", "gateway", a.o.Gateway.Redacted())
+	return nil
+}
+
+func first(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func (a *Agent) tell(ctx context.Context, path, key string, body []byte) (status int, said string, err error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", a.home.JoinPath(path).String(), bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Machine", a.o.ID)
+	res, err := a.client.Do(req)
+	if err != nil {
+		return 0, "", err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		said, _ := io.ReadAll(io.LimitReader(res.Body, 300))
-		return fmt.Errorf("the gateway answered %s: %s", res.Status, strings.TrimSpace(string(said)))
+	text, _ := io.ReadAll(io.LimitReader(res.Body, 300))
+	return res.StatusCode, strings.TrimSpace(string(text)), nil
+}
+
+// plainly explains the one failure whose own words say little.
+func (a *Agent) plainly(err error) error {
+	var not tls.RecordHeaderError
+	if errors.As(err, &not) || strings.Contains(err.Error(), "HTTP response to HTTPS client") {
+		return errors.New("what answers there speaks only plain HTTP, and a gateway speaks both. If it is a proxy in front of the gateway, use its https address, or --plain on a network you trust")
 	}
-	return nil
+	return err
 }
 
 // passed are the addresses the gateway may ask of a server here.

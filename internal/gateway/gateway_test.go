@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,13 +37,19 @@ func newYard(t *testing.T) *yard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(g.Handler())
-	t.Cleanup(srv.Close)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	go func() { g.Serve(ctx, l, nil); close(over) }()
+	t.Cleanup(func() { stop(); <-over })
 	_, key, err := g.store.AddKey("tests", Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &yard{t: t, g: g, url: srv.URL, key: key, own: fresh}
+	return &yard{t: t, g: g, url: "http://" + l.Addr().String(), key: key, own: fresh}
 }
 
 // engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel. One on a
@@ -78,7 +85,7 @@ func (y *yard) engine(name string, models []string, slots int, handle http.Handl
 	gw, _ := url.Parse(y.url)
 	ctx, stop := context.WithCancel(context.Background())
 	y.t.Cleanup(func() { stop(); srv.CloseClientConnections(); srv.Close() })
-	go agent.New(agent.Options{Gateway: gw, Token: y.own.Join, ID: name, Name: name, Log: slog.New(slog.DiscardHandler),
+	go agent.New(agent.Options{Gateway: gw, Token: y.own.Join, ID: name, Secret: "secret of " + name, Name: name, Log: slog.New(slog.DiscardHandler),
 		Find: func(context.Context, detect.Options) ([]detect.Server, error) { return []detect.Server{s}, nil }}).Run(ctx)
 	for range 200 {
 		for _, b := range y.g.fleet.backends() {

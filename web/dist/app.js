@@ -123,7 +123,7 @@ function models() {
     const rows = m.servers.filter((s) => offered(m, s) || (m.online && s.shared && s.state === 'loading'))
     if (m.online && !rows.length) continue
     yard.append(h('section.machine' + (m.online ? '' : '.away'), { 'data-key': m.id }, h('header', h('h2', m.name), h('span.small', [m.os === 'darwin' ? 'Mac' : m.os === 'linux' ? 'Linux' : m.os, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', ')), !m.online && status('away')),
-      m.online ? rows.flatMap((s) => s.cloud ? [cloud(s)] : shelf(s)) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))
+      m.online ? rows.flatMap((s) => s.cloud ? [cloud(s)] : shelf(s)) : h('p.soft.small', { style: { padding: '12px 0 0 18px' } }, m.seen ? 'Last seen ' + new Date(m.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Not seen since the gateway started')))
   }
   if (yard.children.length === 1) yard.append(h('p.soft', { style: { 'padding-left': '18px' } }, 'Nothing yet.'))
   const map = h('.map', names, yard)
@@ -305,18 +305,19 @@ function joining() {
     h('li', h('b', 'Get Inferyard on the machine that runs models.'), code(download), h('p.small.soft', 'It is one file, and the command is the same on Linux and a Mac.')),
     h('li', h('b', 'Save the join key there, then install the agent.'), code(`echo '${token}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\n~/.local/bin/inferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
       h('p.small.soft', 'It runs in the background, starts with the machine, and shows up here within a few seconds.'),
-      !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'The key was shown when the gateway first started. A new one replaces it, and machines using the old one must be given the new one.'))),
+      !state.join && h('div', h('button', { onclick: newJoin }, 'Make a new join key'), h('p.small.soft', { style: { 'margin-top': '8px' } }, 'It is shown once. It replaces the last one, and machines that have joined aren’t affected.'))),
     /^(127\.|localhost)/.test(location.hostname) && h('li.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.'))
 }
 
-async function newJoin() {
-  const used = state.machines.length
-  if (!used || confirmed) { state.join = (await api('POST', '/join')).key; confirmed = false; render(); return }
-  dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', { id: 'says' }, 'Replace the join key?'), h('p', `${plural(used, 'machine')} joined with the old key. Each will drop off until you give it the new one.`),
-    h('.buttons', h('button.main', { type: 'button', onclick: () => { confirmed = true; dialog.close(); newJoin() } }, 'Replace it'), h('button', 'Keep it'))))
+async function newJoin() { state.join = (await api('POST', '/join')).key; render() }
+
+function dropMachine(m) {
+  dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', { id: 'says' }, `Remove ${m.name}?`),
+    h('p', m.online ? 'It is cut off at once, with any answer it is in the middle of.' : 'It is away now, and won’t be let in when it returns.', ' Your other machines stay.'),
+    h('p.soft', 'The join key ends too, so it can’t come back by itself. To add a machine later, this one included, make a new join key.'),
+    h('.buttons', h('button.main', { type: 'button', onclick: async () => { await api('DELETE', '/machines/' + encodeURIComponent(m.id)); state.join = ''; dialog.close(); await load(); toast('Removed') } }, 'Remove it'), h('button', 'Keep it'))))
   dialog.showModal()
 }
-let confirmed = false
 
 const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Inferyard finds the model servers already running there. It never starts, stops or changes them.'), joining())
 
@@ -324,8 +325,8 @@ function machines() {
   if (!state.machines.length) return welcome()
   return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.'))),
     state.machines.map((m) => h('.row', h('div', h('b', m.name), h('span.small.soft', { style: { display: 'block' } }, [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB', 'agent ' + m.version].filter(Boolean).join(', '))),
-      h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : 'No model servers are running.'),
-      m.online ? status('ready', 'Online') : h('button', { onclick: async () => { await api('DELETE', '/machines/' + m.id); load() } }, 'Forget it'))),
+      h('p.small.soft', m.servers.length ? m.servers.map((s) => `${engine(s)} :${s.port}`).join(', ') : m.online || m.seen ? 'No model servers are running.' : 'Not seen since the gateway started.'),
+      h('.acts', m.online ? status('ready', 'Online') : status('away', 'Away'), h('button.plain', { 'aria-label': 'Remove ' + m.name, onclick: () => dropMachine(m) }, 'Remove')))),
     h('section.others', h('h2', { style: { 'margin-bottom': '20px' } }, 'Add a machine'), joining()))
 }
 
@@ -397,7 +398,23 @@ function connect() {
     h('.out',
       state.secret ? h('p', h('b', 'The new key is filled in below.'), ' It is shown only now.') : h('form.form', { onsubmit: made }, h('label', 'Make a key for it', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })), h('div', h('button.main', { type: 'submit' }, 'Make the key'))),
       tools[state.tool](location.origin, state.secret || 'YOUR_KEY', state.name || 'MODEL', hit?.x.context).map(([t, c]) => h('div', { style: { display: 'grid', gap: '8px' } }, h('b', { style: { 'font-size': '15px' } }, t), code(c))), state.made && heard())),
-    state.keys.length ? h('section.others', h('h2', 'Keys'), h('p.soft.small', { style: { margin: '4px 0 8px' } }, 'What each has used today, and what it may use.'), state.keys.toReversed().map(keyRow)) : null)
+    state.keys.length ? h('section.others', h('h2', 'Keys'), h('p.soft.small', { style: { margin: '4px 0 8px' } }, 'What each has used today, and what it may use.'), state.keys.toReversed().map(keyRow)) : null, own())
+}
+
+/** Your own way in: this browser, the others, and the admin key. */
+function own() {
+  const out = async () => { await api('DELETE', '/session'); location.reload() }
+  const others = async () => { await api('DELETE', '/sessions'); toast('Every other browser is signed out') }
+  const fresh = () => {
+    dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', { id: 'says' }, 'Make a new admin key?'), h('p', 'The old one stops working at once, and every other browser is signed out. Tools and machines have keys of their own and aren’t affected.'),
+      h('.buttons', h('button.main', { type: 'button', onclick: async () => {
+        const { key } = await api('POST', '/admin')
+        dialog.replaceChildren(h('form', { method: 'dialog' }, h('h2', { id: 'says' }, 'Your new admin key'), h('p', 'Keep it somewhere safe. It is shown only now.'), code(key), h('.buttons', h('button.main', 'Done'))))
+      } }, 'Make it'), h('button', 'Keep the old one'))))
+    dialog.showModal()
+  }
+  return h('section.others', h('h2', 'Your sign-in'), h('p.soft.small', { style: { margin: '4px 0 14px' } }, 'This browser is signed in for 90 days. It has a key of its own, not the admin key.'),
+    h('.buttons', h('button', { onclick: out }, 'Sign out'), h('button', { onclick: others }, 'Sign out everywhere else'), h('button', { onclick: fresh }, 'New admin key')))
 }
 
 /** A key: what it has used today, and its limits. */

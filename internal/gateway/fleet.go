@@ -46,7 +46,11 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	return &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth()}
+	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth()}
+	for _, m := range store.Machines() { // away until it reports
+		f.machines[m.ID] = &machine{Report: agent.Report{ID: m.ID, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version}}
+	}
+	return f
 }
 
 func place(machine string, port int) string { return machine + ":" + strconv.Itoa(port) }
@@ -424,7 +428,7 @@ type MachineView struct {
 	MemoryGB int          `json:"memoryGB,omitempty"`
 	Version  string       `json:"version"`
 	Online   bool         `json:"online"`
-	Seen     time.Time    `json:"seen"`
+	Seen     time.Time    `json:"seen,omitzero"` // not since the gateway started, when it is missing
 	Servers  []ServerView `json:"servers"`
 }
 
@@ -482,8 +486,10 @@ func (f *fleet) view() []MachineView {
 func (f *fleet) forget(id string) {
 	f.mu.Lock()
 	if m := f.machines[id]; m != nil {
-		m.pool.Close()
-		m.transport.CloseIdleConnections()
+		if m.pool != nil {
+			m.pool.Close()
+			m.transport.CloseIdleConnections()
+		}
 		delete(f.machines, id)
 	}
 	f.mu.Unlock()

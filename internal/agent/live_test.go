@@ -40,7 +40,7 @@ func TestAServerIsOfferedWithinTenSecondsAndGoneWithinFive(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	finder := new(detect.Finder)
-	a := New(Options{Gateway: u, Token: "join", ID: "id", Name: "box", Log: slog.New(slog.DiscardHandler), Find: func(ctx context.Context, o detect.Options) ([]detect.Server, error) {
+	a := New(Options{Gateway: u, Token: "join", Plain: true, ID: "id", Name: "box", Log: slog.New(slog.DiscardHandler), Find: func(ctx context.Context, o detect.Options) ([]detect.Server, error) {
 		o.Skip = map[int]bool{}
 		for p := 1024; p < 65536; p++ { // other programs, and other tests, are none of this test's business
 			o.Skip[p] = p != port

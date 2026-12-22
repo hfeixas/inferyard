@@ -21,7 +21,7 @@ func pair(t *testing.T, spare int, handler http.HandlerFunc) *http.Client {
 	gw := httptest.NewServer(http.HandlerFunc(pool.Accept))
 	u, _ := url.Parse(gw.URL)
 	ctx, stop := context.WithCancel(context.Background())
-	go Serve(ctx, spare, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, u, "/t", http.Header{}) }, handler, func(error) {})
+	go Serve(ctx, spare, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, u, nil, "/t", http.Header{}) }, handler, func(error) {})
 	t.Cleanup(func() { stop(); pool.Close(); gw.Close() })
 	return &http.Client{Transport: pool.Transport(), Timeout: 10 * time.Second}
 }
@@ -98,7 +98,7 @@ func TestARestartedAgentIsReachedAtOnce(t *testing.T) {
 	hello := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") })
 	run := func() context.CancelFunc {
 		ctx, stop := context.WithCancel(context.Background())
-		go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, gateway, "/", http.Header{}) }, hello, func(error) {})
+		go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, gateway, nil, "/", http.Header{}) }, hello, func(error) {})
 		time.Sleep(150 * time.Millisecond)
 		return stop
 	}
@@ -122,7 +122,7 @@ func TestABurstOverASlowLink(t *testing.T) {
 	defer stop()
 	go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
 		time.Sleep(50 * time.Millisecond)
-		return Dial(ctx, gateway, "/", http.Header{})
+		return Dial(ctx, gateway, nil, "/", http.Header{})
 	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()

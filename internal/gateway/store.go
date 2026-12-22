@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hfeixas/inferyard/internal/agent"
 )
 
 // Alias is a name of yours for whichever model should answer to it.
@@ -40,11 +42,13 @@ type Key struct {
 }
 
 type state struct {
-	Admin   string          `json:"admin"` // hash of the admin's key
-	Join    string          `json:"join"`  // hash of the key machines join with
-	Keys    []Key           `json:"keys"`
-	Aliases []Alias         `json:"aliases"`
-	Shared  map[string]bool `json:"shared"` // machine:port, where it differs from the default
+	Admin string `json:"admin"` // hash of the admin's key
+	Join  string `json:"join"`  // hash of the key machines join with
+	Keys  []Key  `json:"keys"`
+	// Machines are those that have joined, each with a key of its own.
+	Machines []Machine       `json:"machines,omitempty"`
+	Aliases  []Alias         `json:"aliases"`
+	Shared   map[string]bool `json:"shared"` // machine:port, where it differs from the default
 	// Auto is what the user chose for a kind of work, where the gateway shouldn't choose itself.
 	Auto map[string]string `json:"auto,omitempty"`
 	// Sessions are the browsers signed in to the page.
@@ -114,19 +118,119 @@ func (st *Store) IsAdmin(key string) bool {
 	defer st.mu.RUnlock()
 	return matches(key, st.s.Admin)
 }
+
+// IsJoin says whether a machine may join with this key. The gateway's fingerprint may still be on it.
 func (st *Store) IsJoin(key string) bool {
+	key, _, _ = strings.Cut(key, ".")
 	st.mu.RLock()
 	defer st.mu.RUnlock()
 	return matches(key, st.s.Join)
 }
 
-// NewJoin replaces the key machines join with. Machines that used the old one must be given the new one.
+// NewJoin replaces the key machines join with. Those that have joined have their own, and stay.
 func (st *Store) NewJoin() (string, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	key := newKey("iy_join_")
 	st.s.Join = hash(key)
 	return key, st.save()
+}
+
+// NewAdmin replaces the admin's key, and signs out every browser but the one with this session.
+func (st *Store) NewAdmin(session string) (string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	key := newKey("iy_admin_")
+	st.s.Admin = hash(key)
+	st.keepSession(session)
+	return key, st.save()
+}
+
+// Machine is one that has joined, and what it last said of itself, so that it can be shown and removed while it is away.
+type Machine struct {
+	ID       string    `json:"id"`
+	Hash     string    `json:"hash"`
+	Joined   time.Time `json:"joined"`
+	Name     string    `json:"name"`
+	OS       string    `json:"os"`
+	Arch     string    `json:"arch"`
+	MemoryGB int       `json:"memoryGB,omitempty"`
+	Version  string    `json:"version"`
+}
+
+var errTaken = errors.New("another machine has joined under this one's id. If this is that machine, remove it on the Machines page and join again")
+
+// Join lets a machine in with a key of its own.
+func (st *Store) Join(id, key string) error {
+	if id == "" || len(id) > 100 || len(key) < 40 || len(key) > 200 {
+		return errors.New("that isn't a machine's id and key")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, m := range st.s.Machines {
+		if m.ID == id {
+			if matches(key, m.Hash) {
+				return nil
+			}
+			return errTaken
+		}
+	}
+	if len(st.s.Machines) >= 1000 {
+		return errors.New("a gateway takes at most 1,000 machines")
+	}
+	st.s.Machines = append(st.s.Machines, Machine{ID: id, Hash: hash(key), Joined: time.Now().UTC(), Name: id})
+	return st.save()
+}
+
+func (st *Store) IsMachine(id, key string) bool {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return slices.ContainsFunc(st.s.Machines, func(m Machine) bool { return m.ID == id && matches(key, m.Hash) })
+}
+
+// DropMachine ends a machine's key. The join key it may still have ends too, or it would be back in a moment.
+func (st *Store) DropMachine(id string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	had := len(st.s.Machines)
+	if st.s.Machines = slices.DeleteFunc(st.s.Machines, func(m Machine) bool { return m.ID == id }); len(st.s.Machines) == had {
+		return errors.New("that machine is gone already")
+	}
+	st.s.Join = ""
+	return st.save()
+}
+
+// Describe keeps what a machine says of itself, when that has changed.
+func (st *Store) Describe(r agent.Report) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i := range st.s.Machines {
+		if m := &st.s.Machines[i]; m.ID == r.ID {
+			now := *m
+			now.Name, now.OS, now.Arch, now.MemoryGB, now.Version = r.Name, r.OS, r.Arch, r.MemoryGB, r.Version
+			if now != *m {
+				*m = now
+				st.save()
+			}
+			return
+		}
+	}
+}
+
+func (st *Store) Machines() []Machine {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return slices.Clone(st.s.Machines)
+}
+
+// knows says whether a key is any of ours.
+func (st *Store) knows(key string) bool {
+	if st.IsAdmin(key) || st.IsJoin(key) || st.IsSession(key) {
+		return true
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return slices.ContainsFunc(st.s.Keys, func(k Key) bool { return matches(key, k.Hash) }) || slices.ContainsFunc(st.s.Machines, func(m Machine) bool { return matches(key, m.Hash) })
 }
 
 // Client is the key a request came with, if it is one of ours.

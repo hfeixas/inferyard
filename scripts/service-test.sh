@@ -27,7 +27,7 @@ running() { pgrep -f "$it $1" | head -1; }
 another() { now=$(running "$1"); [ -n "$now" ] && [ "$now" != "$2" ]; }
 
 "$it" install gateway --listen "127.0.0.1:$port" --data "$work/gateway" > "$work/said"
-admin=$(grep -o 'iy_admin_[A-Za-z0-9_-]*' "$work/said"); (umask 077; grep -o 'iy_join_[A-Za-z0-9_-]*' "$work/said" > "$work/join")
+admin=$(grep -o 'iy_admin_[A-Za-z0-9_-]*' "$work/said"); (umask 077; grep -o 'iy_join_[A-Za-z0-9_.-]*' "$work/said" > "$work/join")
 until_true "the gateway answers" up
 agent() { "$it" install agent --gateway "$at" --token-file "$work/join" --data "$work/agent" --name service-test >/dev/null; }
 agent

@@ -44,10 +44,6 @@ func started(t *testing.T, find func() []detect.Server) (*Agent, func() Report) 
 	var mu sync.Mutex
 	var got Report
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer join" {
-			w.WriteHeader(401)
-			return
-		}
 		mu.Lock()
 		defer mu.Unlock()
 		got = Report{}
@@ -55,7 +51,7 @@ func started(t *testing.T, find func() []detect.Server) (*Agent, func() Report) 
 	}))
 	t.Cleanup(gw.Close)
 	u, _ := url.Parse(gw.URL)
-	a := New(Options{Gateway: u, Token: "join", ID: "id", Name: "box", Log: slog.New(slog.DiscardHandler), Find: func(context.Context, detect.Options) ([]detect.Server, error) { return find(), nil }})
+	a := New(Options{Gateway: u, Token: "join", Plain: true, ID: "id", Name: "box", Log: slog.New(slog.DiscardHandler), Find: func(context.Context, detect.Options) ([]detect.Server, error) { return find(), nil }})
 	return a, func() Report { mu.Lock(); defer mu.Unlock(); return got }
 }
 
@@ -206,7 +202,7 @@ func TestReportsArriveInOrder(t *testing.T) {
 	}))
 	defer gateway.Close()
 	u, _ := url.Parse(gateway.URL)
-	a := New(Options{Gateway: u, ID: "x", Log: slog.New(slog.DiscardHandler)})
+	a := New(Options{Gateway: u, Plain: true, ID: "x", Log: slog.New(slog.DiscardHandler)})
 	a.servers = []detect.Server{{Port: 1, State: detect.Loading}}
 	var wg sync.WaitGroup
 	wg.Go(func() { a.report(t.Context()) })

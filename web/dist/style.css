@@ -87,7 +87,7 @@ main:focus,h1:focus{outline:0}
 .others h2{margin-bottom:4px}
 .row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) 140px;gap:6px 24px;align-items:center;padding:14px 0;border-bottom:1px solid var(--rule)}
 .row b{overflow-wrap:anywhere}.row>:last-child{justify-self:end}
-.key-row p{margin:0}.key-row .bar{margin:6px 0;max-width:340px}.acts{display:flex;gap:4px}
+.key-row p{margin:0}.key-row .bar{margin:6px 0;max-width:340px}.acts{display:flex;gap:4px;align-items:center}
 .bar.whole{background:var(--raise);border-radius:3px;box-shadow:inset 0 0 0 1px var(--rule)}.bar.whole i{border-radius:3px;min-width:0}.bar i.spent{background:var(--bad)}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;align-items:start}
 label input,label select{font-weight:500}

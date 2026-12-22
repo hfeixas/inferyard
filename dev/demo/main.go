@@ -57,7 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	go http.Serve(l, g.Handler())
+	go g.Serve(context.Background(), l, nil)
 	home := "http://" + at
 	fmt.Printf("%s\nadmin key %s\n", home, fresh.Admin)
 

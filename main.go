@@ -27,6 +27,7 @@ import (
 	"github.com/hfeixas/inferyard/internal/agent"
 	"github.com/hfeixas/inferyard/internal/detect"
 	"github.com/hfeixas/inferyard/internal/gateway"
+	"github.com/hfeixas/inferyard/internal/trust"
 )
 
 // version is set by scripts/build.sh. "go install" doesn't, and the module's own version is used.
@@ -44,7 +45,7 @@ func init() {
 
 const usage = `Inferyard: one address for every model your machines are running.
 
-  inferyard gateway [--listen 127.0.0.1:4141] [--data DIR]
+  inferyard gateway [--listen 127.0.0.1:4141] [--data DIR] [--cert FILE --cert-key FILE]
       The address your tools connect to, and its web page.
 
   inferyard open
@@ -118,13 +119,15 @@ func dataDir(kind string) string {
 	return filepath.Join(base, ".inferyard", kind)
 }
 
-type gatewayFlags struct{ listen, dir string }
+type gatewayFlags struct{ listen, dir, cert, key string }
 
 func parseGateway(args []string) gatewayFlags {
 	var o gatewayFlags
 	f := flag.NewFlagSet("gateway", flag.ExitOnError)
 	f.StringVar(&o.listen, "listen", "127.0.0.1:4141", "address to listen on; use 0.0.0.0:4141 for other machines to reach it")
 	f.StringVar(&o.dir, "data", dataDir("gateway"), "where its settings are kept")
+	f.StringVar(&o.cert, "cert", "", "a certificate for https, in PEM; other machines must then use https")
+	f.StringVar(&o.key, "cert-key", "", "the certificate's key, in PEM")
 	f.Parse(args)
 	return o
 }
@@ -161,19 +164,11 @@ func runGateway(ctx context.Context, args []string) error {
 	if err := gateway.SaveAddress(o.dir, at); err != nil {
 		log.Warn("inferyard open won't find this gateway", "err", err)
 	}
-	server := &http.Server{Handler: g.Handler(), ReadHeaderTimeout: 20 * time.Second, IdleTimeout: 3 * time.Minute}
-	go func() {
-		<-ctx.Done()
-		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if server.Shutdown(wait) != nil {
-			server.Close()
-		}
-	}()
-	if err := server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
-		return err
+	var own *gateway.Files
+	if o.cert != "" || o.key != "" {
+		own = &gateway.Files{Cert: o.cert, Key: o.key}
 	}
-	return nil
+	return g.Serve(ctx, l, own)
 }
 
 // openPage opens the web page in this machine's browser, signed in, and prints the link for a machine without one.
@@ -239,7 +234,10 @@ func runAgent(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if o.ID, err = identity(dir); err != nil {
+	if o.ID, err = keptIn(dir, "id", 8); err != nil {
+		return err
+	}
+	if o.Secret, err = keptIn(dir, "secret", 32); err != nil {
 		return err
 	}
 	return agent.New(o).Run(ctx)
@@ -254,6 +252,7 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	host, _, _ = strings.Cut(host, ".")
 	name := f.String("name", host, "what this machine is called")
 	dir := f.String("data", dataDir("agent"), "where it keeps its identity")
+	plain := f.Bool("plain", false, "speak plain HTTP to the gateway, without checking who it is; only for a proxy on a network you trust")
 	debug := f.Bool("debug", false, "say more")
 	keys := keyFiles{}
 	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
@@ -271,6 +270,9 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	if token == "" {
 		return o, "", errors.New("--token-file needs the file with the gateway's join key")
 	}
+	if _, _, err := trust.Split(token); err != nil && !*plain {
+		return o, "", err
+	}
 	level := slog.LevelInfo
 	if *debug {
 		level = slog.LevelDebug
@@ -279,17 +281,18 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	if port, err := strconv.Atoi(u.Port()); err == nil {
 		skip[port] = true
 	}
-	return agent.Options{Gateway: u, Token: token, Name: *name, Version: version, Keys: keys, Skip: skip,
+	return agent.Options{Gateway: u, Token: token, Plain: *plain, Name: *name, Version: version, Keys: keys, Skip: skip,
 		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}, *dir, nil
 }
 
-// identity is this machine's own, made once, so its name can change.
-func identity(dir string) (string, error) {
-	path := filepath.Join(dir, "id")
+// keptIn is something of this machine's own, made once: its id, so that its name can change, and the secret its keys are
+// made from.
+func keptIn(dir, name string, size int) (string, error) {
+	path := filepath.Join(dir, name)
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
 		return strings.TrimSpace(string(data)), nil
 	}
-	b := make([]byte, 8)
+	b := make([]byte, size)
 	rand.Read(b)
 	id := hex.EncodeToString(b)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

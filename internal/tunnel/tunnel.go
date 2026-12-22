@@ -25,7 +25,8 @@ const protocol = "inferyard-tunnel/1"
 type Pool struct {
 	mu     sync.Mutex
 	spare  []net.Conn
-	more   chan struct{} // told when there may be a spare
+	out    map[*lent]bool // those with a request on them, or kept for the next one
+	more   chan struct{}  // told when there may be a spare
 	closed chan struct{}
 	once   sync.Once
 }
@@ -33,17 +34,50 @@ type Pool struct {
 // most is how many spare connections a machine may keep here.
 const most = 64
 
-func NewPool() *Pool { return &Pool{more: make(chan struct{}, 1), closed: make(chan struct{})} }
+func NewPool() *Pool {
+	return &Pool{out: map[*lent]bool{}, more: make(chan struct{}, 1), closed: make(chan struct{})}
+}
 
-// Close drops every spare connection. Requests already under way finish or fail by themselves.
+// Close cuts the machine off: every connection to it ends, with whatever is on it.
 func (p *Pool) Close() {
 	p.once.Do(func() { close(p.closed) })
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, c := range p.spare {
+	all := p.spare
+	for c := range p.out {
+		all = append(all, c.Conn)
+	}
+	p.spare, p.out = nil, map[*lent]bool{}
+	p.mu.Unlock()
+	for _, c := range all {
 		c.Close()
 	}
-	p.spare = nil
+}
+
+// lent is a connection that requests are sent on.
+type lent struct {
+	net.Conn
+	p *Pool
+}
+
+func (c *lent) Close() error {
+	c.p.mu.Lock()
+	delete(c.p.out, c)
+	c.p.mu.Unlock()
+	return c.Conn.Close()
+}
+
+func (p *Pool) lend(c net.Conn) (net.Conn, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case <-p.closed:
+		c.Close()
+		return nil, ErrGone
+	default:
+	}
+	l := &lent{c, p}
+	p.out[l] = true
+	return l, nil
 }
 
 func (p *Pool) keep(c net.Conn) bool {
@@ -104,7 +138,7 @@ func (p *Pool) take(ctx context.Context) (net.Conn, error) {
 	defer wait.Stop()
 	for {
 		if c := p.newest(); c != nil {
-			return c, nil
+			return p.lend(c)
 		}
 		select {
 		case <-p.more:
@@ -192,8 +226,9 @@ func alive(c net.Conn) bool {
 	return err == nil && open
 }
 
-// Dial opens one connection from an agent to the gateway's tunnel address.
-func Dial(ctx context.Context, gateway *url.URL, path string, header http.Header) (net.Conn, error) {
+// Dial opens one connection from an agent to the gateway's tunnel address. secure is how it knows the gateway; nil for
+// plain HTTP.
+func Dial(ctx context.Context, gateway *url.URL, secure *tls.Config, path string, header http.Header) (net.Conn, error) {
 	host := gateway.Host
 	if gateway.Port() == "" {
 		host = net.JoinHostPort(gateway.Hostname(), map[string]string{"https": "443"}[gateway.Scheme])
@@ -207,13 +242,13 @@ func Dial(ctx context.Context, gateway *url.URL, path string, header http.Header
 		return nil, err
 	}
 	keepAlive(conn)
-	if gateway.Scheme == "https" {
-		secure := tls.Client(conn, &tls.Config{ServerName: gateway.Hostname(), NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12})
-		if err := secure.HandshakeContext(ctx); err != nil {
+	if secure != nil {
+		c := tls.Client(conn, secure)
+		if err := c.HandshakeContext(ctx); err != nil {
 			conn.Close()
 			return nil, err
 		}
-		conn = secure
+		conn = c
 	}
 	conn.SetDeadline(time.Now().Add(15 * time.Second))
 	req := &http.Request{Method: "POST", URL: &url.URL{Path: path}, Host: gateway.Host, Header: header.Clone()}

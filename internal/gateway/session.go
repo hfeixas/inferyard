@@ -48,11 +48,29 @@ func (st *Store) EndSession(key string) error {
 	return st.save()
 }
 
+// EndOthers signs out every browser but the one with this session.
+func (st *Store) EndOthers(session string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.keepSession(session)
+	return st.save()
+}
+
+func (st *Store) keepSession(key string) {
+	st.s.Sessions = slices.DeleteFunc(st.s.Sessions, func(s Session) bool { return !matches(key, s.Hash) })
+}
+
 func (g *Gateway) signIn(w http.ResponseWriter, r *http.Request) {
 	var in struct{ Key, Code string }
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
-	if !g.store.IsAdmin(strings.TrimSpace(in.Key)) && !g.store.useLink(in.Code) {
-		time.Sleep(400 * time.Millisecond)
+	in.Key = strings.TrimSpace(in.Key)
+	right := false
+	try := func() bool { right = right || g.store.IsAdmin(in.Key) || g.store.useLink(in.Code); return right }
+	if wait := g.doors.knock(address(r), first(in.Key, in.Code), try); wait > 0 {
+		http.Error(w, tooMany(w, wait), 429)
+		return
+	}
+	if !try() {
 		http.Error(w, first(map[bool]string{true: "That link was used already, or is too old. Run inferyard open for a new one."}[in.Code != ""], "That isn't this gateway's admin key."), 401)
 		return
 	}

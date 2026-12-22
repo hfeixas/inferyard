@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	stdlog "log"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/trust"
 	"github.com/hfeixas/inferyard/web"
 )
 
@@ -26,8 +28,11 @@ type Gateway struct {
 	gate    *gate
 	health  *health
 	events  *events
+	doors   *doors
 	log     *slog.Logger
 	version string
+	// identity is what agents know this gateway by.
+	identity trust.Identity
 }
 
 // New opens the gateway kept in dir. fresh holds a new gateway's keys, to be shown once.
@@ -36,12 +41,19 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	if err != nil {
 		return nil, nil, err
 	}
+	identity, err := trust.Load(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if fresh != nil {
+		fresh.Join = trust.JoinKey(fresh.Join, identity.Print)
+	}
 	gate := newGate()
 	l, err := openLedger(dir, gate.remember)
 	if err != nil {
 		return nil, nil, err
 	}
-	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), events: &events{to: map[chan message]bool{}}, log: log, version: version}
+	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), log: log, version: version, identity: identity}
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	return g, fresh, nil
@@ -59,12 +71,27 @@ func (g *Gateway) Handler() http.Handler {
 		reply(w, map[string]string{"status": "ok", "version": g.version})
 	})
 
-	mux.HandleFunc("POST /agent/report", g.joined(func(w http.ResponseWriter, r *http.Request) {
-		var report agent.Report
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&report) != nil || report.ID == "" {
-			http.Error(w, "that isn't a machine's report", 400)
+	mux.HandleFunc("POST /agent/join", func(w http.ResponseWriter, r *http.Request) {
+		if !g.store.IsJoin(keyOf(r)) {
+			http.Error(w, "That join key isn't this gateway's, or it has been replaced. Make a new one on the gateway's Machines page.", 401)
 			return
 		}
+		var in struct{ ID, Key string }
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+		if err := g.store.Join(in.ID, in.Key); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		g.log.Info("a machine joined", "id", in.ID)
+		reply(w, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /agent/report", g.joined(func(w http.ResponseWriter, r *http.Request) {
+		var report agent.Report
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&report) != nil || report.ID != r.Header.Get("X-Machine") {
+			http.Error(w, "that isn't this machine's report", 400)
+			return
+		}
+		g.store.Describe(report)
 		g.fleet.report(report)
 		reply(w, map[string]bool{"ok": true})
 	}))
@@ -148,12 +175,20 @@ func (g *Gateway) Handler() http.Handler {
 		if bad(w, err) {
 			return
 		}
-		reply(w, map[string]string{"key": key})
+		reply(w, map[string]string{"key": trust.JoinKey(key, g.identity.Print)})
 	}))
 	mux.HandleFunc("DELETE /api/machines/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		err := g.store.DropMachine(r.PathValue("id")) // first, so it can't report again in between
 		g.fleet.forget(r.PathValue("id"))
-		w.WriteHeader(204)
+		done(w, err)
 	}))
+	mux.HandleFunc("POST /api/admin", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		key, err := g.store.NewAdmin(sessionOf(r))
+		if !bad(w, err) {
+			reply(w, map[string]string{"key": key})
+		}
+	}))
+	mux.HandleFunc("DELETE /api/sessions", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.EndOthers(sessionOf(r))) }))
 
 	files, _ := fs.Sub(web.Files, "dist")
 	static := http.FileServerFS(files)
@@ -164,20 +199,27 @@ func (g *Gateway) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
+	inside := g.watched(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "Inferyard") // so an agent on this machine knows it isn't a model server
-		mux.ServeHTTP(w, r)
+		inside.ServeHTTP(w, r)
 	})
+}
+
+// quietly is where the web server's own complaints go, such as a browser that doesn't like our certificate.
+func (g *Gateway) quietly() *stdlog.Logger {
+	return slog.NewLogLogger(g.log.Handler(), slog.LevelDebug)
 }
 
 // Who may do what ------------------------------------------------------------------------------------------------------
 
 const cookie = "inferyard"
 
+// joined lets in a machine with its own key, as itself and as no other.
 func (g *Gateway) joined(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !g.store.IsJoin(keyOf(r)) {
-			http.Error(w, "that join key isn't this gateway's", 401)
+		if !g.store.IsMachine(r.Header.Get("X-Machine"), keyOf(r)) {
+			http.Error(w, "this machine hasn't joined, or it was removed", 401)
 			return
 		}
 		next(w, r)
@@ -188,8 +230,14 @@ func (g *Gateway) isAdmin(r *http.Request) bool {
 	if g.store.IsAdmin(keyOf(r)) {
 		return true
 	}
-	c, err := r.Cookie(cookie)
-	return err == nil && sameSite(r) && g.store.IsSession(c.Value)
+	return sameSite(r) && g.store.IsSession(sessionOf(r))
+}
+
+func sessionOf(r *http.Request) string {
+	if c, err := r.Cookie(cookie); err == nil {
+		return c.Value
+	}
+	return ""
 }
 
 // sameSite refuses a request another site made with our cookie.
@@ -416,9 +464,13 @@ type message struct {
 }
 
 type events struct {
-	mu sync.Mutex
-	to map[chan message]bool
+	mu   sync.Mutex
+	to   map[chan message]bool
+	over chan struct{} // closed when the gateway stops, or open pages would hold it up
+	once sync.Once
 }
+
+func (e *events) end() { e.once.Do(func() { close(e.over) }) }
 
 func (e *events) say(kind string, v any) {
 	data, _ := json.Marshal(v)
@@ -452,6 +504,8 @@ func (e *events) serve(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-e.over:
 			return
 		case <-beat.C:
 			fmt.Fprint(w, ": here\n\n")

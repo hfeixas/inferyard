@@ -121,7 +121,7 @@ func TestWhichModelIsPicked(t *testing.T) {
 	full := big
 	full.busy = 2
 	all := []backend{cloud, embed, small, eyes, coder, big}
-	f := newFleet(nil)
+	f := newFleet(&Store{})
 	for _, c := range []struct {
 		what   string
 		all    []backend
@@ -198,7 +198,7 @@ func TestChoosingIsQuick(t *testing.T) {
 	}
 	var top map[string]json.RawMessage
 	json.Unmarshal([]byte(body), &top)
-	f, best := newFleet(nil), time.Hour
+	f, best := newFleet(&Store{}), time.Hour
 	all := []backend{fits("a-8b", 1e6, false), fits("b-70b", 1e6, false), fits("c-coder", 1e6, true)}
 	for range 20 { // the best of several, so a busy machine doesn't fail it
 		began := time.Now()

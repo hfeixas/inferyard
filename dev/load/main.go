@@ -170,7 +170,7 @@ func play(part string, args []string) {
 		}
 		l, at := listen()
 		fmt.Println(at, fresh.Admin, fresh.Join)
-		http.Serve(l, g.Handler())
+		g.Serve(context.Background(), l, nil)
 	case "agent":
 		e, _ := url.Parse(args[0])
 		u, _ := url.Parse(args[1])
