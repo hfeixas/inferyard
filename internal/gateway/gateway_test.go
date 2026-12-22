@@ -23,12 +23,13 @@ import (
 )
 
 type yard struct {
-	t   *testing.T
-	g   *Gateway
-	url string
-	key string
-	dir string
-	own *Fresh
+	t    *testing.T
+	g    *Gateway
+	url  string
+	key  string
+	stop func()
+	dir  string
+	own  *Fresh
 	// strict makes the engines answer test requests like any other, once they have joined.
 	strict atomic.Bool
 	// shape changes the next engine's server before it joins.
@@ -46,15 +47,21 @@ func newYard(t *testing.T) *yard {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	over := make(chan struct{})
-	go func() { g.Serve(ctx, l, nil); close(over) }()
-	t.Cleanup(func() { stop(); <-over })
 	_, key, err := g.store.AddKey("tests", Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &yard{t: t, g: g, url: "http://" + l.Addr().String(), key: key, dir: dir, own: fresh}
+	y := &yard{t: t, url: "http://" + l.Addr().String(), key: key, dir: dir, own: fresh}
+	y.serve(g, l)
+	t.Cleanup(func() { y.stop() })
+	return y
+}
+
+func (y *yard) serve(g *Gateway, l net.Listener) {
+	ctx, stop := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	go func() { g.Serve(ctx, l, nil); close(over) }()
+	y.g, y.stop = g, func() { stop(); <-over }
 }
 
 // engine is a pretend model server on a pretend machine, joined to the yard through a real agent and tunnel. One on a

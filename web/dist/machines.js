@@ -44,7 +44,7 @@ export function machines() {
     h('.cards', state.machines.map((m) => {
       const row = rowOf('machine ' + m.id)
       return h('section.panel.card', { 'data-key': 'machine ' + m.id, 'aria-label': m.name }, h('header', h('div', h('h2', m.name), h('p.small.soft', [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', '))), m.online ? status('ready', 'Online') : status('away', 'Away')),
-        h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started.')),
+        h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet.')),
         h('footer', h('span.small.soft', held(row) || `Agent ${m.version || 'unknown'}`), h('.acts', limitButton(row), h('button.plain.danger', { 'aria-label': 'Remove ' + m.name, onclick: () => drop(m) }, 'Remove'))))
     })))
 }

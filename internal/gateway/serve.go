@@ -84,6 +84,7 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 		if s.Shutdown(wait) != nil {
 			s.Close()
 		}
+		g.fleet.leave()
 	}()
 	ended := make(chan error, 2)
 	go func() { ended <- s.Serve(side{both, both.plain}) }()

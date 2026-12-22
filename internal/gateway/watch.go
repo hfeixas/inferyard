@@ -100,6 +100,9 @@ func (g *Gateway) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
+			if err := g.fleet.remember(); err != nil {
+				g.log.Warn("the machines can't be written down for after a restart", "err", err)
+			}
 			g.lookAt(now)
 		}
 	}
@@ -202,7 +205,7 @@ func (w *watcher) look(now time.Time, signs map[string]thing) (said []Change) {
 	}
 	if w.new = false; changed {
 		if data, err := json.Marshal(w.all); err == nil {
-			os.WriteFile(w.path, data, 0o600)
+			replace(w.path, data)
 		}
 	}
 	return said

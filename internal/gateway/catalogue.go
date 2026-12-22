@@ -265,7 +265,7 @@ func (c *catalogue) done(b backend, gone map[string]bool, only map[string]string
 		sh.At, sh.Rules = time.Now(), rules
 	}
 	if data, err := json.Marshal(c.at); err == nil {
-		os.WriteFile(c.path, data, 0o600)
+		replace(c.path, data)
 	}
 	return there, away
 }

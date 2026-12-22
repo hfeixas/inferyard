@@ -76,6 +76,8 @@ type Agent struct {
 	mute    map[int]time.Time // servers that stopped answering while they listen, and since when
 	direct  http.RoundTripper
 	now     chan struct{} // look at once: a server stopped answering
+	cut     chan struct{} // the gateway has gone
+	taken   chan struct{} // closed while the gateway takes this machine's reports
 
 	sending sync.Mutex // one report at a time, or an older one could arrive last and stand
 }
@@ -102,7 +104,7 @@ func New(o Options) *Agent {
 	if o.Find == nil {
 		o.Find = new(detect.Finder).Find
 	}
-	a := &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, now: make(chan struct{}, 1), direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
+	a := &Agent{o: o, checked: map[string]*check{}, mute: map[int]time.Time{}, now: make(chan struct{}, 1), cut: make(chan struct{}, 1), taken: make(chan struct{}), direct: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second,
 		DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext}}
 	home := *o.Gateway
 	a.home = &home
@@ -139,6 +141,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		defer once.Unlock()
 		if err != nil && connected {
 			a.o.Log.Warn("can't reach the gateway, trying again", "gateway", a.o.Gateway.Redacted(), "err", a.plainly(err))
+			select {
+			case a.cut <- struct{}{}:
+			default:
+			}
 		} else if err == nil && !connected {
 			a.o.Log.Info("connected to the gateway again")
 		}
@@ -148,6 +154,14 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.o.Log.Warn("the gateway didn't take the first report", "err", a.plainly(err))
 	}
 	go tunnel.Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
+		a.mu.Lock()
+		taken := a.taken
+		a.mu.Unlock()
+		select { // it knows a machine by its report
+		case <-taken:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 		return tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
 	}, a, lost)
 	tick := time.NewTicker(lookEvery)
@@ -158,10 +172,28 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 		case <-a.now:
+		case <-a.cut:
+			a.knock(ctx)
+			continue
 		}
 		a.scan(ctx)
 		if err := a.report(ctx); err != nil && ctx.Err() == nil {
 			a.o.Log.Debug("report not taken", "err", err)
+		}
+	}
+}
+
+// knock tells a gateway that has just gone, and may only be restarting, what is here until it listens or it is time to look
+// around again.
+func (a *Agent) knock(ctx context.Context) {
+	for pause := 100 * time.Millisecond; pause < 2*time.Second; pause *= 2 {
+		if a.report(ctx) == nil {
+			return
+		}
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return
 		}
 	}
 }
@@ -338,6 +370,23 @@ func (a *Agent) engines() map[int]bool {
 func (a *Agent) report(ctx context.Context) error {
 	a.sending.Lock()
 	defer a.sending.Unlock()
+	err := a.send(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	select {
+	case <-a.taken:
+		if err != nil {
+			a.taken = make(chan struct{})
+		}
+	default:
+		if err == nil {
+			close(a.taken)
+		}
+	}
+	return err
+}
+
+func (a *Agent) send(ctx context.Context) error {
 	a.mu.Lock()
 	servers := append([]detect.Server{}, a.servers...)
 	r := Report{ID: a.o.ID, Name: a.o.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, MemoryGB: memoryGB(), Version: a.o.Version, Servers: servers}

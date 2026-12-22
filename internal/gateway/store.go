@@ -108,11 +108,16 @@ func (st *Store) save() error {
 	if err != nil {
 		return err
 	}
-	tmp := st.path + ".new"
+	return replace(st.path, data)
+}
+
+// replace writes a file whole or not at all.
+func replace(path string, data []byte) error {
+	tmp := path + ".new"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, st.path)
+	return os.Rename(tmp, path)
 }
 
 func matches(key, hashed string) bool {

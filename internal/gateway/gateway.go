@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -65,6 +66,7 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
+	g.fleet.recall(dir)
 	return g, fresh, nil
 }
 
@@ -376,6 +378,9 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		Context int    `json:"context_length,omitempty"`
 		Max     int    `json:"max_model_len,omitempty"`
 	}
+	soon, cancel := context.WithTimeout(r.Context(), 5*time.Second) // a tool that starts with an empty list may stay with it
+	g.fleet.await(soon, "")
+	cancel()
 	list := []model{}
 	for _, l := range g.list(client) {
 		list = append(list, model{l.ID, "model", "model", l.ID, 1700000000, "2023-11-14T22:13:20Z", l.Owner, l.Context, l.Context})

@@ -113,6 +113,7 @@ func (g *Gateway) ask(api string) http.HandlerFunc {
 			g.refuseAs(w, api, stop.status, stop.code(), stop.message)
 			turned(stop)
 		}
+		g.fleet.await(r.Context(), name)
 		if !client.may(name, g.fleet.backends()) {
 			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return

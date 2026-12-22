@@ -139,7 +139,7 @@ function running() {
 
 function machine(m) {
   const servers = m.online ? m.servers.filter((s) => offered(m, s) || (s.shared && s.state === 'loading')) : [], row = rowOf('machine ' + m.id)
-  return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.name), h('span.small.soft', m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen since the gateway started'), !m.online && status('away'),
+  return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.name), h('span.small.soft', m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet'), !m.online && status('away'),
     m.online && !servers.length && h('span.small.soft', 'No model is running'), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
   servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
 }

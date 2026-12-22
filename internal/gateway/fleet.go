@@ -24,6 +24,8 @@ type machine struct {
 	began     map[string]time.Time // when each model was first ready, by port and name; zero if it was before we looked
 	pool      *tunnel.Pool
 	transport *http.Transport
+	last      time.Time // when it was seen by an earlier run of the gateway, if it was away already
+	due       bool      // it was here when the gateway stopped
 }
 
 // fleet is every machine, what it serves, and what we have sent there.
@@ -40,6 +42,12 @@ type fleet struct {
 	catalogue *catalogue
 	limit     func([]scope) *refusal // what keeps a server from taking another request
 	changed   func()
+
+	due     time.Time     // until when machines from before a restart are waited for
+	back    chan struct{} // closed, and made anew, when a machine reports for the first time
+	path    string        // where the machines are kept for the next run
+	writing sync.Mutex
+	written string
 }
 
 // stay remembers where a conversation went, so its next turn finds its prompt cache.
@@ -49,7 +57,7 @@ type stay struct {
 }
 
 func newFleet(store *Store) *fleet {
-	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth(), catalogue: &catalogue{at: map[string]*shelf{}}, limit: func([]scope) *refusal { return nil }}
+	f := &fleet{machines: map[string]*machine{}, flying: map[string]int{}, stuck: map[uint64]stay{}, back: make(chan struct{}), store: store, changed: func() {}, speeds: func(string, string) Speed { return Speed{} }, tools: func(string, string) bool { return false }, answered: func(string, string) time.Time { return time.Time{} }, health: newHealth(), catalogue: &catalogue{at: map[string]*shelf{}}, limit: func([]scope) *refusal { return nil }}
 	for _, m := range store.Machines() { // away until it reports
 		f.machines[m.ID] = &machine{Report: agent.Report{ID: m.ID, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version}}
 	}
@@ -79,9 +87,12 @@ func (f *fleet) report(r agent.Report) {
 	if m.pool == nil {
 		m.pool = tunnel.NewPool()
 		m.transport = m.pool.Transport()
+		close(f.back)
+		f.back = make(chan struct{})
 	}
 	f.mu.Unlock()
 	if back || was != shape(r.Servers) {
+		f.remember()
 		f.changed()
 	}
 }
@@ -480,7 +491,7 @@ type MachineView struct {
 	MemoryGB int          `json:"memoryGB,omitempty"`
 	Version  string       `json:"version"`
 	Online   bool         `json:"online"`
-	Seen     time.Time    `json:"seen,omitzero"` // not since the gateway started, when it is missing
+	Seen     time.Time    `json:"seen,omitzero"` // when it last reported, if it is known
 	Servers  []ServerView `json:"servers"`
 }
 
@@ -490,7 +501,7 @@ func (f *fleet) view() []MachineView {
 	defer f.mu.RUnlock()
 	out := []MachineView{}
 	for id, m := range f.machines {
-		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.seen.UTC(), Servers: []ServerView{}}
+		v := MachineView{ID: id, Name: m.Name, OS: m.OS, Arch: m.Arch, MemoryGB: m.MemoryGB, Version: m.Version, Online: time.Since(m.seen) <= goneAfter, Seen: m.lastSeen().UTC(), Servers: []ServerView{}}
 		for _, s := range m.Servers {
 			at := place(id, s.Port)
 			models := f.catalogue.there(at, s)
