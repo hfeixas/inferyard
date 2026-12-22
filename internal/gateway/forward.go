@@ -59,6 +59,8 @@ func tag(r *http.Request, name string) string {
 // ask serves one request for a model, in the client's API.
 func (g *Gateway) ask(api string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		g.asking.Add(1)
+		defer g.asking.Add(-1)
 		client, wrong := g.client(r)
 		if wrong != "" {
 			g.refuse(w, api, 401, wrong)

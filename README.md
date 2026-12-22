@@ -51,7 +51,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   used again by itself once it answers. A long prompt is never cut off: another server is asked beside it, and the first
   to answer is used.
 - **Restarts without anyone noticing.** A request that comes while the gateway is being updated waits for the machine it needs
-  instead of failing or going to a cloud. On Linux the installed service keeps the port open meanwhile.
+  instead of failing or going to a cloud. An answer that is being written is finished by the old version, beside the new
+  one, for as long as half an hour. On Linux the installed service keeps the port open meanwhile.
 - **Tells you when something is down.** Give it a webhook from Slack, Discord, Google Chat or Mattermost, or an ntfy.sh topic
   for your phone. [Prometheus](#watching-it) can read it too, and usage downloads as a file.
 
@@ -86,6 +87,7 @@ Codex, Python and curl. It tells you when the tool's first request gets through,
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and
 changes nothing.
+One that is stopped or removed while it passes on an answer stays until that is written, then ends by itself.
 
 **What the agent costs:** under half a percent of one core and about 25 MB. It sees a new model server within a few seconds, and
 a stopped one too. Programs that aren't model servers are asked once or twice, and then left alone.

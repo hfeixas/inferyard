@@ -81,13 +81,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var err error
+	if kind := os.Args[1]; (kind == "gateway" || kind == "agent") && os.Getenv(keeping) != "" {
+		os.Unsetenv(keeping)
+		if err := keep(ctx, os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "inferyard:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	ctx, end := underKeeper(ctx)
 	switch os.Args[1] {
 	case "gateway":
-		err = runGateway(ctx, os.Args[2:])
+		err = runGateway(ctx, os.Args[2:], end)
 	case "open":
 		err = openPage(os.Args[2:])
 	case "agent":
-		err = runAgent(ctx, os.Args[2:])
+		err = runAgent(ctx, os.Args[2:], end)
 	case "scan":
 		err = runScan(ctx, os.Args[2:])
 	case "install":
@@ -145,15 +154,19 @@ func firstStart(args []string) (string, error) {
 	return shown(fresh), err
 }
 
-func runGateway(ctx context.Context, args []string) error {
+func runGateway(ctx context.Context, args []string, end ending) error {
 	o := parseGateway(args)
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	g, fresh, err := gateway.New(o.dir, version, log)
 	if err != nil {
 		return err
 	}
-	l, err := handed()
-	if l == nil && err == nil {
+	g.Finish, g.Left = end.within, end.left
+	var l net.Listener
+	if end.port != nil {
+		l, err = net.FileListener(end.port)
+		end.port.Close()
+	} else {
 		l, err = net.Listen("tcp", o.listen)
 	}
 	if err != nil {
@@ -176,13 +189,11 @@ func runGateway(ctx context.Context, args []string) error {
 
 // handed is the port that systemd holds for this program, and goes on holding while another takes its place; nil when it
 // doesn't.
-func handed() (net.Listener, error) {
+func systemdSocket() *os.File {
 	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
-		return nil, nil
+		return nil
 	}
-	f := os.NewFile(3, "socket")
-	defer f.Close()
-	return net.FileListener(f)
+	return os.NewFile(3, "socket")
 }
 
 // openPage opens the web page in this machine's browser, signed in, and prints the link for a machine without one.
@@ -243,7 +254,7 @@ func readKey(path string) (string, error) {
 	return key, nil
 }
 
-func runAgent(ctx context.Context, args []string) error {
+func runAgent(ctx context.Context, args []string, end ending) error {
 	o, dir, err := agentOptions(args)
 	if err != nil {
 		return err
@@ -254,6 +265,7 @@ func runAgent(ctx context.Context, args []string) error {
 	if o.Secret, err = keptIn(dir, "secret", 32); err != nil {
 		return err
 	}
+	o.Finish, o.Left = end.within, end.left
 	return agent.New(o).Run(ctx)
 }
 

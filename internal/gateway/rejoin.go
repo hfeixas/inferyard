@@ -57,7 +57,7 @@ func (f *fleet) remember() error {
 	sorted := strings.Join(now, "\n")
 	f.writing.Lock()
 	defer f.writing.Unlock()
-	if sorted == f.written {
+	if sorted == f.written || f.retired {
 		return nil
 	}
 	data, err := json.Marshal(kept)

@@ -47,6 +47,7 @@ type fleet struct {
 	back    chan struct{} // closed, and made anew, when a machine reports for the first time
 	path    string        // where the machines are kept for the next run
 	writing sync.Mutex
+	retired bool // another gateway writes from now on
 	written string
 }
 

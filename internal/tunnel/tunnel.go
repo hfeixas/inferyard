@@ -131,6 +131,25 @@ func (p *Pool) newest() net.Conn {
 	return nil
 }
 
+// Retire gives back the spare connections but a few, so that the agent opens others: to the gateway that comes next.
+func (p *Pool) Retire(but int) {
+	p.mu.Lock()
+	n := max(0, len(p.spare)-but)
+	back := slices.Clone(p.spare[:n])
+	p.spare = slices.Clone(p.spare[n:])
+	p.mu.Unlock()
+	for _, c := range back {
+		c.Close()
+	}
+}
+
+// Busy is how many connections have a request on them, or had one a moment ago.
+func (p *Pool) Busy() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.out)
+}
+
 var ErrGone = errors.New("the machine is not connected")
 
 func (p *Pool) take(ctx context.Context) (net.Conn, error) {
@@ -282,8 +301,8 @@ func (b *buffered) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 // Serve keeps spare connections open to the gateway and answers what comes down them, until ctx ends. It keeps more
 // spares while it is busy, so many requests at once don't wait for connections. report is told of each failure to connect,
-// and nil once connected again.
-func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn, error), handler http.Handler, report func(error)) {
+// and nil once connected again. Answers under way when ctx ends have until finish to end as well.
+func Serve(ctx context.Context, spare int, finish time.Duration, dial func(context.Context) (net.Conn, error), handler http.Handler, report func(error)) {
 	l := &dialled{conns: make(chan net.Conn), done: make(chan struct{})}
 	want := make(chan struct{}, most)
 	var mu sync.Mutex
@@ -293,7 +312,9 @@ func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn,
 			want <- struct{}{}
 		}
 	}
-	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }, ConnState: func(c net.Conn, s http.ConnState) {
+	live, cut := context.WithCancel(context.WithoutCancel(ctx))
+	defer cut()
+	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return live }, ConnState: func(c net.Conn, s http.ConnState) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch s {
@@ -316,7 +337,6 @@ func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn,
 	}}
 	go server.Serve(l)
 	defer server.Close()
-	defer close(l.done)
 	mu.Lock()
 	fill()
 	mu.Unlock()
@@ -352,6 +372,15 @@ func Serve(ctx context.Context, spare int, dial func(context.Context) (net.Conn,
 		})
 	}
 	wg.Wait()
+	close(l.done)
+	mu.Lock()
+	for c := range idle { // the gateway asks the next agent instead
+		c.Close()
+	}
+	mu.Unlock()
+	last, stop := context.WithTimeout(live, finish)
+	defer stop()
+	server.Shutdown(last)
 }
 
 // dialled is a listener whose connections are the ones we opened.

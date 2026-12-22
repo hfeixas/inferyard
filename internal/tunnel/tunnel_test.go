@@ -21,7 +21,7 @@ func pair(t *testing.T, spare int, handler http.HandlerFunc) *http.Client {
 	gw := httptest.NewServer(http.HandlerFunc(pool.Accept))
 	u, _ := url.Parse(gw.URL)
 	ctx, stop := context.WithCancel(context.Background())
-	go Serve(ctx, spare, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, u, nil, "/t", http.Header{}) }, handler, func(error) {})
+	go Serve(ctx, spare, 0, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, u, nil, "/t", http.Header{}) }, handler, func(error) {})
 	t.Cleanup(func() { stop(); pool.Close(); gw.Close() })
 	return &http.Client{Transport: pool.Transport(), Timeout: 10 * time.Second}
 }
@@ -98,7 +98,7 @@ func TestARestartedAgentIsReachedAtOnce(t *testing.T) {
 	hello := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "hello") })
 	run := func() context.CancelFunc {
 		ctx, stop := context.WithCancel(context.Background())
-		go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, gateway, nil, "/", http.Header{}) }, hello, func(error) {})
+		go Serve(ctx, 4, 0, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, gateway, nil, "/", http.Header{}) }, hello, func(error) {})
 		time.Sleep(150 * time.Millisecond)
 		return stop
 	}
@@ -120,7 +120,7 @@ func TestABurstOverASlowLink(t *testing.T) {
 	pool, gateway := gatewayWith(t)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
+	go Serve(ctx, 4, 0, func(ctx context.Context) (net.Conn, error) {
 		time.Sleep(50 * time.Millisecond)
 		return Dial(ctx, gateway, nil, "/", http.Header{})
 	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,4 +154,48 @@ func gatewayWith(t *testing.T) (*Pool, *url.URL) {
 	t.Cleanup(func() { pool.Close(); server.CloseClientConnections(); server.Close() })
 	u, _ := url.Parse(server.URL)
 	return pool, u
+}
+
+// An agent that is stopped goes on with what it is passing on, and asks for nothing new.
+func TestAnAnswerIsFinishedWhenTheAgentStops(t *testing.T) {
+	slow, begun := make(chan struct{}), make(chan struct{}, 1)
+	p := NewPool()
+	gw := httptest.NewServer(http.HandlerFunc(p.Accept))
+	defer gw.Close()
+	u, _ := url.Parse(gw.URL)
+	ctx, stop := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		Serve(ctx, 3, 10*time.Second, func(ctx context.Context) (net.Conn, error) { return Dial(ctx, u, nil, "/", http.Header{}) }, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, "first ")
+			w.(http.Flusher).Flush()
+			begun <- struct{}{}
+			select {
+			case <-slow:
+				fmt.Fprint(w, "and last")
+			case <-r.Context().Done():
+			}
+		}), func(error) {})
+	}()
+	res, err := (&http.Client{Transport: p.Transport()}).Get("http://x/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	<-begun
+	stop()
+	time.Sleep(200 * time.Millisecond)
+	if c := p.newest(); c != nil {
+		t.Error("a spare connection stayed open after the agent was stopped")
+	}
+	close(slow)
+	if all, err := io.ReadAll(res.Body); err != nil || string(all) != "first and last" {
+		t.Errorf("the answer was cut: %q %v", all, err)
+	}
+	select {
+	case <-over:
+	case <-time.After(3 * time.Second):
+		t.Error("the agent stays after its last answer")
+	}
 }

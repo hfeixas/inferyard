@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/agent"
@@ -43,6 +44,11 @@ type Gateway struct {
 	publicList string
 	// identity is what agents know this gateway by.
 	identity trust.Identity
+	// Finish is how long answers under way may still take once Serve's context has ended. Left is told as soon as another
+	// gateway can take this one's place.
+	Finish time.Duration
+	Left   func()
+	asking atomic.Int32 // the requests to models under way
 }
 
 // New opens the gateway kept in dir. fresh holds a new gateway's keys, to be shown once.

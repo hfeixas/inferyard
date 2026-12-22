@@ -87,6 +87,9 @@ func (s service) plist() string {
   <key>ProgramArguments</key>
   <array>` + args.String() + `
   </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>` + keeping + `</key><string>1</string></dict>
+  <key>AbandonProcessGroup</key><true/>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -120,6 +123,9 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
+# What is stopped is only the keeper. The process behind it finishes the answers under way, beside the next one.
+Environment=` + keeping + `=1
+KillMode=process
 ExecStart=` + strings.Join(args, " ") + `
 Restart=always
 RestartSec=1

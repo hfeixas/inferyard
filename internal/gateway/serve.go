@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -60,6 +61,8 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 		}
 	}
 	handler := g.Handler()
+	g.gather()
+	go g.gatherOn(ctx)
 	go g.watch(ctx)
 	go g.stock(ctx)
 	if own != nil {
@@ -84,8 +87,9 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 		<-ctx.Done()
 		both.stop()
 		serving.Wait() // now each connection that was taken is known to the server, which lets it finish
-		wait, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		wait, cancel := context.WithTimeout(context.Background(), cmp.Or(g.Finish, 5*time.Second))
 		defer cancel()
+		g.retire(wait)
 		if s.Shutdown(wait) != nil {
 			s.Close()
 		}

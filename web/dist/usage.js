@@ -3,7 +3,8 @@ import { api, capital, count, h, icon, money, page, plural, rate, span, state } 
 import { bill, prices } from './prices.js'
 import { clock, table } from './requests.js'
 
-const reading = async () => { state.usage = await api('GET', '/usage?hours=' + state.hours); page.render() }
+let turn = 0
+const reading = async () => { const mine = ++turn, got = await api('GET', '/usage?hours=' + state.hours); if (mine === turn) { state.usage = got; page.render() } }
 export const readUsage = () => reading().catch(() => {})
 
 export function usage() {

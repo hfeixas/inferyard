@@ -75,11 +75,13 @@ const kept = 20000
 
 // ledger keeps the latest requests in memory and all of them in a file.
 type ledger struct {
-	mu   sync.Mutex
-	all  []Record
-	used map[string]bool     // models seen using a tool, by place and name
-	good map[string][]Record // each model's last answers, by place and name
-	file *os.File
+	mu      sync.Mutex
+	all     []Record
+	used    map[string]bool     // models seen using a tool, by place and name
+	good    map[string][]Record // each model's last answers, by place and name
+	file    *os.File
+	dir     string
+	retired bool // another gateway writes the log from now on
 	// tallies count what was asked since the gateway started, for Prometheus.
 	tallies *tallies
 }
@@ -122,7 +124,7 @@ func (l *ledger) usesTools(at, model string) bool {
 // openLedger reads the log in dir. seen is told of every request in it.
 func openLedger(dir string, seen func(Record)) (*ledger, error) {
 	path := filepath.Join(dir, "requests.jsonl")
-	l := &ledger{used: map[string]bool{}, good: map[string][]Record{}, tallies: newTallies()}
+	l := &ledger{dir: dir, used: map[string]bool{}, good: map[string][]Record{}, tallies: newTallies()}
 	if f, err := os.Open(path); err == nil {
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, 1<<20)
@@ -146,6 +148,10 @@ func (l *ledger) add(r Record) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.keep(r)
+	if l.retired {
+		l.leave(line)
+		return
+	}
 	l.file.Write(append(line, '\n'))
 }
 

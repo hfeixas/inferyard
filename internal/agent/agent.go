@@ -58,6 +58,10 @@ type Options struct {
 	Describe func(*Report)
 	// Find looks for servers: a detect.Finder unless a test says otherwise.
 	Find func(context.Context, detect.Options) ([]detect.Server, error)
+	// Finish is how long answers under way may still take once Run's context has ended. Left is told as soon as another agent
+	// can take this one's place.
+	Finish time.Duration
+	Left   func()
 }
 
 type Agent struct {
@@ -153,22 +157,30 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.report(ctx); err != nil {
 		a.o.Log.Warn("the gateway didn't take the first report", "err", a.plainly(err))
 	}
-	go tunnel.Serve(ctx, 4, func(ctx context.Context) (net.Conn, error) {
-		a.mu.Lock()
-		taken := a.taken
-		a.mu.Unlock()
-		select { // it knows a machine by its report
-		case <-taken:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		return tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
-	}, a, lost)
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		tunnel.Serve(ctx, 4, a.o.Finish, func(ctx context.Context) (net.Conn, error) {
+			a.mu.Lock()
+			taken := a.taken
+			a.mu.Unlock()
+			select { // it knows a machine by its report
+			case <-taken:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return tunnel.Dial(ctx, a.home, a.secure, "/agent/tunnel", header)
+		}, a, lost)
+	}()
 	tick := time.NewTicker(lookEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			if a.o.Left != nil {
+				a.o.Left()
+			}
+			<-over
 			return nil
 		case <-tick.C:
 		case <-a.now:
