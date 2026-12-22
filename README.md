@@ -31,6 +31,9 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Lets you try before you switch.** Ask up to four models the same thing on the Try page. Their answers come side by side,
   with how soon each began, how fast it wrote and what it cost, and one click puts the better one behind a name. Models on
   the same machine take turns, so the figures are fair. What you ask is kept nowhere.
+- **Tests a new model on real work.** Give it a share of the conversations that ask for `coding`, say 1 in 10, and see how
+  both do: failures, first word, speed, tokens and cost. No conversation changes model halfway, and if the new one fails,
+  the usual one answers. One click keeps it or ends the trial.
 - **Says what is wrong.** Each name shows whether its model is ready, full, down, or replaced by a fallback, and why. A
   model that has just started is offered at the top. Every failed request can be found, with its reason.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
@@ -278,6 +281,26 @@ a model refuses those, the tool is told.
 The Try page asks for whoever is signed in, so it needs no key. The request log has its requests under "Try page", without
 what was said, and the limits for everything together and for each tool hold for it too. Before a cloud is asked, the page says
 the most that it can cost.
+
+### Giving a new model some of the work
+
+One question says little about a model. A trial lets it work: choose **Trial** on a name, then the model. It gets 1 in 10 of
+the conversations that ask for that name, or the share you set.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/trial-dark.png">
+  <img src="docs/trial-light.png" width="540" alt="The trial for a name: the usual model and the one on trial beside each other, with their conversations, failures, first word, speed and tokens">
+</picture>
+
+- A conversation stays with the model it began with, and so do a coding agent's helpers in the same session.
+- Nobody waits for a trial. When the new model is full, resting, too small for the request or can't read its images, the
+  usual one answers. When it fails before its first word, the usual one answers instead, and the panel counts it.
+- The figures come from different conversations, so the page waits for ten on each side before it calls one of them faster.
+  How good the answers are, it can't tell.
+- Putting another model behind the name ends the trial. A model at a cloud can be tried too, within your limits.
+
+It is there for scripts as well: `PUT /api/trial?name=coding` with `{"model": "...", "share": 10}` starts one, `GET` compares
+the two sides, and `DELETE` ends it. These take the admin key.
 
 ## Watching it
 

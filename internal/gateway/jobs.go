@@ -299,7 +299,8 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request) {
 	needs := sync.OnceValue(func() need { return needOf(top, len(body)) })
 	tokens := needs().prompt
 	if name != "" && client.may(name, g.fleet.backends()) {
-		order, _ := g.fleet.route(name, conversationOf(client.ID+" "+name, opening(r.Header, top)...), needs)
+		talk, whole := conversation(client, name, r.Header, top)
+		order, _ := g.fleet.route(name, talk, whole, needs)
 		if order = fit("messages", order); len(order) > 0 {
 			if n := g.askCount(r.Context(), order[0], top); n > 0 {
 				w.Header().Set("X-Inferyard-Model", order[0].model.ID)

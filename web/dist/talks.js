@@ -11,7 +11,7 @@ const paid = (all) => all.some((t) => t.cost || t.unpriced)
 export const talks = (all) => table(['When', 'By', 'Asked for', '#Requests', '#Read', '#Written', ...(paid(all) ? ['#Cost'] : []), '#Lasted'], all.map((t) => [
   h('button.link', { 'aria-label': `Open the conversation of ${t.client} at ${when(t.last)}`, onclick: (e) => { e.stopPropagation(); talk(t.id) } }, when(t.last)),
   h('div', t.client, labels(t) && h('span.small', ' ' + labels(t))),
-  h('.went', h('b', listed(t.names, 2)), t.models.join() !== t.names.join() && t.models.length > 0 && [icon('to'), h('span', listed(t.models, 2))], t.failed > 0 && h('span.small.failing', `${count(t.failed)} failed`)),
+  h('.went', h('b', listed(t.names, 2)), t.models.join() !== t.names.join() && t.models.length > 0 && [icon('to'), h('span', listed(t.models, 2))], t.trials && h('span.small', 'on trial'), t.failed > 0 && h('span.small.failing', `${count(t.failed)} failed`)),
   count(t.requests), h('div', count(t.in), t.cached > 0 && h('span.small', ` ${part(t)}% cached`)), count(t.out), ...(paid(all) ? [t.cost || t.unpriced ? bill(t) : '–'] : []), h('div', lasted(t))]), '.blocks', (i) => talk(all[i].id))
 
 let open = null // the conversation in the panel: its id, and its requests from the first to the last

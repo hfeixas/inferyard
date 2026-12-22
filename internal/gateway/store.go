@@ -30,6 +30,8 @@ type Alias struct {
 	Spill bool `json:"spill,omitempty"`
 	// Before is the model that was first before the one that is now, to go back to.
 	Before string `json:"before,omitempty"`
+	// Trial is another model that takes a share of the conversations, to see how it does.
+	Trial *Trial `json:"trial,omitempty"`
 }
 
 // Key lets a client in. Only its hash is kept.
@@ -381,10 +383,10 @@ func (st *Store) SetAlias(a Alias) error {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	a.Before = ""
+	a.Before, a.Trial = "", nil
 	if i := slices.IndexFunc(st.s.Aliases, func(x Alias) bool { return x.Name == a.Name }); i >= 0 {
 		if was := st.s.Aliases[i]; strings.EqualFold(was.Targets[0], a.Targets[0]) {
-			a.Before = was.Before
+			a.Before, a.Trial = was.Before, was.Trial // another first model ends a trial: there is nothing left to compare with
 		} else {
 			a.Before = was.Targets[0]
 		}

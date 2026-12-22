@@ -6,6 +6,7 @@ import { welcome } from './machines.js'
 import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
+import { onTrial, restore, trial } from './trial.js'
 
 const runs = (t) => isAuto(t) ? anyAuto() : answers(t).length > 0
 const same = (a, b) => a.toLowerCase() === b.toLowerCase()
@@ -22,20 +23,20 @@ export function models() {
 
 // Switching --------------------------------------------------------------------------------------------------------------
 
-const plain = (a) => ({ name: a.name, targets: a.targets, spill: a.spill })
+const plain = (a) => ({ name: a.name, targets: a.targets, spill: a.spill, trial: a.trial })
 
 /** What a name's models are with another one first. The fallbacks stay as they are; one of them changes places with the first. */
 const first = (a, id) => { const i = a.targets.findIndex((t) => same(t, id)); return i < 0 ? [id, ...a.targets.slice(1)] : a.targets.map((t, n) => n === 0 ? id : n === i ? a.targets[0] : t) }
 
 /** Puts a model first behind one name or more, in one step that one click takes back. */
-async function use(id, ...names) {
+export async function use(id, ...names) {
   const was = state.aliases.filter((a) => names.includes(a.name) && !same(a.targets[0], id)).map(plain)
   if (!was.length) return toast(`${listed(names)} use${names.length === 1 ? 's' : ''} ${id} already`)
   try {
     for (const a of was) await api('PUT', '/aliases', { ...a, targets: first(a, id) })
     await page.load()
     const on = isAuto(id) ? '' : [...new Set(answers(id).map((l) => l.m.name))], cloud = inCloud(id)
-    toast(`${listed(was.map((a) => a.name))} now use${was.length === 1 ? 's' : ''} ${id}${isAuto(id) || (cloud && !on.length) ? '' : on.length ? ' on ' + listed(on) : ', which isn’t running yet'}`, async () => { for (const a of was) await api('PUT', '/aliases', a) })
+    toast(`${listed(was.map((a) => a.name))} now use${was.length === 1 ? 's' : ''} ${id}${isAuto(id) || (cloud && !on.length) ? '' : on.length ? ' on ' + listed(on) : ', which isn’t running yet'}`, async () => { for (const a of was) await restore(a) })
   } catch (e) { toast(e.message) }
 }
 
@@ -46,7 +47,7 @@ const order = ['Used before', 'Running now', 'Loads when asked for']
 const fresh = (x) => x.since && Date.now() - new Date(x.since) < 36e5
 
 /** Every model to choose from: the one used before, then what runs, the newest on top. a is the name it is for, if there is one yet. */
-function choices(act, a, taken = a ? [a.targets[0]] : []) {
+export function choices(act, a, taken = a ? [a.targets[0]] : []) {
   const chosen = (id) => taken.some((t) => same(t, id)), away = a?.choice > 0 && a.model
   const mark = (id) => away && same(id, a.model) ? h('span.state.ready', icon('check'), 'Answering now') : chosen(id) && h('span.state.off', icon('check'), away ? 'Your choice' : 'In use')
   const before = a?.before && !same(a.before, a.targets[0]) ? a.before : ''
@@ -77,6 +78,7 @@ export function palette() {
   const go = (hash) => () => { location.hash = hash }
   menu(null, 'Switch a model, or go to a page', { placeholder: 'Type a name and a model, such as coding qwen', items: (typed) => [
     ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
+    ...(typed ? byName().map((a) => ({ group: 'Trial', id: 'trial ' + a.name, text: a.trial ? `The trial for ${a.name}` : `Try another model for ${a.name}`, note: a.trial ? a.trial.model : 'on some of its conversations', act: () => trial(button(a), a.name) })) : []),
     ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
     ...[['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Tools', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
@@ -118,8 +120,9 @@ function name(a) {
   const own = answers(a.targets[0])[0]?.x.id || a.targets[0], rest = a.targets.slice(1), then = rest.length ? `then ${rest[0]}${rest.length > 1 ? ` +${rest.length - 1}` : ''}` : 'no fallback'
   const says = a.choice > 0 ? [h('b', a.model), ' answers for now. ', a.why] : a.choice < 0 ? a.why : a.next ? `full, so new requests go to ${a.next}` : a.state === 'full' ? 'full, so new requests wait their turn' : then
   return h('.name', { 'data-key': 'name ' + a.name, 'data-alias': a.name, style: { '--line': colour(a.name) } },
-    h('header', h('h3', a.name), status(a.state), h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')),
+    h('header', h('h3', a.name), status(a.state), !a.trial && h('button.plain', { 'aria-label': `Trial of another model for ${a.name}`, title: 'Give another model a share of its conversations', onclick: (e) => trial(e.currentTarget, a.name) }, 'Trial'), h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')),
     h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${own}`, onclick: (e) => swap(e.currentTarget, a) }, h('span', own), icon('open')),
+    onTrial(a),
     h('footer', h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), who(a, a.name)),
     h('i.plug', { title: 'Drag to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)) }))
 }
@@ -173,14 +176,14 @@ function shelf(m, s) {
 }
 
 function model(m, s, x) {
-  const id = s.place + ' ' + x.id, now = state.aliases.filter((a) => a.place === s.place && a.model === x.id).map((a) => a.name), next = state.aliases.filter((a) => !now.includes(a.name) && a.targets.some((t) => same(t, x.id) || same(t, `${m.name}/${x.id}`))).map((a) => a.name)
+  const id = s.place + ' ' + x.id, now = state.aliases.filter((a) => a.place === s.place && a.model === x.id).map((a) => a.name), tried = state.aliases.filter((a) => a.trial && same(a.trial.model, x.id)).map((a) => a.name), next = state.aliases.filter((a) => !now.includes(a.name) && a.targets.some((t) => same(t, x.id) || same(t, `${m.name}/${x.id}`))).map((a) => a.name)
   const busy = x.loaded && load(s), waiting = s.load?.waiting || 0, chat = x.kind === 'chat'
   return h('.model', { 'data-key': id, 'data-model': id, 'data-chat': chat }, h('h4', h('button.link', { onclick: () => detail(s.place, x.id) }, x.id), fresh(x) && h('span.new', 'New')),
     h('.right', !x.loaded && s.state !== 'loading' ? h('span.state.off', 'On disk') : status(how({ s, x })), chat && h('button.plain', { 'aria-label': `Use for… ${x.id}`, onclick: (e) => useFor(e.currentTarget, x.id) }, 'Use for…')),
     h('.facts', h('span', engine(s)), sorts[x.kind] && h('span', h('b', sorts[x.kind])), x.context > 0 && h('span', h('b', room(x.context)), ' context'),
       busy && h('span', busy[1] <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: busy[1] }, (_, i) => h('i' + (i < busy[0] ? '.on' : '')))), h('b', `${busy[0]} of ${busy[1]}`), ' in use', waiting > 0 && `, ${waiting} waiting`),
       x.speed.write > 0 && h('span', 'writes ', h('b', rate(x.speed.write))), x.speed.read > 0 && h('span', 'reads ', h('b', rate(x.speed.read))),
-      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`)),
+      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`)),
     (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.'))
 }
 
@@ -256,11 +259,11 @@ function edit(a, first) {
       const wish = { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }
       if (!a && !wish.name) return said('Give it a name, such as coding.')
       if (!a && state.aliases.some((x) => x.name === wish.name)) return said(`You have a name ${wish.name} already.`)
-      try { await api('PUT', '/aliases', wish); await done(a ? 'Saved' : `${wish.name} added`, () => a ? api('PUT', '/aliases', was) : api('DELETE', '/aliases/' + encodeURIComponent(wish.name))) } catch (x) { !a && /^(a name|auto) /.test(x.message) ? said(x.message.replace(/^./, (c) => c.toUpperCase()) + '.') : err.textContent = x.message }
+      try { await api('PUT', '/aliases', wish); await done(a ? 'Saved' : `${wish.name} added`, () => a ? restore(was) : api('DELETE', '/aliases/' + encodeURIComponent(wish.name))) } catch (x) { !a && /^(a name|auto) /.test(x.message) ? said(x.message.replace(/^./, (c) => c.toUpperCase()) + '.') : err.textContent = x.message }
     },
     body: [!a && h('label', 'Name', name, wrong, h('small.soft', 'End it in * to answer for every name that starts that way, such as claude-*.')),
       h('.tight', h('span.label', 'Models, best first'), list, also), h('.tight', label, pick.el), h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting'))],
     foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      a && h('button.plain.danger.end', { type: 'button', onclick: async () => { try { await api('DELETE', '/aliases/' + encodeURIComponent(a.name)); await done(`${a.name} removed`, () => api('PUT', '/aliases', was)) } catch (x) { err.textContent = x.message } } }, 'Remove name')] }))
+      a && h('button.plain.danger.end', { type: 'button', onclick: async () => { try { await api('DELETE', '/aliases/' + encodeURIComponent(a.name)); await done(`${a.name} removed`, () => restore(was)) } catch (x) { err.textContent = x.message } } }, 'Remove name')] }))
   ;(a ? list.querySelector('button:not(:disabled)') || pick.input : name).focus()
 }

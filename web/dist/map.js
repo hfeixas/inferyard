@@ -21,6 +21,7 @@ function ends(cards, name) {
     for (const l of all) put(l.id, i === a.choice)
     if (!all.length && away) put(`${i === a.choice ? a.place : away.place} ${t}`, i === a.choice)
   }
+  if (a?.trial) { const all = answers(a.trial.model), away = inCloud(a.trial.model); all.length ? all.forEach((l) => put(l.id, false)) : away && put(`${away.place} ${a.trial.model}`, false) }
   for (const key in left) put(key, false) // chosen by auto, or still answering after the name was switched
   return out
 }

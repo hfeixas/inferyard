@@ -193,6 +193,9 @@ func (g *Gateway) Handler() http.Handler {
 		done(w, g.store.SetAlias(a))
 		g.events.say("fleet", nil)
 	}))
+	mux.HandleFunc("GET /api/trial", g.admin(g.trial))
+	mux.HandleFunc("PUT /api/trial", g.admin(g.setTrial))
+	mux.HandleFunc("DELETE /api/trial", g.admin(g.setTrial))
 	mux.HandleFunc("PUT /api/auto", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Kind, Target string }
 		if json.NewDecoder(r.Body).Decode(&in) != nil {
@@ -460,7 +463,7 @@ func (g *Gateway) list(client Key) []listing {
 		if strings.HasSuffix(a.Name, "*") {
 			continue
 		}
-		order, _ := g.fleet.route(a.Name, 0, func() need { return need{kind: "chat"} })
+		order, _ := g.fleet.route(a.Name, 0, 0, func() need { return need{kind: "chat"} })
 		if len(order) == 0 {
 			continue
 		}
@@ -571,7 +574,7 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		}
 		name := shownAs(aliases, x.Asked)
 		seen.add([]string{name}, x.Client, []string{x.Model})
-		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) {
+		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) || q.Get("trial") != "" && (x.Trial == "" || name != q.Get("trial")) {
 			return
 		}
 		if x.failed() {

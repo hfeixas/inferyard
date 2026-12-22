@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"hash/fnv"
 	"net/http"
 	"slices"
@@ -148,6 +149,7 @@ type backend struct {
 	busy      int
 	limit     *refusal // of its own or its machine's, reached now
 	transport http.RoundTripper
+	trial     bool // it is asked because it is on trial for the name
 }
 
 func (b backend) cloud() bool { return b.server.Cloud }
@@ -224,15 +226,17 @@ func (f *fleet) answering(all []backend, name string, needs func() need) (list [
 }
 
 // route lists where a request for name may go, best first, and the name's alias when it is one. needs reads what the
-// request needs, for when auto must choose.
-func (f *fleet) route(name string, conversation uint64, needs func() need) (order []backend, alias string) {
+// request needs, for when auto must choose. whole is the conversation, or the session it is part of: a model on trial gets
+// all of one or nothing.
+func (f *fleet) route(name string, conversation, whole uint64, needs func() need) (order []backend, alias string) {
 	all := f.backends()
 	picked := map[int]bool{} // the tiers auto put in order
 	list, auto := f.answering(all, name, needs)
 	tiers := [][]backend{list}
 	picked[0] = auto
+	var trial *Trial
 	if a, ok := aliasFor(f.store.Aliases(), name); ok && (a.Name == name || len(tiers[0]) == 0) {
-		alias, tiers = a.Name, nil
+		alias, tiers, trial = a.Name, nil, a.Trial
 		for i, t := range a.Targets {
 			list, picked[i] = f.answering(all, t, needs)
 			tiers = append(tiers, list)
@@ -264,19 +268,10 @@ func (f *fleet) route(name string, conversation uint64, needs func() need) (orde
 			order = append(order, atHome(t, home.key)...)
 			continue
 		}
-		sort.SliceStable(t, func(i, j int) bool {
-			a, b := t[i], t[j]
-			// Where the conversation already is, its prompt needn't be read again: worth waiting for, unless it is full and
-			// another isn't.
-			if x, y := a.key() == home.key && !a.full(), b.key() == home.key && !b.full(); x != y {
-				return x
-			}
-			if a.model.Loaded != b.model.Loaded {
-				return a.model.Loaded
-			}
-			return a.pressure() < b.pressure()
-		})
-		order = append(order, t...)
+		order = append(order, nearest(t, home.key)...)
+	}
+	if trial != nil {
+		order = trial.first(nearest(serving(all, trial.Model), home.key), order, home.key, whole, needs)
 	}
 	// One that is resting is asked only when nothing else is left.
 	sort.SliceStable(order, func(i, j int) bool {
@@ -285,10 +280,27 @@ func (f *fleet) route(name string, conversation uint64, needs func() need) (orde
 	return order, alias
 }
 
+// nearest sorts the places that have the same model, the best first.
+func nearest(t []backend, home string) []backend {
+	sort.SliceStable(t, func(i, j int) bool {
+		a, b := t[i], t[j]
+		// Where the conversation already is, its prompt needn't be read again: worth waiting for, unless it is full and
+		// another isn't.
+		if x, y := a.key() == home && !a.full(), b.key() == home && !b.full(); x != y {
+			return x
+		}
+		if a.model.Loaded != b.model.Loaded {
+			return a.model.Loaded
+		}
+		return a.pressure() < b.pressure()
+	})
+	return t
+}
+
 // passed says what was in the way of the choices of a name that come before the one a request goes to.
 func (f *fleet) passed(alias string, to backend) []Step {
 	a, ok := aliasFor(f.store.Aliases(), alias)
-	if !ok {
+	if !ok || to.trial {
 		return nil
 	}
 	var steps []Step
@@ -416,6 +428,16 @@ func (f *fleet) fly(at string, by int) {
 		delete(f.flying, at)
 	}
 	f.mu.Unlock()
+}
+
+// conversation is what a request goes on with, and the session that is part of, for a client that says which. A session's
+// helpers have conversations of their own.
+func conversation(k Key, name string, h http.Header, top map[string]json.RawMessage) (one, whole uint64) {
+	one = conversationOf(k.ID+" "+name, opening(h, top)...)
+	if s := sessionOf(h, top); s != "" {
+		return one, conversationOf(k.ID+" "+name, []byte(s))
+	}
+	return one, one
 }
 
 // conversationOf tells conversations apart by who asks and how they open, which stays the same from turn to turn.

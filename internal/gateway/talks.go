@@ -104,6 +104,7 @@ type Talk struct {
 	Models   []string  `json:"models"`
 	Requests int       `json:"requests"`
 	Failed   int       `json:"failed"`
+	Trials   []string  `json:"trials,omitempty"` // the names for which a model on trial answered in it
 	In       int       `json:"in"`
 	Cached   int       `json:"cached"`
 	Out      int       `json:"out"`
@@ -121,6 +122,9 @@ func (t *Talk) add(r *Record) {
 	}
 	if end.After(t.Last) {
 		t.Last = end
+	}
+	if r.Trial == trialNew && !slices.Contains(t.Trials, r.Asked) {
+		t.Trials = append(t.Trials, r.Asked)
 	}
 	if r.failed() {
 		t.Failed++
@@ -172,7 +176,7 @@ func (g *Gateway) conversations(w http.ResponseWriter, r *http.Request) {
 		}
 		seen.add(names, t.Client, t.Models)
 		is := func(k string, all ...string) bool { return q.Get(k) == "" || slices.Contains(all, q.Get(k)) }
-		if !is("name", names...) || !is("tool", t.Client) || !is("model", t.Models...) {
+		if !is("name", names...) || !is("tool", t.Client) || !is("model", t.Models...) || q.Get("trial") != "" && !slices.ContainsFunc(t.Trials, func(name string) bool { return shownAs(aliases, name) == q.Get("trial") }) {
 			continue
 		}
 		if t.Failed > 0 {

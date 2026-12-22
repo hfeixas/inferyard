@@ -31,6 +31,8 @@ type NameView struct {
 	Next    string `json:"next,omitempty"` // the model that takes new requests while the first is full
 	// Now is how many of its requests are at each model at this moment, by place and model.
 	Now map[string]int `json:"now,omitempty"`
+	// Idle is why the model on trial can't take any of its requests now.
+	Idle string `json:"idle,omitempty"`
 	Uses
 }
 
@@ -120,6 +122,13 @@ func (g *Gateway) names() ([]NameView, Uses) {
 
 func (g *Gateway) doing(a Alias, all []backend) NameView {
 	v := NameView{Alias: a, State: nameDown, Choice: -1}
+	if a.Trial != nil {
+		if there := serving(all, a.Trial.Model); len(there) == 0 {
+			v.Idle = g.fleet.missing(a.Trial.Model)
+		} else if !slices.ContainsFunc(there, func(b backend) bool { return g.health.resting(b.key()) == "" }) {
+			v.Idle = a.Trial.Model + " on " + there[0].name + " isn't answering."
+		}
+	}
 	spent := false
 	for i, t := range a.Targets {
 		list, _ := g.fleet.answering(all, t, func() need { return need{kind: "chat"} })

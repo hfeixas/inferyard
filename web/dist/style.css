@@ -122,6 +122,8 @@ a.small{color:var(--soft);text-underline-offset:3px;text-decoration-color:var(--
 .swap{width:100%;justify-content:space-between;text-align:left;font-weight:600;min-height:36px;padding:4px 10px 4px 12px}
 .swap span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.swap .icon{color:var(--soft)}
 .swap.gone span{color:var(--soft);text-decoration:line-through;text-decoration-color:var(--off)}
+.trial{width:100%;justify-content:flex-start;gap:8px;min-height:32px;margin-top:4px;padding:3px 10px 3px 12px;font-size:13px;font-weight:450;text-align:left}
+.trial span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trial small{color:var(--soft)}.trial.busy small{color:var(--warn)}.trial .icon{color:var(--soft)}
 .plug{position:absolute;z-index:2;right:-14px;top:46px;width:28px;height:28px;border-radius:50%;cursor:grab;touch-action:none}
 .plug:hover{background:color-mix(in srgb,var(--line) 22%,transparent)}
 .pulling,.pulling *{cursor:grabbing!important;user-select:none}
@@ -325,6 +327,8 @@ dialog.ask{border-radius:14px;padding:24px;width:min(460px,calc(100vw - 32px));b
 .targets li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto auto;gap:2px;align-items:center;border:1px solid var(--rule);border-radius:9px;padding:3px 4px 3px 12px}
 .targets li>b{color:var(--soft);font-weight:500;min-width:20px}
 .targets span{overflow-wrap:anywhere;padding:3px 0;line-height:1.35}.targets small{display:block;color:var(--soft)}
+.versus{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}.versus :is(th,td){text-align:left;vertical-align:top;padding:9px 12px 9px 0;font-weight:450;overflow-wrap:anywhere}
+.versus thead th{font-weight:600;padding-top:0}.versus thead small{display:block;font-weight:450;font-size:12.5px;color:var(--soft)}.versus tbody tr{border-top:1px solid var(--rule)}.versus tbody th{color:var(--soft)}.versus tbody td{font-weight:550}.versus .best{color:var(--good);font-weight:600;white-space:nowrap}
 .also{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:14px;background:var(--raise);border-radius:9px;padding:8px 8px 8px 14px}
 .also button{flex:none}
 .picks{display:grid}

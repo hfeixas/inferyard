@@ -134,8 +134,8 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			return
 		}
 		defer func() { pass.leave(rec) }()
-		conversation := conversationOf(client.ID+" "+name, opening(r.Header, top)...)
-		order, alias := g.fleet.route(name, conversation, needs)
+		talk, whole := conversation(client, name, r.Header, top)
+		order, alias := g.fleet.route(name, talk, whole, needs)
 		if g.goesByAuto(name, alias) {
 			n := needs()
 			if kind, _ := autoKind(name); kind != "" {
@@ -210,10 +210,16 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		} else if g.goesByAuto(name, "") {
 			x.path = Auto
 		}
+		if order[0].trial {
+			rec.Trial, rec.Why = trialNew, ""
+		}
 		defer x.at("")
 		rec.Path = append(rec.Path, without...)
 		if key := x.run(order); key != "" {
-			g.fleet.settle(conversation, key)
+			g.fleet.settle(talk, key)
+		}
+		if rec.Trial != "" && !x.server.trial {
+			rec.Trial = trialLost
 		}
 		rec.Ms = int(time.Since(x.started).Milliseconds())
 		if x.stop != nil {

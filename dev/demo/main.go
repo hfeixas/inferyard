@@ -141,6 +141,7 @@ func main() {
 		admin("PUT", "/api/aliases", a)
 	}
 	admin("POST", "/api/share", map[string]any{"place": "studio:8899", "on": true})
+	admin("PUT", "/api/trial?name="+url.QueryEscape("claude-*"), gateway.Trial{Model: "Qwen4-35B-A3B-4bit", Share: 25, Since: tried})
 	for _, rule := range []map[string]any{
 		{"id": "all", "tokens": 60_000_000, "atOnce": 16, "month": max(5, math.Ceil(spent*1.15))}, {"id": "each", "perMinute": 60, "cloud": 5_000_000},
 		{"id": "machine spark-01", "tokens": 25_000_000}, {"id": "model mistral-5-nano-q4_k_m", "name": "Mistral-5-Nano-Q4_K_M", "atOnce": 3},
@@ -208,7 +209,7 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 	runs := []struct {
 		asked, model, machine string
 		write                 int
-	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}, {"grok-4.7", "grok-4.7", "studio", 90}}
+	}{{"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"coding", "DeepSeek-V4.1-Flash", "spark-01", 70}, {"fast", "Qwen4-35B-A3B-4bit", "studio", 160}, {"review", "Mistral-5-Nano-Q4_K_M", "tower", 40}, {"grok-4.7", "grok-4.7", "studio", 90}, {"claude-opus", "DeepSeek-V4.1-Flash", "spark-01", 70}}
 	type going struct{ n, left, in int } // each tool's conversation now
 	talks := make([]going, len(names))
 	for at := time.Now().AddDate(0, 0, -30); at.Before(time.Now().Add(-time.Minute)); {
@@ -245,12 +246,18 @@ func past(dir string, g *gateway.Gateway, admin string) []string {
 			}
 			r.Cost = gateway.Money(float64(in-cached)*grok["read"]*1000 + float64(cached)*grok["cached"]*1000 + float64(r.Out)*grok["written"]*1000)
 		}
+		if m.asked == "claude-opus" && at.After(tried) && t.n%4 == 0 {
+			r.Model, r.Machine, r.Place, r.Ms, r.Trial = "Qwen4-35B-A3B-4bit", "studio", "studio:0", first+out*1000/160, "new"
+		}
 		line, _ := json.Marshal(r)
 		f.Write(append(line, '\n'))
 		at = at.Add(time.Duration(rand.ExpFloat64() * 4 / share * float64(time.Minute)))
 	}
 	return tools
 }
+
+// tried is when the demo's trial began.
+var tried = time.Now().AddDate(0, 0, -12)
 
 // grok is a made up price, like all in the demo.
 var grok = map[string]float64{"read": 2, "cached": 0.5, "written": 6}

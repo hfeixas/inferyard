@@ -49,6 +49,8 @@ type Record struct {
 	Path []Step `json:"path,omitempty"`
 	// Without are settings it came with that the model doesn't take, by their names.
 	Without []string `json:"without,omitempty"`
+	// Trial says that a model on trial for the name was asked: trialNew when it answered, trialLost when another had to.
+	Trial string `json:"trial,omitempty"`
 }
 
 // failed says that it got no answer, or half of one. A client that left has changed its mind; nothing failed.
