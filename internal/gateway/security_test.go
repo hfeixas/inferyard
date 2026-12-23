@@ -371,12 +371,15 @@ func TestHTTPSAndPlainOnOnePort(t *testing.T) {
 func TestOtherMachinesMustUseHTTPSWhenItIsThere(t *testing.T) {
 	h := secureOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	for _, c := range []struct {
-		from, method string
-		secure       bool
-		want         int
-	}{{"127.0.0.1:9", "POST", false, 204}, {"10.0.0.9:9", "GET", false, 307}, {"10.0.0.9:9", "POST", false, 403}, {"10.0.0.9:9", "POST", true, 204}} {
+		from, method, forwarded string
+		secure                  bool
+		want                    int
+	}{{"127.0.0.1:9", "POST", "", false, 204}, {"10.0.0.9:9", "GET", "", false, 307}, {"10.0.0.9:9", "POST", "", false, 403}, {"10.0.0.9:9", "POST", "", true, 204}, {"10.0.0.9:9", "POST", "https", false, 204}, {"10.0.0.9:9", "GET", "https", false, 204}, {"10.0.0.9:9", "POST", "http", false, 403}} {
 		r := httptest.NewRequest(c.method, "http://yard:4141/v1/models?a=b", nil)
 		r.RemoteAddr = c.from
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-Proto", c.forwarded)
+		}
 		if c.secure {
 			r.TLS = &tls.ConnectionState{}
 		}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -140,7 +141,7 @@ func (a *arriving) settle() {
 func secureOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if ip := net.ParseIP(host); r.TLS != nil || (ip != nil && ip.IsLoopback()) {
+		if ip := net.ParseIP(host); r.TLS != nil || (ip != nil && ip.IsLoopback()) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			next.ServeHTTP(w, r)
 			return
 		}

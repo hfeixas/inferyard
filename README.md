@@ -225,7 +225,8 @@ browser.
 
 The Entra app registration must be single-tenant, have the redirect URI `<public-url>/api/auth/entra/callback`, and
 define the `Inferyard.Admin` app role. Require assignment on the enterprise app and assign the role to the people or
-groups who may use the page. The public URL must use https (plain http is accepted only for localhost).
+groups who may use the page. The public URL must use https (plain http is accepted only for localhost). Behind a
+TLS-terminating reverse proxy, have it keep the original `Host` header and set `X-Forwarded-Proto: https`.
 
 ## Limits
 
