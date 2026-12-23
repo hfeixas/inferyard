@@ -9,11 +9,12 @@
 # the binary on PATH. It installs to ~/.local/bin as your user, or to
 # /usr/local/bin when run as root.
 #
+# Releases are mirrored at https://inferyard.dev/releases/ for now.
+#
 # Optional overrides (also work when piping through sh):
-#   INFERYARD_VERSION=0.1.0       install a specific version instead of latest
+#   INFERYARD_VERSION=0.1.0       install a specific mirrored version
 #   INFERYARD_BIN=/some/dir       install into this directory
-#   INFERYARD_REPO=owner/name     download from another GitHub repo
-#   INFERYARD_RELEASE_BASE=URL    download from a mirror (used by tests)
+#   INFERYARD_RELEASE_BASE=URL    download from another release base (used by tests)
 set -eu
 
 fail() {
@@ -37,15 +38,14 @@ case "$os:$machine" in
 esac
 
 asset="inferyard-$os-$arch.tar.gz"
-repo=${INFERYARD_REPO:-hfeixas/inferyard}
 version=${INFERYARD_VERSION:-}
 if [ -n "${INFERYARD_RELEASE_BASE:-}" ]; then
   base=${INFERYARD_RELEASE_BASE%/}
 elif [ -n "$version" ]; then
   version=${version#v}
-  base="https://github.com/$repo/releases/download/v$version"
+  base="https://inferyard.dev/releases/v$version"
 else
-  base="https://github.com/$repo/releases/latest/download"
+  base="https://inferyard.dev/releases/latest"
 fi
 
 if [ -n "${INFERYARD_BIN:-}" ]; then
@@ -75,7 +75,7 @@ fetch() {
 
 printf 'Installing Inferyard (%s)…\n' "$asset"
 if ! fetch "$base/checksums.txt" "$tmp/checksums.txt"; then
-  fail "could not download $base/checksums.txt (is a public release available?)"
+  fail "could not download $base/checksums.txt (is the release available?)"
 fi
 if ! fetch "$base/$asset" "$tmp/$asset"; then
   fail "could not download $base/$asset"

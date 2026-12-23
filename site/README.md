@@ -16,6 +16,8 @@ Run `scripts/deploy-site.sh` from the repository root with AWS CLI access to the
 
 The script checks the origin, syncs assets with a one-week cache and the listed pages, styles and script with a five-minute cache, then waits for CloudFront to refresh. Add new top-level public files to the script’s include list. It leaves removed files in S3, so retire obsolete objects explicitly. The README and deployment settings stay local.
 
+`install.sh` downloads release assets from `/releases/latest/`. While GitHub releases are private, mirror a build with `scripts/mirror-release.sh 0.1.0`: it runs `scripts/build.sh`, uploads the four platform tarballs and `checksums.txt` to `/releases/latest/` and `/releases/v0.1.0/`, and refreshes CloudFront.
+
 ## Assets
 
 - The gateway illustration is a custom 3D render with the Inferyard routing mark. The circuit paths live in `assets/routes.svg`.
