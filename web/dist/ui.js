@@ -26,6 +26,9 @@ const shapes = {
   limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
   bell: 'M8 2a4 4 0 0 0-4 4c0 3.5-1.5 4.5-1.5 5.5h11c0-1-1.5-2-1.5-5.5a4 4 0 0 0-4-4zM6.5 13.8h3', save: 'M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10',
   plus: 'M8 3v10M3 8h10', close: 'M4 4l8 8M12 4l-8 8', to: 'M3 8h10M9.5 4.5 13 8l-3.5 3.5', up: 'M8 13V3M4 7l4-4 4 4', find: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.4 10.4 13.5 13.5', down: 'M8 3v10M4 9l4 4 4-4', open: 'M4.5 6.5 8 10l3.5-3.5', check: 'M3.5 8.5 6.5 11.5 12.5 4.5',
+  sun: 'M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6M8 2V3.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1',
+  moon: 'M12.8 9.9A5.3 5.3 0 0 1 6.1 3.2 5.4 5.4 0 1 0 12.8 9.9z',
+  auto: 'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 2.5v11',
 }
 export function icon(name) {
   const box = document.createElement('template')
@@ -67,17 +70,23 @@ export async function api(method, path, body) {
   return res.status === 204 ? null : res.json()
 }
 
-let toastTimer
+let toastTimer, undoLast = null
 /** Says what was done, and for a while offers to take it back. */
 export function toast(text, undo) {
-  const box = $('toast'), hide = () => { if (box.matches(':popover-open')) box.hidePopover() }
-  const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, undo ? 9000 : 2400) }
-  hide(); box.showPopover() // again, so that it lies above a panel
-  box.replaceChildren(h('span', text), ...(undo ? [h('button', { type: 'button', onclick: async () => { hide(); try { await undo(); await page.load(); toast('Undone') } catch (e) { toast(e.message) } } }, 'Undo')] : []))
+  const box = $('toast')
+  const hide = () => { if (box.matches(':popover-open')) box.hidePopover(); if (undoLast === action) undoLast = null }
+  const action = undo ? async () => { hide(); try { await undo(); await page.load(); toast('Undone') } catch (e) { toast(e.message) } } : null
+  const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, undo ? 12000 : 2400) }
+  if (box.matches(':popover-open')) box.hidePopover()
+  undoLast = action
+  box.showPopover() // again, so that it lies above a panel
+  box.replaceChildren(h('span', text), ...(action ? [h('button', { type: 'button', title: 'Undo (⌘Z or Ctrl+Z)', onclick: action }, 'Undo')] : []))
   box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer)
   box.onpointerleave = box.onfocusout = wait
   wait()
 }
+/** Takes back what the visible toast says can be taken back. False when there is nothing to undo. */
+export const takeBack = () => { if (!undoLast) return false; undoLast(); return true }
 
 export async function copy(text) {
   try { await navigator.clipboard.writeText(text) } catch { // no clipboard on a plain http address
@@ -95,7 +104,12 @@ export const still = () => Date.now() - stirred > 1000
 
 // Numbers and words ------------------------------------------------------------------------------------------------------
 
-export const count = (n) => n >= 1e9 ? +(n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'K' : n.toLocaleString()
+export const count = (n) => {
+  if (n >= 1e9) { const v = n / 1e9; return (v >= 999.95 ? Math.round(v).toLocaleString() : +(v.toFixed(1))) + 'B' }
+  if (n >= 1e6) { const v = n / 1e6; return v >= 999.95 ? count(1e9) : +(v.toFixed(1)) + 'M' }
+  if (n >= 1e4) { const v = Math.round(n / 1e3); return v >= 1000 ? +(n / 1e6).toFixed(1) + 'M' : v + 'K' }
+  return n.toLocaleString()
+}
 /** Dollars. Small amounts keep two figures that say something. */
 export const money = (n) => '$' + (n >= 1000 ? Math.round(n).toLocaleString() : n === 0 ? '0' : n >= 0.1 ? n.toFixed(2).replace('.00', '') : n < 1e-6 ? '0.000001' : +n.toFixed(Math.min(6, 1 - Math.floor(Math.log10(n)))))
 export const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
@@ -147,10 +161,11 @@ export function drop(from, content, draw) {
   const at = from?.getBoundingClientRect(), below = at && innerHeight - at.bottom - 20, up = at && below < 300 && at.top > below
   if (at && innerWidth > 700) {
     dialog.style.left = Math.max(12, Math.min(at.left, innerWidth - 480 - 12)) + 'px'
-    dialog.style[up ? 'bottom' : 'top'] = (up ? innerHeight - at.top + 6 : at.bottom + 6) + 'px'
-    dialog.style.maxHeight = Math.min(480, up ? at.top - 20 : below) + 'px'
-  }
-  dialog.showModal()
+  dialog.style[up ? 'bottom' : 'top'] = (up ? innerHeight - at.top + 6 : at.bottom + 6) + 'px'
+  dialog.style.maxHeight = Math.min(480, up ? at.top - 20 : below) + 'px'
+  dialog.style.transformOrigin = `${at.left + at.width / 2 < innerWidth / 2 ? 'left' : 'right'} ${up ? 'bottom' : 'top'}`
+  } else dialog.style.transformOrigin = 'center top'
+  if (!dialog.open) dialog.showModal()
 }
 dialog.addEventListener('click', (e) => { if (e.target === dialog) shut() }) // beside it
 
@@ -163,9 +178,11 @@ export const pane = ({ title, sub, body, foot, save, flush }) => h((save ? 'form
 export function sure(title, text, yes, act, no) {
   drawn = guard = null
   dialog.className = 'ask'
-  dialog.replaceChildren(h('form.stack', { method: 'dialog' }, h('h2', { id: 'says' }, title), [text].flat().map((t, i) => h('p' + (i ? '.soft' : ''), t)),
-    h('.buttons', h('button.main', { type: 'button', onclick: act }, yes), h('button', no))))
+  const keep = h('button', { type: 'button', onclick: () => dialog.close() }, no)
+  dialog.replaceChildren(h('form.stack', { method: 'dialog', onsubmit: (e) => e.preventDefault() }, h('h2', { id: 'says' }, title), [text].flat().map((t, i) => h('p' + (i ? '.soft' : ''), t)),
+    h('.buttons', keep, h('button.main.danger', { type: 'button', onclick: act }, yes))))
   if (!dialog.open) dialog.showModal()
+  requestAnimationFrame(() => keep.focus())
 }
 
 // What is running --------------------------------------------------------------------------------------------------------

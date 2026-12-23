@@ -1,14 +1,14 @@
 // Limits: what everything may use, on one board, and the panel that sets them.
-import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, money, page, pane, plural, sheet, state, toast } from './ui.js'
+import { $, api, askable, capital, cloudChat, count, date, dialog, h, icon, inCloud, listed, meter, money, page, pane, plural, sheet, state, sure, toast } from './ui.js'
 import { menu } from './menu.js'
-import { cost, priceNote } from './prices.js'
+import { cost, priceNote, prices } from './prices.js'
 
 const nice = (from, to) => { const out = []; for (let d = from; d <= to; d *= 10) for (const m of [1, 1.5, 2, 3, 4, 5, 6, 8]) if (d * m <= to) out.push(d * m); return out }
 const tokens = nice(1e4, 5e8)
 
 /** What can be limited. stops are what the slider offers, before "No limit". */
 const kinds = {
-  tokens: { title: 'Tokens a day', short: 'Tokens today', now: 'used today', stops: tokens, ticks: [1e4, 1e5, 1e6, 1e7, 1e8], hint: 'Read and written. What comes from a cache is free.', used: (u) => u.tokens, best: (u) => [u.busiest, 'busiest earlier day this week'], say: (n) => `${count(n)} tokens a day` },
+  tokens: { title: 'Tokens a day', short: 'Tokens today', now: 'used today', stops: tokens, ticks: [1e4, 1e5, 1e6, 1e7, 1e8], hint: 'Read fresh and written today. Tokens read from a cache don’t count.', used: (u) => u.tokens, best: (u) => [u.busiest, 'busiest earlier day this week'], say: (n) => `${count(n)} tokens a day` },
   cloud: { title: 'Cloud tokens a day', short: 'Cloud tokens today', now: 'used today', stops: [0, ...tokens], ticks: [0, 1e5, 1e6, 1e7, 1e8], hint: 'Counted in the above too. These may cost money.', used: (u) => u.cloud, best: (u) => [u.busiestCloud, 'busiest earlier day this week'], say: (n) => n ? `${count(n)} at clouds a day` : 'never a cloud' },
   money: { title: 'Dollars a day', short: 'Spent today', now: 'spent today', stops: [0.5, 1, 2, 3, 5, 8, 10, 15, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000], ticks: [0.5, 2, 10, 50, 200], hint: 'What clouds ask, by the prices you set.', used: (u) => u.money, best: (u) => [u.busiestMoney, 'busiest earlier day this week'], say: (n) => `${money(n)} a day` },
   month: { title: 'Dollars a month', short: 'Spent this month', now: 'spent this month', stops: [5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000], ticks: [5, 20, 75, 300, 1500], hint: 'It starts again on the first of the month.', used: (u) => u.month, best: (u) => [u.lastMonth, 'last month'], say: (n) => `${money(n)} a month` },
@@ -43,12 +43,49 @@ export const rowOf = (id) => [...(state.board?.machines || []), ...(state.board?
 export const limitButton = (row) => row && h('button.plain', { type: 'button', 'aria-label': 'Limits for ' + row.name, onclick: () => limit(row) }, 'Limits')
 export const held = (row) => { const all = row ? told(row) : []; return all.length ? h('span.held', icon('limit'), capital(all.join(', '))) : null }
 
-/** Opens the limit that something on the board's list of near ones is about. */
-const open = (n) => {
-  const b = state.board, r = n.of === 'all' ? { ...b.all, name: 'Everything together' } : n.of.startsWith('key ') ? keyRows().find((k) => 'key ' + k.id === n.of) : rowOf(n.of)
-  if (r) limit(n.of.startsWith('machine ') || n.of.startsWith('model ') ? { ...r, kind: n.of.split(' ')[0] } : r, kinds[n.limit] && n.limit)
+/** The row a scope belongs to, from the board. */
+const scopeOf = (of) => {
+  const b = state.board
+  if (!b) return null
+  if (of === 'all') return { ...b.all, name: 'Everything together' }
+  if (of === 'each') return { ...b.each, id: 'each', name: 'Every tool', kind: 'each' }
+  if (of.startsWith('key ')) return keyRows().find((k) => 'key ' + k.id === of)
+  const r = rowOf(of)
+  return r && (of.startsWith('machine ') || of.startsWith('model ') ? { ...r, kind: of.split(' ')[0] } : r)
 }
-const tight = (all) => all.length > 0 && h('ul.panel.tight', { 'aria-label': 'Nearly used up' }, all.map((n) => h('li.' + n.state, { 'data-key': n.of + n.limit }, icon('limit'), h('span', n.text), h('button.link', { type: 'button', 'aria-label': 'Change this limit: ' + n.text, onclick: () => open(n) }, 'Change'))))
+/** Opens the exact limit that caused a refusal or a spent model. */
+export function openLimit(of, focus) {
+  const r = scopeOf(of)
+  if (!r) return false
+  limit(r, kinds[focus] ? focus : undefined)
+  return true
+}
+/** The limit to change when a model or one of its machines has used up its day. */
+export function limitForModel(id, machineId) {
+  const b = state.board
+  if (!b || !id) return false
+  const low = id.toLowerCase()
+  const owner = machineId || (state.machines || []).find((m) => m.servers.some((s) => s.models.some((x) => x.id.toLowerCase() === low)))?.id
+  const scopes = [`model ${low}`, owner && `machine ${owner}`, 'all'].filter(Boolean)
+  const near = (b.near || []).find((n) => scopes.includes(n.of) && n.state === 'full') || (b.near || []).find((n) => scopes.includes(n.of))
+  if (near) return openLimit(near.of, near.limit)
+  const model = b.models.find((r) => r.id === `model ${low}` || r.name.toLowerCase() === low)
+  if (model) { limit({ ...model, kind: 'model' }, 'tokens'); return true }
+  if (owner) {
+    const machine = b.machines.find((r) => r.id === 'machine ' + owner)
+    if (machine) { limit({ ...machine, kind: 'machine' }, 'tokens'); return true }
+  }
+  return openLimit('all', 'tokens')
+}
+const said = (n) => {
+  if (!n.text.startsWith(' ')) return n.text
+  const r = scopeOf(n.of)
+  return (r?.name || n.of.replace(/^\w+ /, '')) + n.text
+}
+const tight = (all) => all.length > 0 && h('ul.panel.tight', { 'aria-label': 'Limits needing attention' }, all.map((n) => {
+  const text = said(n)
+  return h('li.' + n.state, { 'data-key': n.of + n.limit }, icon('limit'), h('span', text), h('button.link', { type: 'button', 'aria-label': 'Change this limit: ' + text, onclick: () => openLimit(n.of, n.limit) }, 'Change'))
+}))
 
 // The board --------------------------------------------------------------------------------------------------------------
 
@@ -59,7 +96,7 @@ export function limits() {
   const left = Math.max(0, new Date(b.ends) - Date.now()), hours = Math.floor(left / 36e5), wait = hours ? `${plural(hours, 'hour')}` : plural(Math.max(1, Math.round(left / 6e4)), 'minute')
   const group = (name, note, rows, more) => rows.length || more ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note), more)), rows) : null
   const others = () => cloudChat().filter((id) => !b.models.some((m) => m.id === 'model ' + id.toLowerCase()))
-  return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Click any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`))),
+  return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Select any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`)), state.clouds.length > 0 && h('.buttons', h('button', { type: 'button', onclick: prices, title: 'What cloud models cost' }, 'Set prices'))),
     tight(b.near),
     h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', { style: { '--n': inUse().length } }, inUse().map((k) => gauge(all, k)))),
     h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
@@ -119,13 +156,15 @@ function dial(kind, own, use, rest, hits, one) {
   const holding = () => now === undefined ? rest : now === -1 ? undefined : now
   const err = h('p.err', { role: 'alert', id: kind + '-err' }), already = h('p.small.failing', { role: 'status' })
   const range = h('input', { type: 'range', min: 0, max: end, step: 1, 'aria-label': what.title + ', slider', id: kind + '-slide' })
-  const field = h('input', { id: kind, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': kind + '-err', placeholder: rest === undefined ? 'No limit' : `Every tool: ${shown(kind, rest)}` })
+  const field = h('input', { id: kind, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': kind + '-err ' + kind + '-hint', placeholder: rest === undefined ? 'No limit' : `Every tool: ${shown(kind, rest)}` })
+  const current = h('span.dial-current'), startOpen = now !== undefined
   const used = use && what.used(use), [best, bestSays] = use ? what.best(use) : [0]
   const mark = (cls, n) => n > 0 && h('i.' + cls, { style: { '--p': place(stops, n) } })
   const track = h('.track', mark('best', best), mark('today', used), range)
   const same = h('button.link', { type: 'button', onclick: () => { now = undefined; draw() } }, `Use every tool’s ${rest === undefined ? '' : shown(kind, rest)}`)
   function draw(typing) {
     const n = holding()
+    current.textContent = n === undefined ? (now === -1 ? 'No limit' : rest === undefined ? 'No limit' : `Every tool: ${shown(kind, rest)}`) : what.say(n)
     range.value = n === undefined ? end : Math.round(place(stops, n) * end)
     range.setAttribute('aria-valuetext', n === undefined ? 'No limit' : what.say(n))
     track.style.setProperty('--at', n === undefined ? 1 : Math.min(1, place(stops, n)))
@@ -153,9 +192,10 @@ function dial(kind, own, use, rest, hits, one) {
   field.onchange = () => { if (read()) draw() }
   draw()
   return { kind, field, read, value: () => now,
-    el: h('.dial', h('.over', h('label', { for: kind }, what.title), h('small', what.hint), field), track,
-      h('.ticks', { 'aria-hidden': 'true' }, what.ticks.map((n) => h('span', { style: { '--p': place(stops, n) } }, shown(kind, n))), h('span', 'No limit')),
-      h('.marks', used !== undefined && h('span', used > 0 && h('i.today'), h('b', much(kind, used)), ' ' + what.now), best > 0 && h('span', h('i.best'), h('b', much(kind, best)), ' ' + bestSays), same), already, err) }
+    el: h('details.dial', { 'data-key': 'dial-' + kind, open: startOpen }, h('summary', h('span.dial-name', what.title), current),
+      h('.dial-body', h('.over', h('label', { for: kind }, what.title), h('small', { id: kind + '-hint' }, what.hint), field), track,
+        h('.ticks', { 'aria-hidden': 'true' }, what.ticks.map((n) => h('span', { style: { '--p': place(stops, n) } }, shown(kind, n))), h('span', 'No limit')),
+        h('.marks', used !== undefined && h('span', used > 0 && h('i.today'), h('b', much(kind, used)), ' ' + what.now), best > 0 && h('span', h('i.best'), h('b', much(kind, best)), ' ' + bestSays), same), already, err)) }
 }
 
 const about = {
@@ -171,6 +211,7 @@ export function limit(r, focus) {
   const err = h('p.err', { role: 'alert' }), name = isKey && h('input', { id: 'called', value: r.name, autocomplete: 'off', maxlength: 60 })
   const only = isKey ? someModels(r.models || []) : null, until = isKey ? ending(r.until) : null
   const old = Object.fromEntries(['tokens', 'cloud', 'money', 'month', 'atOnce', 'perMinute', 'models', 'until'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))
+  const inForce = told(r)
   const back = () => isKey ? api('PUT', '/keys/' + r.id, { name: r.name, ...old }) : api('PUT', '/limits', { id: r.id, name: r.name, ...old })
   const send = async (wish) => {
     try { await (isKey ? api('PUT', '/keys/' + r.id, { name: name.value, ...wish }) : api('PUT', '/limits', { id: r.id, name: r.name, ...wish })); dialog.close(); await page.load(); page.render(); toast('Saved', back) } catch (x) { err.textContent = x.message }
@@ -182,9 +223,9 @@ export function limit(r, focus) {
       only?.add()
       send({ ...Object.fromEntries(dials.map((d) => [d.kind, d.value()])), ...(isKey ? { models: only.value(), until: until.value() } : {}) })
     },
-    body: [r.unpriced && h('p.block.busy', 'It has no price yet. With a limit in dollars it isn’t used until you set one, under Set prices on this page.'), dials.map((d) => d.el), only?.el, until?.el, name && h('.block', h('label', 'Name', name))],
-    foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), told(r).length ? h('button.plain.end', { type: 'button', onclick: () => send({}) }, 'Remove all limits') : null] }))
-  if (focus) { $(focus).focus(); $(focus).select(); $(focus).closest('.dial').scrollIntoView({ block: 'nearest' }) }
+    body: [h('p.small.soft.limit-summary', inForce.length ? ['Limits in force: ', h('b', inForce.join(', '))] : 'No limits set yet. Open a limit below to add one.'), r.unpriced && h('p.block.busy', 'It has no price yet. With a limit in dollars it isn’t used until you set one, under Set prices on this page.'), dials.map((d) => d.el), only?.el, until?.el, name && h('.block', h('label', 'Name', name))],
+    foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'), inForce.length ? h('button.plain.end', { type: 'button', onclick: () => sure('Remove all limits?', `Every limit on ${r.name} is removed. Requests will no longer be capped.`, 'Remove all limits', () => send({}), 'Keep them') }, 'Remove all limits') : null] }))
+  if (focus) { const target = dials.find((d) => d.kind === focus); if (target) target.el.open = true; $(focus).focus(); $(focus).select(); $(focus).closest('.dial').scrollIntoView({ block: 'nearest' }) }
 }
 
 const seg = (label, options, now, pick) => h('.seg', { role: 'group', 'aria-label': label }, options.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(v === now), onclick: () => pick(v) }, t)))

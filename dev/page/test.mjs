@@ -49,7 +49,7 @@ const pages = { Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requ
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
-  ['#/', 'button:has-text("Switch a model")', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/try', 'button:has-text("Add a model")', 'picking a model to try'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
+  ['#/', '#jump', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/try', 'button:has-text("Add a model")', 'picking a model to try'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
 let mouseDone; const mouse = new Promise((r) => { mouseDone = r })
 await Promise.all([...['light', 'dark'].map(async (scheme) => {
@@ -76,11 +76,21 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     const small = await page.evaluate(() => [...document.querySelectorAll('main button, nav a, main select, main input')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 24 }).map((e) => e.textContent || e.id))
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
   }
+  await page.goto(base + '/#/usage'); await page.waitForSelector('.figures'); await page.waitForTimeout(400)
+  const phoneUsage = await page.evaluate(() => ({ bars: document.querySelectorAll('.plot .stretch').length, tables: [...document.querySelectorAll('.usage-table')].filter((t) => t.offsetParent).map((t) => { const s = t.closest('.scroll'); return s ? s.scrollWidth - s.clientWidth : 0 }) }))
+  say(phoneUsage.bars > 0 && phoneUsage.bars <= 13 && phoneUsage.tables.every((n) => n <= 1), 'the usage chart and tables stay readable on a phone', JSON.stringify(phoneUsage))
+  await page.locator('.plot .stretch').nth(5).dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true })
+  say(await page.locator('.plot .tip').isVisible() && await page.locator('.plot .stretch.on').count() === 1, 'tapping a bar shows its figures on a touch screen')
   await page.addStyleTag({ content: 'body{font-family:Verdana,"DejaVu Sans",sans-serif!important}' }) // every system has its own font, and these are wide
   await page.evaluate(() => { document.querySelector('#address code').textContent = 'a-machine-with-a-long-name.mesh.tools.example.com:4141' })
   for (const width of [390, 710, 850, 870, 970, 1090, 1280]) { // the bar at the top, on either side of where it changes
     await page.setViewportSize({ width, height: 800 }); await page.waitForTimeout(150)
-    const tight = await page.evaluate(() => { const line = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth), wraps = document.querySelector('nav').offsetTop > 20, all = line(wraps ? '.brand, .side>button' : '.brand, nav a, .side>button'); return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent) })
+    const tight = await page.evaluate(() => {
+      const side = getComputedStyle(document.getElementById('top')).position === 'fixed'
+      const line = (q) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth), wraps = !side && document.querySelector('nav').offsetTop > 20, all = line(side || wraps ? '.brand, .side>button' : '.brand, nav a, .side>button')
+      if (side) return all.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.textContent)
+      return [...all.filter((e) => e.scrollWidth > e.clientWidth + 1), ...all.filter((e, i) => i && e.getBoundingClientRect().left < all[i - 1].getBoundingClientRect().right - 1)].map((e) => e.id || e.textContent)
+    })
     say(!tight.length, `the bar at the top has room at ${width} pixels`, tight.join(', '))
   }
 })(), (async () => { // many models on one server's disk
@@ -120,6 +130,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.mouse.move(from.x + 14, from.y + 14); await page.mouse.down(); await page.mouse.move(from.x + 80, from.y); await page.mouse.move(to.x + 200, to.y + 20, { steps: 5 })
   say(await page.locator('.model.hit', { hasText: 'Qwen4-35B' }).count() === 1, 'a line that is pulled shows where it would go'); await page.mouse.up()
   say(await says('claude-*', 'Qwen4-35B-A3B-4bit') && !await page.locator('svg.pull').count(), 'and lands there', await row('claude-*').innerText() + ' | ' + await page.locator('#toast').innerText()); await undo(); await says('claude-*', 'DeepSeek')
+  await row('claude-*').locator('.plug').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('dialog.menu'); say(/Switch claude-\* to/.test(await page.locator('dialog').innerText()), 'the drag handle works from the keyboard too'); await page.keyboard.press('Escape')
   await page.keyboard.press('ControlOrMeta+k'); await page.keyboard.type('claude mistr'); await page.keyboard.press('Enter'); say(await says('claude-*', 'Mistral'), 'it can be typed: a name and a model'); await undo(); await says('claude-*', 'DeepSeek')
   await row('claude-*').locator('.swap').click(); await page.keyboard.type('deepsek'); say((await page.locator('.option b').first().innerText()) === 'DeepSeek-V4.1-Flash', 'a slip of the keys still finds it')
   await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('nonsense'); await page.keyboard.press('Enter')
@@ -168,6 +179,8 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     }
     return out.join(', ')
   }); say(!kept, 'rows that come and go leave the focus where it is', kept)
+  const rounded = await page.evaluate(async () => { const { count } = await import('/ui.js'); return [count(999999999), count(999999)] })
+  say(rounded.join() === '1B,1M', 'large counts round up to the next unit', rounded.join())
   // What is wrong is said beside it, and the buttons stay where they are.
   await page.getByRole('button', { name: 'Add a name' }).click(); await page.locator('#name').pressSequentially('my co'); say(await page.locator('#name').inputValue() === 'my-co', 'a space in a name becomes a hyphen'); await page.locator('#name').fill('coding')
   const save = page.getByRole('button', { name: 'Save' }), at = await save.boundingBox(); await save.click(); const now = await save.boundingBox()
@@ -198,6 +211,32 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.goto(base + '/#/usage'); await page.waitForSelector('.figures'); await page.getByRole('button', { name: 'Month' }).click(); await page.waitForFunction(() => /\d+ failed/.test(document.querySelector('.figures')?.innerText)); await page.waitForTimeout(500); await page.locator('.figures a').click()
   await page.waitForSelector('.blocks .failing'); const n = await page.locator('.blocks tbody tr').count(), red = await page.locator('.blocks .failing').count()
   say(n > 5 && n === red, 'every failure of the month can be found, with its reason', `${n} rows, ${red} reasons`)
+  // Requests can be searched, with a way back from an empty result.
+  await page.goto(base + '/#/requests?hours=720'); await page.waitForSelector('.blocks')
+  const sample = (await (await page.request.get(base + '/api/requests?hours=720&limit=1')).json()).requests?.[0]
+  const term = (sample?.client || sample?.asked || '').trim()
+  if (term) {
+    await Promise.all([page.waitForResponse((r) => /\/api\/requests\?.*search=/.test(r.url())), page.locator('#search').fill(term)])
+    await page.waitForFunction((t) => { const rows = [...document.querySelectorAll('.blocks tbody tr')]; return rows.length > 0 && rows.every((r) => r.innerText.includes(t)) }, term)
+    say(true, 'requests can be searched by what was asked or by which tool asked')
+  }
+  await page.locator('#search').fill('zzzz-no-such-request'); await page.waitForSelector('.nothing')
+  say(/No request/.test(await page.locator('.nothing').innerText()) && await page.getByRole('button', { name: 'Clear filters' }).isVisible(), 'a search with no results says so and offers a way back')
+  await page.getByRole('button', { name: 'Clear filters' }).click(); await page.waitForFunction(() => !location.hash.includes('search='))
+  // Auto routing uses a searchable choice, reports what changed, and can be taken back by keyboard.
+  await page.goto(base + '/#/'); await page.waitForSelector('.name.auto')
+  const autoNow = async () => (await (await page.request.get(base + '/api/fleet')).json()).auto.find((a) => a.kind === 'code')
+  const beforeAuto = (await autoNow())?.target || ''
+  await page.locator('.name.auto').click(); await page.waitForSelector('dialog[open]')
+  say(await page.locator('dialog select').count() === 0 && await page.getByRole('button', { name: 'Choose a model for Code' }).isVisible(), 'auto routing picks each kind from a searchable choice')
+  await page.getByRole('button', { name: 'Choose a model for Code' }).click(); await page.waitForSelector('dialog.sheet [data-key="auto-picker code"] .options')
+  say(await page.locator('dialog.sheet .picks .pick').count() === 5, 'the auto panel stays open while its model picker is open')
+  const options = await page.locator('dialog.sheet [data-key="auto-picker code"] .option b').allInnerTexts(), pick = options.find((x) => x !== beforeAuto && x !== 'Pick for me' && !/^Cloud/.test(x)) || options.find((x) => x !== 'Pick for me')
+  await page.locator('dialog.sheet [data-key="auto-picker code"] .option', { hasText: pick }).first().click()
+  await page.waitForFunction(() => /Code now goes to/.test(document.querySelector('#toast').innerText))
+  const chosen = (await autoNow())?.target; say(chosen === pick, 'choosing a model for auto saves and says so', `${chosen} vs ${pick}`)
+  await page.keyboard.press('ControlOrMeta+z'); await page.waitForFunction(() => /Undone/.test(document.querySelector('#toast').innerText))
+  say(((await autoNow())?.target || '') === beforeAuto, 'and Ctrl/Cmd+Z takes the choice back', String((await autoNow())?.target))
   say(!page.errors.length, 'no errors by mouse', page.errors.join('\n    '))
 })().catch((e) => say(false, 'by mouse', e.message.split('\n')[0])).finally(mouseDone), (async () => { // the gateway comes back with other pages
   const page = await open(1280, 'light'); let hellos = 0, loads = 0
@@ -233,6 +272,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(true, 'keyboard: removed it')
   const opens = async (name) => { await page.getByRole('button', { name, exact: true }).first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]') }
   const saves = async () => { await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }) }
+  const dial = async (id) => { const field = page.locator('dialog #' + id); if (!(await field.isVisible())) { await page.locator(`dialog details.dial:has(#${id}) > summary`).click(); await field.waitFor({ state: 'visible' }) } return field }
   const board = (name) => page.locator('.board tr', { hasText: name }).first().innerText()
   await page.goto(base + '/#/tools'); await page.waitForSelector('.key-row'); await opens('Connect a tool')
   await page.locator('#keyname').focus(); await page.keyboard.type('keyboard test'); await press('Enter') // Enter in a field is enough
@@ -243,11 +283,12 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })) // as on a plain http address
   await to(/^Copy$/); await press('Enter'); await page.waitForFunction(() => /Copied/.test(document.querySelector('#toast').innerText)); say(await focused() === 'Copy', 'keyboard: copying keeps your place, also where the browser has no clipboard', await focused())
   await press('Escape'); await page.waitForSelector('dialog', { state: 'hidden' }); await opens('Limits for keyboard test')
-  await page.locator('#tokens').focus(); await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('#tokens-err')?.textContent)
+  say(await page.locator('dialog details.dial:not([open])').count() > 0, 'untouched limits stay folded away in the panel')
+  await dial('tokens'); await page.locator('#tokens').focus(); await page.keyboard.type('lots'); await to(/^Save/); await press('Enter'); await page.waitForFunction(() => document.querySelector('#tokens-err')?.textContent)
   say(/Write a number, such as 500K or 2M/.test(await page.locator('#tokens-err').innerText()) && await focused() === 'tokens', 'a limit that is no number is explained, and you are taken to it', await focused())
-  await page.locator('#tokens').fill('1.5M'); await page.locator('#cloud').fill('0')
+  await page.locator('#tokens').fill('1.5M'); await (await dial('cloud')).fill('0')
   say(await page.locator('#cloud-slide').getAttribute('aria-valuetext') === 'never a cloud', 'the slider follows the number')
-  await page.locator('#atOnce-slide').focus(); await press('Home'); await press('ArrowRight')
+  await dial('atOnce'); await page.locator('#atOnce-slide').focus(); await press('Home'); await press('ArrowRight')
   say(await page.locator('#atOnce').inputValue() === '2', 'the slider works by keyboard, and the number follows', await page.locator('#atOnce').inputValue())
   await to(/^Only these/); await press('Enter'); await to(/^fast$/); await press('Enter')
   say(await page.evaluate(() => document.activeElement.getAttribute('aria-pressed')) === 'true', 'picking a model keeps your place', await focused()); await saves()
@@ -258,19 +299,22 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')
   // Limits on everything else, from the board.
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board')
-  await opens('Limits for Every tool'); await page.locator('#perMinute').fill('1'); await saves()
+  await opens('Limits for Every tool'); await (await dial('perMinute')).fill('1'); await saves()
   await page.waitForFunction(() => /keyboard test[^]*of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'a limit for every tool shows on each one without its own')
   const first = await ask('fast'), second = await ask('fast'), told = await second.text()
   say(first.ok && second.status === 429 && /1 request a minute/.test(told), 'and holds from the next request', `${first.status}, ${second.status} ${told}`); await first.text()
-  await opens('Limits for keyboard test'); await page.locator('#perMinute').fill('no limit'); await saves()
+  await opens('Limits for keyboard test'); await (await dial('perMinute')).fill('no limit'); await saves()
   const third = await ask('fast'); say(third.ok, 'a tool can be let off it', String(third.status)); await third.text()
-  await opens('Limits for Every tool'); await page.locator('#perMinute').fill(''); await saves()
+  await opens('Limits for Every tool'); await (await dial('perMinute')).fill(''); await saves()
   await page.locator('.board tr', { hasText: 'studio' }).first().locator('.cell').first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
   say(await focused() === 'tokens', 'a figure opens its own limit', await focused()); await page.keyboard.type('1'); say(/used already, so this stops it until midnight/.test(await page.locator('dialog').innerText()), 'a limit that would stop it now says so before it is saved'); await saves()
   await page.waitForFunction(() => /of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); say(true, 'keyboard: gave a machine a limit')
   const spent = await ask('fast'), words = await spent.text(); say(spent.status === 429 && /studio/.test(words), 'a machine that has used its day is not asked', `${spent.status} ${words}`)
   await page.goto(base + '/#/'); await page.waitForFunction(() => /Used up/.test(document.querySelector('.yard')?.innerText) && /fast is stopped by a limit/.test(document.querySelector('.titled')?.innerText)); say(true, 'and Models says why, for the model and for the name')
-  await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
+  await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Limits for studio'); await to(/^Remove all limits/); await press('Enter'); await page.waitForSelector('dialog.ask')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Keep them')
+  say(/Remove all limits\?/.test(await page.locator('dialog').innerText()) && /Keep them/.test(await page.locator('dialog').innerText()), 'removing every limit asks first')
+  await to(/^Remove all limits$/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
   await page.waitForFunction(() => !/of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); const again = await ask('fast'); say(again.ok, 'keyboard: took it off again', String(again.status)); await again.text()
   // Prices, and a limit in dollars that keeps to them.
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board'); await opens('Set prices')
@@ -278,21 +322,25 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await to(/^Show 1\d models/); await press('Enter'); await page.getByLabel('gpt-6-luna, Read').focus(); await page.keyboard.type('a lot'); await press('Enter')
   await page.waitForFunction(() => /gpt-6-luna: write what/.test(document.querySelector('dialog .err')?.textContent)); say(/gpt-6-luna, Read/.test(await focused()), 'a price that is no number is explained, and you are taken to it', await focused())
   await page.getByLabel('gpt-6-luna, Read').fill('$50'); await page.getByLabel('gpt-6-luna, Written').fill('100'); await saves()
-  await opens('Limits for keyboard test'); await page.locator('#cloud').fill(''); await page.locator('#money').fill('0.5'); await to(/^Any$/); await press('Enter'); await saves()
+  await opens('Limits for keyboard test'); await (await dial('cloud')).fill(''); await (await dial('money')).fill('0.5'); await to(/^Any$/); await press('Enter'); await saves()
   const dear = await ask('gpt-6-luna'), why = await dear.text(); say(dear.status === 429 && /could cost \$0\.8\d\. This key has \$0\.50 of its \$0\.50 left for today/.test(why), 'a request that could cost more than is left is not sent', `${dear.status} ${why}`)
   const blind = await ask('gpt-5.4-mini'), says = await blind.text(); say(blind.status === 403 && /gpt-5\.4-mini has no price/.test(says), 'nor one whose price nobody knows', `${blind.status} ${says}`)
   const paid = await ask('grok-4.7'); say(paid.ok, 'and one that fits is', String(paid.status)); await paid.text()
   await page.waitForFunction(() => /\$0\.00006\s*of \$0\.50/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'the board shows what it cost')
   // One cloud model can be held to dollars of its own, also one that nobody has used yet.
-  await opens('Another cloud model'); await page.keyboard.type('gpt-6.1'); await press('Enter'); await page.waitForSelector('dialog.sheet #month'); say(!await page.locator('dialog #cloud').count(), 'a cloud model takes limits in dollars, and none for all clouds'); await check(page, 'the limits of a cloud model')
+  await opens('Another cloud model'); await page.keyboard.type('gpt-6.1'); await press('Enter'); await page.waitForSelector('dialog.sheet'); await dial('month'); say(!await page.locator('dialog #cloud').count(), 'a cloud model takes limits in dollars, and none for all clouds'); await check(page, 'the limits of a cloud model')
   await page.locator('#month').fill('0.01'); await saves(); const sol = await ask('gpt-6.1-sol'), solSays = await sol.text(); say(sol.status === 429 && /gpt-6\.1-sol has \$0\.01 of its \$0\.01 left for this month/.test(solSays), 'keyboard: a cloud model that would cost more than its limit isn’t asked', `${sol.status} ${solSays}`)
   await page.waitForFunction(() => /At a cloud[\s\S]*\$0\s*of \$0\.01/.test([...document.querySelectorAll('.board tr')].find((r) => /^gpt-6\.1-sol/.test(r.innerText))?.innerText)); say(true, 'and it is on the board, beside what it has cost')
   const near = page.locator('.tight li', { hasText: 'keyboard test' }); say(/has spent \$0(\.00006)? of its \$0\.50 for today\. A request that could have gone past that was refused\. It starts again at/.test(await near.innerText()), 'a limit that turned a request away is said above the board', await page.locator('.tight').innerText())
   say(/^Limits, \d nearly used up$/.test(await page.locator('nav a.full').getAttribute('aria-label')), 'and in the menu')
   await near.locator('button').focus(); await press('Enter'); say(await page.evaluate(() => document.activeElement.id === 'money' && /^\$?0\.50?$/.test(document.activeElement.value)), 'keyboard: from there to that limit', await page.evaluate(() => document.activeElement.value))
-  await page.locator('#money').fill('50'); await saves(); await page.waitForFunction(() => !/keyboard test/.test(document.querySelector('.tight')?.innerText)); say(true, 'a higher limit takes it away again')
+  await (await dial('money')).fill('50'); await saves(); await page.waitForFunction(() => !/keyboard test/.test(document.querySelector('.tight')?.innerText)); say(true, 'a higher limit takes it away again')
   await page.goto(base + '/#/usage'); await page.waitForSelector('.figures.four'); say(/Spent at clouds\s+\$\d/.test(await page.locator('.figures').innerText()), 'Usage says what was spent', await page.locator('.figures').innerText())
   await page.getByRole('button', { name: 'Dollars', exact: true }).focus(); await press('Enter'); await page.waitForFunction(() => /^Dollars over time/.test(document.querySelector('[aria-label="Over time"]').innerText)); say(/\$/.test(await page.locator('.plot .grid').first().innerText()), 'keyboard: and when, in dollars')
+  await page.locator('.plot').focus(); await page.waitForFunction(() => { const t = document.querySelector('.plot .tip'); return t && !t.hidden })
+  const tipA = await page.locator('.plot .tip').innerText(); await press('ArrowRight'); const tipB = await page.locator('.plot .tip').innerText()
+  say(tipA !== tipB && await page.locator('.plot .stretch.on').count() === 1 && /request/.test(await page.locator('.chart [aria-live="polite"]').innerText()), 'the chart can be inspected by keyboard, and says what its bars hold')
+  await press('Escape'); say(await page.locator('.plot .tip').isHidden(), 'Escape closes the chart tooltip')
   const alone = await open(1280, 'light'); await alone.route('**/api/fleet', async (r) => { const res = await r.fetch(), f = await res.json(); for (const m of f.machines) m.servers = m.servers.filter((s) => s.cloud); await r.fulfill({ response: res, json: f }) })
   await alone.goto(base + '/#/try'); await alone.waitForSelector('.try'); await alone.waitForTimeout(500); say(!await alone.locator('.answer').count() && /Only cloud models can answer/.test(await alone.locator('.try').innerText()), 'a cloud is never picked for you', await alone.locator('.try').innerText()); await alone.close()
   // A machine that is removed is gone, and stays gone, with its agent still running.
@@ -325,6 +373,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('#prompt').focus(); await press('ControlOrMeta+Enter'); await page.waitForTimeout(700); await to(/^Stop/); await press('Enter'); await page.waitForFunction(() => /Ask 3 models/.test(document.querySelector('.asker').innerText))
   say(/Stopped/.test(await page.locator('.answers').innerText()) && asked.length < 6, 'keyboard: stopped, and what still waited was never asked', `${asked.length} asked`)
   await page.goto(base + '/#/usage'); await page.goto(base + '/#/try'); say(await page.locator('#prompt').inputValue() === 'Reverse a string' && await cards.count() === 3, 'the question and the answers are still there after a look at another page')
+  await page.reload(); await page.waitForSelector('.answer'); say(await page.locator('#prompt').inputValue() === 'Reverse a string' && await cards.count() === 3, 'and survive a refresh of the page')
   await page.locator('[aria-label^="Take Gemma"]').click(); await page.getByRole('button', { name: 'Add a model' }).click(); await page.keyboard.type('grok 4.7'); await press('Enter'); await page.waitForFunction(() => /Costs at most \$\d/.test(document.querySelector('.asker').innerText)); say(true, 'what a cloud may cost is said before it is asked')
   await page.getByRole('button', { name: 'Ask 3 models' }).click(); await page.waitForFunction(() => /Hello from a pretend cloud/.test(document.querySelector('.answers').innerText) && /Cost\s+\$0\.0/.test(document.querySelector('.answers').innerText), null, { timeout: 15000 }).catch(() => {})
   say(/a cloud[\s\S]*Cost\s+\$0\.0/.test(await page.locator('.answers').innerText()), 'and what it did cost afterwards', await page.locator('.answers').innerText())
@@ -402,7 +451,90 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await opens('Remove heron'); await to(/^Remove it/); await press('Enter'); await page.waitForSelector('.clouds', { state: 'detached' }); say((await fly()).status === 404, 'keyboard: removed it, and its models are gone'); heron.closeAllConnections(); heron.close()
   }
   say(!page.errors.length, 'no errors by keyboard', page.errors.join('\n    '))
-})().catch((e) => say(false, 'keyboard', e.message.split('\n')[0]))])
+})().catch((e) => say(false, 'keyboard', e.message.split('\n')[0])), (async () => { // failures, used-up picks, and worst-case names
+  { // a gateway that can't be reached at first says so, and can be tried again
+    const page = await open(1280, 'light'); let down = true
+    await page.route('**/api/fleet', (r) => down ? r.abort() : r.continue())
+    await page.goto(base + '/'); await page.waitForSelector('.panel.failure')
+    const said = await page.locator('.panel.failure').innerText()
+    say(/Couldn’t reach the gateway/.test(said) && await page.getByRole('button', { name: 'Try again' }).isVisible(), 'a gateway that can’t be reached says so and offers a retry', said)
+    down = false; await page.getByRole('button', { name: 'Try again' }).click(); await page.waitForSelector('main .home h1')
+    say((await page.locator('main h1').innerText()) === 'Models', 'and a retry recovers')
+    await page.context().close()
+  }
+  { // a used-up name and model lead straight to the limit that stops them, and Try says so before asking
+    const page = await open(1280, 'light')
+    await page.route('**/api/fleet', async (route) => {
+      try {
+        const res = await route.fetch(), f = await res.json()
+        for (const m of f.machines) for (const s of m.servers) if (!s.cloud) for (const x of s.models) x.spent = `${m.name} has used its tokens for today.`
+        if (f.aliases[0]) { f.aliases[0].state = 'spent'; f.aliases[0].choice = -1; f.aliases[0].model = ''; f.aliases[0].why = 'DeepSeek-V4.1-Flash on spark-01 has used its tokens for today.' }
+        await route.fulfill({ response: res, json: f })
+      } catch { /* the page closed as it was fetched */ }
+    })
+    await page.route('**/api/limits', async (route) => {
+      try {
+        const res = await route.fetch(), b = await res.json()
+        b.near = [{ of: 'model deepseek-v4.1-flash', limit: 'tokens', state: 'full', text: 'DeepSeek-V4.1-Flash has used all of its 25,000,000 tokens for today.' }]
+        await route.fulfill({ response: res, json: b })
+      } catch { /* the page closed as it was fetched */ }
+    })
+    await page.goto(base + '/#/tools'); await page.waitForSelector('main h1')
+    const strip = await page.locator('#status').innerText()
+    say(/1 name stopped by a limit/.test(strip) && /1 limit need attention/.test(strip), 'the compact status strip says what needs attention on other pages', strip)
+    await page.goto(base + '/#/'); await page.waitForSelector('main .home h1')
+    await page.locator('.fix-limit').first().click(); await page.waitForSelector('dialog[open]')
+    say(await page.locator('#tokens').count() === 1 && /Tokens a day/.test(await page.locator('dialog').innerText()), 'a used-up name opens the exact limit that stops it')
+    await page.keyboard.press('Escape')
+    await page.goto(base + '/#/try'); await page.waitForSelector('.used-up')
+    say(/used up today/.test(await page.locator('.used-up').innerText()) && await page.getByRole('button', { name: 'All used up' }).isDisabled(), 'Try says a pick is used up before asking, and does not ask it')
+    say(/Change limit/.test(await page.locator('.answer').first().innerText()), 'and its answer card offers the same way to fix it')
+    await page.context().close()
+  }
+  { // long names keep the 390px page intact, and the wiring diagram stays on phones
+    const page = await open(390, 'light'), longTool = 'Aleksandra Wiśniewska-Kowalczyk, Platform Engineering Claude Code', longMachine = 'mac-studio-m3-ultra-development-workstation-alexandria-01'
+    await page.route('**/api/fleet', async (route) => {
+      try {
+        const res = await route.fetch(), f = await res.json()
+        if (f.aliases[0]) { f.aliases[0].tools = [longTool, 'Codex']; f.aliases[0].failed = 1284000 }
+        if (f.machines[0]) f.machines[0].name = longMachine
+        await route.fulfill({ response: res, json: f })
+      } catch { /* the page closed as it was fetched */ }
+    })
+    await page.goto(base + '/#/'); await page.waitForSelector('main .home h1'); await page.waitForTimeout(600)
+    const wide = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, p: document.querySelector('.name footer p')?.getBoundingClientRect().width || 0, lines: document.querySelectorAll('svg.lines g').length, cols: getComputedStyle(document.querySelector('.map')).gridTemplateColumns.split(' ').length }))
+    say(wide.doc <= 0 && wide.p > 100, 'a long tool name fits a phone without crushing the description', JSON.stringify(wide))
+    say(wide.lines > 0 && wide.cols === 2, 'the wiring diagram stays on a phone as a rail', JSON.stringify(wide))
+    await page.goto(base + '/#/machines'); await page.waitForSelector('.cards .card')
+    const mach = await page.evaluate(() => { const card = document.querySelector('.cards .card'), st = card.querySelector('.state'); return { doc: document.documentElement.scrollWidth - innerWidth, state: Math.round(st.getBoundingClientRect().width), over: st.scrollWidth > st.clientWidth + 1 } })
+    say(mach.doc <= 0 && !mach.over && mach.state >= 50, 'and a long machine name keeps its status whole', JSON.stringify(mach))
+    await page.context().close()
+  }
+  { // empty pages keep a next step
+    const page = await open(1280, 'light')
+    await page.route('**/api/usage**', async (route) => { try { const res = await route.fetch(), u = await res.json(); await route.fulfill({ response: res, json: { ...u, requests: 0, failed: 0, clients: [], models: [], runs: [], agents: [], tasks: [], series: [] } }) } catch { /* the page closed as it was fetched */ } })
+    await page.goto(base + '/#/usage'); await page.waitForSelector('.empty-state')
+    const empty = await page.locator('.empty-state').innerText(); say(/No requests/.test(empty) && /Try models/.test(empty) && /Machines/.test(empty), 'an empty Usage page offers what to do next', empty)
+    await page.route('**/api/fleet', async (route) => { try { const res = await route.fetch(), f = await res.json(); f.machines = []; await route.fulfill({ response: res, json: f }) } catch { /* the page closed as it was fetched */ } })
+    await page.goto(base + '/#/try'); await page.evaluate(() => sessionStorage.clear()); await page.reload(); await page.waitForSelector('.try .nothing')
+    const none = await page.locator('.try .nothing').innerText(); say(/No chat model is running/.test(none) && /Machines/.test(none), 'an empty Try page offers what to do next', none)
+    await page.context().close()
+  }
+  { // explicit appearance override persists independently of the system scheme
+    const page = await open(1280, 'light')
+    await page.goto(base + '/'); await page.waitForSelector('main h1')
+    await page.locator('#theme').click()
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && getComputedStyle(document.body).backgroundColor === 'rgb(9, 12, 16)')
+    const dark = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.body).backgroundColor, label: document.querySelector('#theme').getAttribute('aria-label') }))
+    say(dark.theme === 'dark' && dark.bg === 'rgb(9, 12, 16)' && /Switch to Auto/.test(dark.label), 'the appearance button switches to dark and labels the next state', JSON.stringify(dark))
+    await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && getComputedStyle(document.body).backgroundColor === 'rgb(9, 12, 16)')
+    say(true, 'the chosen appearance survives a reload under a light system scheme')
+    await page.locator('#theme').click()
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-theme') && getComputedStyle(document.body).backgroundColor === 'rgb(236, 238, 240)')
+    say(true, 'the appearance button can return to following the system')
+    await page.context().close()
+  }
+})().catch((e) => say(false, 'failures and worst cases', e.message.split('\n')[0]))])
 await browser.close()
 console.log(bad ? `${bad} failed` : 'all good')
 process.exit(bad ? 1 : 0)

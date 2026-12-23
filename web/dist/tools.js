@@ -77,7 +77,7 @@ export function tools() {
 function tool(k) {
   const u = k.use, most = k.tokens > 0 ? k.tokens : k.tokens === -1 ? 0 : state.board.each.tokens || 0, all = told(k)
   return h('.row.key-row', { 'data-key': 'key ' + k.id }, h('div', h('h2', k.name), h('p.small.soft', `Ends in ${k.hint}. `, k.used ? `Last used ${ago(k.used)}` : 'Never used')),
-    h('.keyed', h('p', u.requests || u.now ? [h('b', count(u.tokens)), most ? ` of ${count(most)}` : '', ` uncached tokens today, in ${plural(u.requests, 'request')}`] : h('span.soft', 'Not used today')), most > 0 && meter(u.tokens, most),
-      h('p.small' + (over(k) ? '.failing' : '.soft'), all.length ? capital(all.join(', ')) : 'No limits', u.refused ? `. Turned away ${plural(u.refused, 'time')} today` : '')),
+    h('.keyed', h('p', u.requests || u.now ? [h('b', count(u.tokens)), most ? ` of ${count(most)}` : '', ` tokens today, not from a cache, in ${plural(u.requests, 'request')}`] : h('span.soft', 'Not used today')), most > 0 && meter(u.tokens, most),
+      h('p.small' + (over(k) ? '.failing' : '.soft'), all.length ? capital(all.join(', ')) : 'No limits', u.refused ? `. Turned away ${plural(u.refused, 'time')} today.` : '', u.refused > 0 && [' ', h('button.link', { type: 'button', onclick: () => limit(k, 'tokens') }, 'Change limit')])),
     h('.acts', h('button', { 'aria-label': 'Limits for ' + k.name, onclick: () => limit(k) }, 'Limits'), h('button.plain.danger', { 'aria-label': 'Remove ' + k.name, onclick: () => drop(k) }, 'Remove')))
 }

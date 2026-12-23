@@ -173,6 +173,7 @@ func (g *Gateway) conversations(w http.ResponseWriter, r *http.Request) {
 	}
 	seen, aliases := newSeen(), g.store.Aliases()
 	found, failed := []*Talk{}, 0
+	needle := strings.ToLower(strings.TrimSpace(q.Get("search")))
 	for _, t := range by {
 		t.Names, t.Models = most(t.names), most(t.models)
 		names := make([]string, len(t.Names))
@@ -182,6 +183,9 @@ func (g *Gateway) conversations(w http.ResponseWriter, r *http.Request) {
 		seen.add(names, t.Client, t.Models)
 		is := func(k string, all ...string) bool { return q.Get(k) == "" || slices.Contains(all, q.Get(k)) }
 		if !is("name", names...) || !is("tool", t.Client) || !is("model", t.Models...) || q.Get("trial") != "" && !slices.ContainsFunc(t.Trials, func(name string) bool { return shownAs(aliases, name) == q.Get("trial") }) {
+			continue
+		}
+		if !searchMatch(needle, append(names, t.Client, t.Run, t.Task)...) && !slices.ContainsFunc(t.Models, func(v string) bool { return searchMatch(needle, v) }) {
 			continue
 		}
 		if t.Failed > 0 {

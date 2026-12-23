@@ -7,6 +7,7 @@ const bell = () => {
   const bad = at?.last?.error
   $('bell').classList.toggle('bad', !!bad)
   $('bell').setAttribute('aria-label', bad ? 'Alerts. The last one didn’t arrive.' : at?.url ? 'Alerts, on' : 'Alerts, off')
+  $('bell').title = bad ? 'The last alert didn’t arrive' : at?.url ? 'Alerts are on' : 'Alerts are off'
 }
 export const readAlerts = async () => { at = await api('GET', '/tell'); bell() }
 

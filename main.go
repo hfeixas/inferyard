@@ -117,6 +117,20 @@ func main() {
 	}
 }
 
+func envOr(name, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(name string, fallback int) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n > 0 {
+		return n
+	}
+	return fallback
+}
+
 func dataDir(kind string) string {
 	if d := os.Getenv("INFERYARD_DATA"); d != "" {
 		return filepath.Join(d, kind)
@@ -128,7 +142,12 @@ func dataDir(kind string) string {
 	return filepath.Join(base, ".inferyard", kind)
 }
 
-type gatewayFlags struct{ listen, dir, cert, key string }
+type gatewayFlags struct {
+	listen, dir, cert, key                          string
+	publicURL, oidcIssuer, oidcClientID, oidcSecret string
+	oidcRole                                        string
+	oidcSessionHours                                int
+}
 
 func parseGateway(args []string) gatewayFlags {
 	var o gatewayFlags
@@ -137,8 +156,41 @@ func parseGateway(args []string) gatewayFlags {
 	f.StringVar(&o.dir, "data", dataDir("gateway"), "where its settings are kept")
 	f.StringVar(&o.cert, "cert", "", "a certificate for https, in PEM; other machines must then use https")
 	f.StringVar(&o.key, "cert-key", "", "the certificate's key, in PEM")
+	f.StringVar(&o.publicURL, "public-url", envOr("INFERYARD_PUBLIC_URL", ""), "the gateway's public https address, for Microsoft sign-in (e.g. https://inferyard.example.com)")
+	f.StringVar(&o.oidcIssuer, "oidc-issuer", envOr("INFERYARD_OIDC_ISSUER", ""), "Microsoft Entra ID issuer URL, e.g. https://login.microsoftonline.com/TENANT/v2.0")
+	f.StringVar(&o.oidcClientID, "oidc-client-id", envOr("INFERYARD_OIDC_CLIENT_ID", ""), "Microsoft Entra app client ID for sign-in")
+	f.StringVar(&o.oidcSecret, "oidc-client-secret-file", envOr("INFERYARD_OIDC_CLIENT_SECRET_FILE", ""), "file holding the Microsoft Entra client secret")
+	f.StringVar(&o.oidcRole, "oidc-role", envOr("INFERYARD_OIDC_ROLE", gateway.DefaultOIDCRole), "the app role a Microsoft account needs to sign in")
+	f.IntVar(&o.oidcSessionHours, "oidc-session-hours", envInt("INFERYARD_OIDC_SESSION_HOURS", int(gateway.DefaultOIDCSession/time.Hour)), "how many hours a Microsoft sign-in lasts")
 	f.Parse(args)
 	return o
+}
+
+func (o gatewayFlags) oidcConfig() (gateway.OIDCConfig, error) {
+	set := 0
+	for _, v := range []string{o.oidcIssuer, o.oidcClientID, o.oidcSecret} {
+		if strings.TrimSpace(v) != "" {
+			set++
+		}
+	}
+	if set == 0 {
+		return gateway.OIDCConfig{}, nil
+	}
+	if set != 3 {
+		return gateway.OIDCConfig{}, errors.New("Microsoft sign-in needs --oidc-issuer, --oidc-client-id and --oidc-client-secret-file together")
+	}
+	if strings.TrimSpace(o.publicURL) == "" {
+		return gateway.OIDCConfig{}, errors.New("Microsoft sign-in needs --public-url, such as https://inferyard.example.com")
+	}
+	secret, err := readKey(o.oidcSecret)
+	if err != nil {
+		return gateway.OIDCConfig{}, fmt.Errorf("Microsoft sign-in: %w", err)
+	}
+	if o.oidcSessionHours < 1 || o.oidcSessionHours > 24*30 {
+		return gateway.OIDCConfig{}, errors.New("--oidc-session-hours must be between 1 and 720")
+	}
+	return gateway.OIDCConfig{Issuer: o.oidcIssuer, ClientID: o.oidcClientID, ClientSecret: secret, PublicURL: o.publicURL,
+		Role: o.oidcRole, SessionFor: time.Duration(o.oidcSessionHours) * time.Hour}, nil
 }
 
 func shown(fresh *gateway.Fresh) string {
@@ -150,14 +202,22 @@ func shown(fresh *gateway.Fresh) string {
 
 // firstStart makes a new gateway's keys, so that installing it shows them here and not only in a log.
 func firstStart(args []string) (string, error) {
-	_, fresh, err := gateway.New(parseGateway(args).dir, version, slog.New(slog.DiscardHandler))
+	o := parseGateway(args)
+	if _, err := o.oidcConfig(); err != nil {
+		return "", err
+	}
+	_, fresh, err := gateway.New(o.dir, version, slog.New(slog.DiscardHandler))
 	return shown(fresh), err
 }
 
 func runGateway(ctx context.Context, args []string, end ending) error {
 	o := parseGateway(args)
+	oidc, err := o.oidcConfig()
+	if err != nil {
+		return err
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	g, fresh, err := gateway.New(o.dir, version, log)
+	g, fresh, err := gateway.NewWithOIDC(o.dir, version, log, oidc)
 	if err != nil {
 		return err
 	}

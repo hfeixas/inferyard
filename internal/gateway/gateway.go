@@ -41,6 +41,7 @@ type Gateway struct {
 	watcher   *watcher
 	catalogue *catalogue
 	accounts  *accounts
+	oidc      *oidcClient
 	log       *slog.Logger
 	version   string
 	// publicList is where public prices are looked up, when it isn't the usual place.
@@ -57,6 +58,11 @@ type Gateway struct {
 
 // New opens the gateway kept in dir. fresh holds a new gateway's keys, to be shown once.
 func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err error) {
+	return NewWithOIDC(dir, version, log, OIDCConfig{})
+}
+
+// NewWithOIDC opens the gateway and, when cfg is set, enables Microsoft Entra ID sign-in through it.
+func NewWithOIDC(dir, version string, log *slog.Logger, oidc OIDCConfig) (g *Gateway, fresh *Fresh, err error) {
 	store, fresh, err := Open(dir)
 	if err != nil {
 		return nil, nil, err
@@ -81,6 +87,11 @@ func New(dir, version string, log *slog.Logger) (g *Gateway, fresh *Fresh, err e
 	g.fleet.recall(dir)
 	if g.accounts, err = openAccounts(dir, g); err != nil {
 		return nil, nil, err
+	}
+	if oidc.Issuer != "" || oidc.ClientID != "" || oidc.ClientSecret != "" || oidc.PublicURL != "" {
+		if g.oidc, err = newOIDC(oidc); err != nil {
+			return nil, nil, err
+		}
 	}
 	return g, fresh, nil
 }
@@ -145,6 +156,10 @@ func (g *Gateway) Handler() http.Handler {
 		mux.HandleFunc(how+" /api/tell", g.admin(g.tell))
 	}
 	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
+	mux.HandleFunc("GET /api/auth", g.authMethods)
+	mux.HandleFunc("GET /api/session", g.sessionInfo)
+	mux.HandleFunc("GET /api/auth/entra/login", g.entraLogin)
+	mux.HandleFunc("GET /api/auth/entra/callback", g.entraCallback)
 	mux.HandleFunc("POST /api/session", g.signIn)
 	mux.HandleFunc("DELETE /api/session", g.signOut)
 	mux.HandleFunc("GET /api/keys", g.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -562,6 +577,14 @@ func shownAs(aliases []Alias, asked string) string {
 	return asked
 }
 
+// searchMatch reports whether any of values contains needle. needle is already lower case and trimmed.
+func searchMatch(needle string, values ...string) bool {
+	if needle == "" {
+		return true
+	}
+	return slices.ContainsFunc(values, func(v string) bool { return strings.Contains(strings.ToLower(v), needle) })
+}
+
 // requests lists single requests: the latest first, or the slowest to begin an answer. Those of one conversation are
 // listed whenever they were.
 func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
@@ -572,6 +595,7 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 	}
 	aliases, seen := g.store.Aliases(), newSeen()
 	found, failed := []Record{}, 0
+	needle := strings.ToLower(strings.TrimSpace(q.Get("search")))
 	is := func(k, v string) bool { return q.Get(k) == "" || q.Get(k) == v }
 	since, until := period(q)
 	if q.Get("conversation") != "" {
@@ -584,6 +608,9 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		name := shownAs(aliases, x.Asked)
 		seen.add([]string{name}, x.Client, []string{x.Model})
 		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) || q.Get("trial") != "" && (x.Trial == "" || name != q.Get("trial")) {
+			return
+		}
+		if !searchMatch(needle, name, x.Asked, x.Model, x.Client, x.Machine, x.Run, x.Task, x.Job, x.Error) {
 			return
 		}
 		if x.failed() {

@@ -1,6 +1,6 @@
 // Models: each name your tools ask for, what is running, and the way from one to the other.
-import { age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, sheet, shut, state, status, still, stops, toast } from './ui.js'
-import { held, limit, rowOf } from './limits.js'
+import { age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, redraw, sheet, shut, state, status, still, stops, toast } from './ui.js'
+import { held, limit, limitForModel, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
 import { welcome } from './machines.js'
 import { called } from './clouds.js'
@@ -18,7 +18,7 @@ const byName = () => state.aliases.toSorted((a, b) => a.name.localeCompare(b.nam
 export function models() {
   if (!state.machines.length) return welcome()
   const look = (e) => light(e.currentTarget)
-  return h('div.home', h('.head', h('.titled', h('h1', 'Models'), trouble()), h('.buttons', h('button', { onclick: palette }, icon('find'), 'Switch a model', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
+  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', 'Names your tools ask for, the models behind them, and what is running now.')), h('.buttons', h('button', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
     news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look }, names(), running()), problems())
 }
 
@@ -92,7 +92,9 @@ const button = (a) => document.querySelector(`[data-key="${CSS.escape('name ' + 
 /** Beside the heading, so that nothing on the page moves when a name goes down. */
 function trouble() {
   const out = byName().filter((a) => a.state === 'down' || a.state === 'spent')
-  return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(out.every((a) => a.state === 'spent') ? 'spent' : 'down', out.length > 2 ? `${out.length} names are down` : listed(out.map((a) => a.name)) + (out.length > 1 ? ' are' : ' is') + (out.every((a) => a.state === 'spent') ? ' stopped by a limit' : ' down'))))
+  const spent = out.filter((a) => a.state === 'spent'), down = out.filter((a) => a.state === 'down')
+  const parts = [spent.length && `${listed(spent.map((a) => a.name))} ${spent.length > 1 ? 'are' : 'is'} stopped by a limit`, down.length && `${listed(down.map((a) => a.name))} ${down.length > 1 ? 'are' : 'is'} down`].filter(Boolean).join(' and ')
+  return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { type: 'button', onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(spent.length ? 'spent' : 'down', parts)))
 }
 
 const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'))
@@ -117,6 +119,7 @@ const names = () => h('section.names', { 'aria-label': 'Names' }, h('h2.lead', '
   h('button.name.auto', { 'data-key': 'auto', 'data-alias': 'auto', onclick: autos }, h('span', h('b', 'auto'), 'Picks a model for each request'), h('span', goes())), byName().map(name))
 
 const who = (u, name) => u?.tools?.length > 0 && h('span.who', h('span', { title: `Asked for by ${u.tools.join(', ')} in the last day` }, u.tools[0], u.tools.length > 1 && ` +${u.tools.length - 1}`), u.failed > 0 && [' ', h('a.failing', { href: '#/requests?failed=1&name=' + encodeURIComponent(name) }, `${count(u.failed)} failed`)])
+const fixLimit = (a) => a.state === 'spent' && h('button.link.fix-limit', { type: 'button', onclick: () => limitForModel(a.targets[0]) }, 'Change limit')
 
 /** One name: the model you chose for it, how that is going, and the end of its line. */
 function name(a) {
@@ -124,11 +127,11 @@ function name(a) {
   const says = a.choice > 0 ? [h('b', a.model), ' answers for now. ', a.why] : a.choice < 0 ? a.why : a.next ? `full, so new requests go to ${a.next}` : a.state === 'full' ? 'full, so new requests wait their turn' : then
   return h('.name', { 'data-key': 'name ' + a.name, 'data-alias': a.name, style: { '--line': colour(a.name) } },
     h('header', h('h3', a.name), status(a.state), !a.trial && h('button.plain', { 'aria-label': `Trial of another model for ${a.name}`, title: 'Give another model a share of its conversations', onclick: (e) => trial(e.currentTarget, a.name) }, 'Trial'), h('button.plain', { 'aria-label': 'Edit ' + a.name, onclick: () => edit(a) }, 'Edit')),
-    h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${own}`, onclick: (e) => swap(e.currentTarget, a) }, h('span', own), icon('open')),
+    h('button.swap' + (a.choice < 0 ? '.gone' : ''), { 'aria-label': `Switch ${a.name}, now ${own}`, title: own, onclick: (e) => swap(e.currentTarget, a) }, h('span', { title: own }, own), icon('open')),
     onTrial(a),
     a.ends?.length > 0 && h('div.ends', { 'data-key': 'ends' }, a.ends.map((e) => h('p' + (e.soon ? '.busy' : ''), `${e.model} ${stops(e.at)}`))),
-    h('footer', { 'data-key': 'how' }, h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), who(a, a.name)),
-    h('i.plug', { 'data-key': 'plug', title: 'Drag to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)) }))
+    h('footer', { 'data-key': 'how' }, h('p' + (a.choice > 0 ? '.busy' : a.choice < 0 ? '.failing' : '.fine'), { title: rest.length > 1 ? 'then ' + listed(rest, 9) : '' }, a.machine && a.choice === 0 && h('span.place', `on ${a.machine}, `), says), fixLimit(a), who(a, a.name)),
+    h('span.plug', { 'data-key': 'plug', role: 'button', tabindex: '0', 'aria-label': `Move ${a.name} to another model`, title: 'Drag, or press Enter, to move to another model', onpointerdown: (e) => pull(e, a.name, (id) => use(id, a.name), () => swap(button(a), a)), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); swap(e.currentTarget, a) } } }))
 }
 
 /** Where auto sends the most common kind of work. */
@@ -187,7 +190,7 @@ function model(m, s, x) {
       busy && h('span', busy[1] <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: busy[1] }, (_, i) => h('i' + (i < busy[0] ? '.on' : '')))), h('b', `${busy[0]} of ${busy[1]}`), ' in use', waiting > 0 && `, ${waiting} waiting`),
       x.speed.write > 0 && h('span', 'writes ', h('b', rate(x.speed.write))), x.speed.read > 0 && h('span', 'reads ', h('b', rate(x.speed.read))),
       now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`)),
-    (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.'))
+    (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.', x.spent && [' ', h('button.link', { type: 'button', onclick: () => limitForModel(x.id, m.id) }, 'Change limit')]))
 }
 
 /** Everything about one model. */
@@ -215,14 +218,43 @@ const work = {
 
 /** The panel for auto: where each kind of work goes, and a choice for each. */
 function autos() {
-  let said = ''
-  const choose = async (kind, target) => { said = ''; try { await api('PUT', '/auto', { kind, target }); await page.load() } catch (x) { said = x.message } page.render() }
+  let said = '', openKind = ''
+  const focusPick = (kind) => requestAnimationFrame(() => dialog.querySelector(`[data-key="pick ${CSS.escape(kind)}"] button`)?.focus())
+  const choose = async (kind, target, title) => {
+    said = ''
+    const prev = state.auto.find((a) => a.kind === kind)?.target || ''
+    try {
+      await api('PUT', '/auto', { kind, target })
+      await page.load(); page.render()
+      autos(); focusPick(kind)
+      if (target !== prev) toast(target ? `${title} now goes to ${target}` : `${title} is picked automatically`, async () => { await api('PUT', '/auto', { kind, target: prev }); await page.load(); page.render() })
+    } catch (x) { said = x.message; redraw(); toast(x.message) }
+  }
   const pick = (a) => {
-    const [title, what] = work[a.kind], every = [...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id), away = clouded(), options = [...new Set([...every, ...(a.target && !away.includes(a.target) ? [a.target] : [])])], option = (id) => h('option', { value: id, selected: id === a.target }, id)
-    const other = a.target && a.model && ![a.model, `${a.machine}/${a.model}`].some((n) => n.toLowerCase() === a.target.toLowerCase())
-    return h('label.pick', h('span', h('b', title), h('small.soft', what)),
-      h('select', { onchange: (e) => choose(a.kind, e.target.value) }, h('option', { value: '', selected: !a.target }, 'Pick for me'), options.map(option), away.length > 0 && h('optgroup', { label: COSTS }, away.map(option))),
-      a.model ? h('span.to', other && h('span.busy', 'Your choice can’t take it now. '), 'Goes to ', h('b', a.model), ' on ' + a.machine) : h('span.to', a.kind === 'vision' ? 'No model running now can read images' : 'No model is running'))
+    const [title, what] = work[a.kind], isOpen = openKind === a.kind, openID = 'auto-picker ' + a.kind, current = a.target || 'pick'
+    const every = [...new Set([...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id))].sort((x, y) => x.localeCompare(y)), away = clouded()
+    const mark = (id) => same(current, id) && h('span.state.ready', icon('check'), 'Current')
+    let chooserEl = null
+    if (isOpen) {
+      const c = chooser({ label: `Where ${title} goes`, placeholder: 'Find a model', most: 80, items: () => [
+        { group: 'Automatic', id: 'pick', text: 'Pick for me', note: 'Let auto choose a suitable model', act: () => choose(a.kind, '', title), end: mark('pick') },
+        ...every.map((id) => ({ group: 'On your machines', id, text: id, note: [...new Set([...live()].filter((l) => l.x.id === id && !l.s.cloud).map((l) => l.m.name))].join(', '), act: () => choose(a.kind, id, title), end: mark(id) })),
+        ...away.map((id) => ({ group: COSTS, id, text: id, note: 'Cloud model', act: () => choose(a.kind, id, title), end: mark(id) })),
+        ...(a.target && !every.includes(a.target) && !away.includes(a.target) ? [{ group: 'Current choice', id: a.target, text: a.target, note: a.model ? 'Could not take it just now' : 'Not running now', act: () => choose(a.kind, a.target, title), end: mark(a.target) }] : [])] })
+      c.el.dataset.key = openID
+      c.input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openKind = ''; redraw(); focusPick(a.kind) } })
+      chooserEl = c.el
+    }
+    const toggle = () => {
+      openKind = isOpen ? '' : a.kind
+      redraw()
+      if (!isOpen) requestAnimationFrame(() => dialog.querySelector(`[data-key="${CSS.escape(openID)}"] [role="combobox"]`)?.focus())
+      else focusPick(a.kind)
+    }
+    const now = a.model ? `${a.model}${a.machine ? ' on ' + a.machine : ''}` : a.target ? `${a.target} (not available now)` : 'Pick for me'
+    const note = a.model ? (a.target ? `Your choice: ${a.target}` : 'Picked automatically') : a.kind === 'vision' ? 'No model running now can read images' : a.target ? `Your choice, ${a.target}, can’t take it now` : 'No model is running'
+    const button = h('button', { type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': chooserEl?.querySelector('[role="combobox"]')?.getAttribute('aria-controls'), onclick: toggle, title: 'Choose a model' }, h('span', h('span.sr', `Choose a model for ${title}: `), now), icon('open'))
+    return h('.pick', { 'data-key': 'pick ' + a.kind }, h('div', h('span', h('b', title), h('small.soft', what))), button, h('.to', note), chooserEl)
   }
   sheet(() => pane({ title: 'auto', sub: 'Set a tool’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
     body: [h('.picks', state.auto.map(pick)), h('p.small.soft', 'A request only goes to a model it fits, and to a cloud only if you choose one. Ask for auto:code and the like to say the kind yourself.'), h('p.err', { role: 'alert' }, said)],
@@ -268,5 +300,5 @@ function edit(a, first) {
       h('.tight', h('span.label', 'Models, best first'), list, also), h('.tight', label, pick.el), h('label.check', spill, h('span', 'When the first is full, use the next instead of waiting'))],
     foot: [err, h('button.main', { type: 'submit' }, 'Save'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       a && h('button.plain.danger.end', { type: 'button', onclick: async () => { try { await api('DELETE', '/aliases/' + encodeURIComponent(a.name)); await done(`${a.name} removed`, () => restore(was)) } catch (x) { err.textContent = x.message } } }, 'Remove name')] }))
-  ;(a ? list.querySelector('button:not(:disabled)') || pick.input : name).focus()
+  ;(a ? pick.input : name).focus()
 }

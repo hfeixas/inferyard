@@ -4,11 +4,26 @@ import { bill } from './prices.js'
 import { menu } from './menu.js'
 import { how, mac, room, useFor } from './models.js'
 import { triable, trialOf } from './trial.js'
+import { limitForModel } from './limits.js'
 
-const MOST = 4
+const MOST = 4, STORE = 'inferyard-try-v1'
 const t = { prompt: '', system: '', most: 4000, picks: null, cards: new Map(), run: null }
 const examples = [['Code', 'Write a Go function that reverses a string, emoji included.'], ['Reasoning', 'A bat and a ball cost $1.10 together. The bat costs $1 more than the ball. What does the ball cost, and why do many people get it wrong?'], ['Writing', 'Explain to a new colleague in four sentences why we test before we ship.']]
+function saveTry() { try { sessionStorage.setItem(STORE, JSON.stringify({ prompt: t.prompt, system: t.system, most: t.most, picks: t.picks, cards: [...t.cards] })) } catch { /* private storage: the page still works */ } }
+try {
+  const got = JSON.parse(sessionStorage.getItem(STORE) || 'null')
+  if (got && typeof got === 'object') {
+    if (typeof got.prompt === 'string') t.prompt = got.prompt
+    if (typeof got.system === 'string') t.system = got.system
+    if (typeof got.most === 'number') t.most = got.most
+    if (Array.isArray(got.picks)) t.picks = got.picks.filter((x) => typeof x === 'string')
+    if (Array.isArray(got.cards)) t.cards = new Map(got.cards.filter((x) => Array.isArray(x) && typeof x[0] === 'string').map(([k, c]) => [k, c && ['waits', 'asked', 'thinks', 'writes'].includes(c.is) ? { ...c, is: 'stopped', why: 'The page was reloaded while this answer was running.' } : c]))
+  }
+} catch { /* ignore a broken save */ }
 const same = (a, b) => a.toLowerCase() === b.toLowerCase()
+const usedUp = (p) => !!p && !p.cloud && (how(p) === 'spent' || !!p.x?.spent)
+const whySpent = (p) => p?.x?.spent || `${p?.id || 'This model'} has used its tokens for today.`
+const limitAction = (p) => p && h('button.link', { type: 'button', onclick: () => limitForModel(p.id, p.m?.id) }, 'Change limit')
 
 /** What can be picked, by "machine/model": every chat model on a machine, and those of the clouds in use. */
 function pickable() {
@@ -20,29 +35,35 @@ function pickable() {
 
 /** Picks to begin with: the models behind your names, or whatever runs. Never a cloud, which may cost money. */
 function begin(all, ...first) {
-  const own = [...all.values()].filter((p) => !p.cloud && p.x.loaded && !['resting', 'spent'].includes(how(p)))
+  const every = [...all.values()].filter((p) => !p.cloud && p.x.loaded)
+  const own = every.filter((p) => !['resting', 'spent'].includes(how(p)))
   const named = own.filter((p) => state.aliases.some((a) => a.model === p.id && a.place === p.s.place)), out = first.filter((to) => all.has(to))
   for (const p of [...named, ...own]) if (out.length < 2 && !out.some((to) => same(all.get(to).id, p.id))) out.push(p.to)
+  if (!out.length) for (const p of every) if (out.length < 2 && !out.some((to) => same(all.get(to).id, p.id))) out.push(p.to)
   return out
 }
 
 export function compare() {
   const all = pickable(), wish = new URLSearchParams(location.hash.split('?')[1] || '').getAll('with')
-  if (wish.length) { history.replaceState(null, '', '#/try'); if (!t.run) { t.picks = begin(all, ...wish); t.cards.clear() } }
-  if (!t.picks?.length && all.size) t.picks = begin(all)
+  if (wish.length) { history.replaceState(null, '', '#/try'); if (!t.run) { t.picks = begin(all, ...wish); t.cards.clear(); saveTry() } }
+  if (!t.picks?.length && all.size) { t.picks = begin(all); saveTry() }
   const picks = t.picks || [], done = picks.map((to) => t.cards.get(to)).filter((c) => c?.is === 'done')
-  return h('div.try', h('.head', h('div', h('h1', 'Try'), h('p', 'Ask up to four models the same thing, then put the better one behind a name or on trial.'))),
+  const spent = picks.map((to) => all.get(to)).filter(usedUp), ready = picks.filter((to) => !usedUp(all.get(to)))
+  return h('div.try', h('.head', h('div', h('h1', 'Try'), h('p', 'Ask up to four models the same thing, then put the better one behind a name or on trial. Your question and answers stay in this browser tab.'))),
+    spent.length > 0 && h('section.panel.used-up', { role: 'status', 'aria-label': 'Models used up today' }, h('h2', `${plural(spent.length, 'model')} ${spent.length === 1 ? 'is' : 'are'} used up today`),
+      spent.map((p) => h('.used-row', h('span', h('b', p.id), ` on ${p.on}`), h('span.small.soft', whySpent(p)), limitAction(p)))),
     h('form.panel.asker', { onsubmit: (e) => { e.preventDefault(); if (!t.run) ask(); else if (performance.now() - t.began > 500) t.run.abort() } },
       h('label', { for: 'prompt' }, 'Your question'),
-      h('textarea', { id: 'prompt', rows: 3, placeholder: `Something you would really ask. ${mac ? '⌘' : 'Ctrl'} Enter sends it.`, oninput: (e) => { t.prompt = e.target.value; page.render() }, onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } } }, t.prompt),
-      !t.prompt && h('.chips', { role: 'group', 'aria-label': 'Examples' }, examples.map(([name, text]) => h('button', { type: 'button', title: text, onclick: () => { $('prompt').value = t.prompt = text; page.render(); $('prompt').focus() } }, name))),
-      h('.buttons', h('button.main', { type: 'submit', disabled: !t.run && (!t.prompt.trim() || !picks.length) }, t.run ? 'Stop' : picks.length > 1 ? `Ask ${picks.length} models` : 'Ask'), // one button, so that it keeps the focus
-        h('button', { type: 'button', disabled: !!t.run || picks.length >= MOST, onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model'), h('p.small.soft', bound(picks.map((to) => all.get(to))))),
+      h('textarea', { id: 'prompt', rows: 3, placeholder: `Something you would really ask. ${mac ? '⌘' : 'Ctrl'} Enter sends it.`, oninput: (e) => { t.prompt = e.target.value; saveTry(); page.render() }, onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } } }, t.prompt),
+      !t.prompt && h('.chips', { role: 'group', 'aria-label': 'Examples' }, examples.map(([name, text]) => h('button', { type: 'button', title: text, onclick: () => { $('prompt').value = t.prompt = text; saveTry(); page.render(); $('prompt').focus() } }, name))),
+      h('.buttons', h('button.main', { type: 'submit', disabled: !t.run && (!t.prompt.trim() || !ready.length) }, t.run ? 'Stop' : ready.length > 1 ? `Ask ${ready.length} models` : ready.length ? 'Ask' : 'All used up'), // one button, so that it keeps the focus
+        h('button', { type: 'button', disabled: !!t.run || picks.length >= MOST, onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model'), h('p.small.soft', bound(ready.map((to) => all.get(to))))),
       h('details.more', h('summary', 'Instructions and length'), h('.stack',
-        h('label', 'Instructions for the model', h('textarea', { rows: 2, placeholder: 'None', oninput: (e) => { t.system = e.target.value } }, t.system)),
-        h('label.short', 'Longest answer', h('select', { onchange: (e) => { t.most = +e.target.value; page.render() } }, [[1000, '1,000 tokens'], [4000, '4,000 tokens'], [16000, '16,000 tokens'], [0, 'As long as it likes']].map(([n, text]) => h('option', { value: n, selected: n === t.most }, text))))))),
+        h('label', 'Instructions for the model', h('textarea', { rows: 2, placeholder: 'None', oninput: (e) => { t.system = e.target.value; saveTry() } }, t.system)),
+        h('label.short', 'Longest answer', h('select', { onchange: (e) => { t.most = +e.target.value; saveTry(); page.render() } }, [[1000, '1,000 tokens'], [4000, '4,000 tokens'], [16000, '16,000 tokens'], [0, 'As long as it likes']].map(([n, text]) => h('option', { value: n, selected: n === t.most }, text))))))),
     h('p.sr', { role: 'status' }, done.length > 0 && `${done.length} of ${plural(picks.length, 'model')} answered`),
-    picks.length ? h('section.answers', { 'aria-label': 'Answers' }, picks.map((to) => card(to, all.get(to), done))) : h('p.soft', all.size ? 'Only cloud models can answer now, and they may cost money. Add the ones you want to ask.' : 'No chat model is running now.'))
+    picks.length ? h('section.answers', { 'aria-label': 'Answers' }, picks.map((to) => card(to, all.get(to), done))) : h('div.nothing', h('p', all.size ? 'Only cloud models can answer now, and they may cost money. Add the ones you want to ask.' : 'No chat model is running now.'),
+      h('.buttons', h('a.button', { href: '#/machines' }, 'Machines'), all.size ? h('button', { type: 'button', onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model') : h('a.button', { href: '#/' }, 'Models'))))
 }
 
 /** What asking will cost at most, said before it is done. */
@@ -57,7 +78,7 @@ function bound(picks) {
 const add = (from, all) => menu(from, 'Add a model', { placeholder: 'Find a model', items: () => {
   const has = (p) => t.picks?.includes(p.to), many = state.clouds.length > 80
   return [...all.values()].sort((a, b) => !!a.cloud - !!b.cloud || a.on.localeCompare(b.on) || (a.x && b.x ? b.x.loaded - a.x.loaded : 0) || a.id.localeCompare(b.id, undefined, { numeric: true })).map((p) => ({
-    group: p.cloud ? COSTS : p.on, id: p.to, text: p.id, find: p.on, quiet: p.cloud && many, still: has(p), act: () => { if (!has(p)) t.picks = [...(t.picks || []), p.to]; page.render() },
+    group: p.cloud ? COSTS : p.on, id: p.to, text: p.id, find: p.on, quiet: p.cloud && many, still: has(p), act: () => { if (!has(p)) t.picks = [...(t.picks || []), p.to]; saveTry(); page.render() },
     note: p.cloud ? '' : [p.x.loaded ? '' : 'Loads when asked for', p.x.speed.write > 0 && rate(p.x.speed.write), p.x.context && `${room(p.x.context)} context`].filter(Boolean).join(', '),
     end: has(p) ? h('span.state.off', icon('check'), 'Picked') : p.cloud || !p.x.loaded ? null : status(how(p)) }))
 } })
@@ -70,15 +91,18 @@ const draw = () => { drawing ||= setTimeout(() => { drawing = 0; if (location.ha
 
 async function ask() {
   if (t.run || !t.prompt.trim() || !t.picks?.length) return
-  const all = pickable(), run = t.run = new AbortController(), lanes = new Map()
-  t.cards = new Map(t.picks.map((to) => [to, { is: 'waits', text: '', thought: '' }]))
-  for (const to of t.picks) { const lane = all.get(to)?.lane || to; lanes.set(lane, [...(lanes.get(lane) || []), to]) }
+  const all = pickable(), asked = t.picks.filter((to) => !usedUp(all.get(to)))
+  if (!asked.length) return
+  const run = t.run = new AbortController(), lanes = new Map()
+  t.cards = new Map(t.picks.map((to) => [to, usedUp(all.get(to)) ? { is: 'spent', why: whySpent(all.get(to)) } : { is: 'waits', text: '', thought: '' }]))
+  for (const to of asked) { const lane = all.get(to)?.lane || to; lanes.set(lane, [...(lanes.get(lane) || []), to]) }
   t.began = performance.now()
+  saveTry()
   const clock = setInterval(draw, 100)
   page.render()
   // Two models on one machine take turns, or each would make the other look slow.
   await Promise.all([...lanes.values()].map(async (tos) => { for (const to of tos) await one(to, t.cards.get(to), all.get(to), run.signal) }))
-  clearInterval(clock); t.run = null; page.render()
+  clearInterval(clock); t.run = null; saveTry(); page.render()
 }
 
 async function one(to, c, p, signal) {
@@ -110,15 +134,15 @@ async function one(to, c, p, signal) {
       }
       c.is = c.text ? 'writes' : c.thought ? 'thinks' : c.is
     }
-    c.ms ||= since(); c.is = 'done'
-  } catch (e) { c.ms ||= since(); c.is = signal.aborted ? 'stopped' : 'failed'; c.why = e.message }
+    c.ms ||= since(); c.is = 'done'; saveTry()
+  } catch (e) { c.ms ||= since(); c.is = signal.aborted ? 'stopped' : 'failed'; c.why = e.message; saveTry() }
 }
 
 const early = new Map()
 /** The gateway's own figures for a request, once it is over. They take the place of those measured here. */
 export function tried(r) {
   if (r.key !== 'try') return
-  for (const c of t.cards.values()) if (c.key === r.at) { Object.assign(c, { r, first: r.firstMs || c.first, ms: r.ms || c.ms, in: r.in || c.in, out: r.out || c.out }); return draw() }
+  for (const c of t.cards.values()) if (c.key === r.at) { Object.assign(c, { r, first: r.firstMs || c.first, ms: r.ms || c.ms, in: r.in || c.in, out: r.out || c.out }); saveTry(); return draw() }
   early.set(r.at, r); if (early.size > 20) early.delete(early.keys().next().value)
 }
 
@@ -128,20 +152,21 @@ const speed = (c) => c.out >= 24 && c.first && c.ms > c.first ? (c.out - 1) * 10
 const best = (all, c, of, sign) => all.length > 1 && of(c) > 0 && all.every((o) => o === c || !of(o) || sign * of(c) > sign * of(o))
 
 function card(to, p, done) {
-  const c = t.cards.get(to), id = p?.id || to.slice(to.indexOf('/') + 1), on = p?.on || to.slice(0, to.indexOf('/')), over = c && ['done', 'failed', 'stopped'].includes(c.is)
-  const says = { waits: ['off', `Waits for ${on}`], asked: ['busy', c && c.at ? `Waiting ${span(Math.round((performance.now() - c.at) / 100) * 100)}` : 'Waiting'], thinks: ['busy', 'Thinking'], writes: ['busy', 'Writing'], done: ['ready', 'Done'], failed: ['failing', 'Failed'], stopped: ['off', 'Stopped'] }[c?.is]
+  const c = t.cards.get(to) || (usedUp(p) ? { is: 'spent', why: whySpent(p) } : undefined), id = p?.id || to.slice(to.indexOf('/') + 1), on = p?.on || to.slice(0, to.indexOf('/')), over = c && ['done', 'failed', 'stopped', 'spent'].includes(c.is)
+  const says = { waits: ['off', `Waits for ${on}`], asked: ['busy', c && c.at ? `Waiting ${span(Math.round((performance.now() - c.at) / 100) * 100)}` : 'Waiting'], thinks: ['busy', 'Thinking'], writes: ['busy', 'Writing'], done: ['ready', 'Done'], failed: ['failing', 'Failed'], stopped: ['off', 'Stopped'], spent: ['spent', 'Used up today'] }[c?.is]
   const facts = c?.is === 'done' && [['First word', c.first && span(c.first), best(done, c, (o) => o.first, -1) && 'soonest'], ['Speed', speed(c) > 0 && rate(speed(c)), best(done, c, speed, 1) && 'fastest'],
     ['Wrote', c.out > 0 && count(c.out), c.out > 0 && 'tokens'], ['Took', span(c.ms)], ...(p?.cloud ? [['Cost', c.r ? bill({ cost: c.r.cost, unpriced: !c.r.priced }) : '']] : [])]
   return h('article.panel.answer', { 'data-key': to, 'aria-label': `${id} on ${on}`, 'aria-busy': c && !over ? 'true' : false },
     h('header', h('div', h('h2', id), h('p.small.soft', `on ${on}`, p?.cloud && ', a cloud', !p && ', not running now')), says && status(...says),
-      !t.run && h('button.plain.only', { type: 'button', 'aria-label': `Take ${id} on ${on} away`, onclick: () => { t.picks = t.picks.filter((x) => x !== to); t.cards.delete(to); page.render() } }, icon('close'))),
+      !t.run && h('button.plain.only', { type: 'button', 'aria-label': `Take ${id} on ${on} away`, onclick: () => { t.picks = t.picks.filter((x) => x !== to); t.cards.delete(to); saveTry(); page.render() } }, icon('close'))),
     facts && h('dl.marks', facts.filter(([, v]) => v).map(([k, v, note]) => h('div', h('dt', k), h('dd', v, note && ' ', note && h('small' + (note === 'tokens' ? '' : '.best'), note))))),
     c?.is === 'done' && c.others > 0 && h('p.small.soft.pad', `${plural(c.others, 'other request')} ran on ${on} when it was asked, so it may be faster than this.`),
     c?.thought && h('details.thought', h('summary', c.thoughtMs || over ? `Thought${c.thoughtMs ? ` for ${span(c.thoughtMs)}` : ''}` : 'Thinking'), h('p', c.thought)),
-    c?.is === 'failed' && h('p.pad.failing', c.why),
+    c?.is === 'spent' && h('p.pad.failing', c.why, ' ', limitAction(p)),
+    c?.is === 'failed' && h('p.pad.failing', c.why, /\b(used|spent|limit|quota|tokens)\b/i.test(c.why || '') && [' ', limitAction(p)]),
     c?.text ? h('.said', written(c.text)) : !c ? h('p.pad.soft', 'Its answer comes here.') : c.is === 'done' && h('p.pad.soft', c.end === 'length' ? 'It used up its length before it said anything.' : 'It said nothing.'),
     c?.text && c.end === 'length' && h('p.pad.small.busy', 'Cut off at the longest answer you allow.'),
-    over && h('footer', c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'), c.is === 'done' && [h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…'),
+    over && (c.text || c.is === 'done') && h('footer', c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'), c.is === 'done' && [h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…'),
       triable(id).length > 0 && h('button', { type: 'button', 'aria-label': `Trial for… ${id}`, title: 'Give it a share of a name’s real conversations', onclick: (e) => trialOf(e.currentTarget, id) }, 'Trial for…')]))
 }
 

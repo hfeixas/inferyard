@@ -1,0 +1,10 @@
+[Unit]
+Description=Inferyard gateway's port
+
+[Socket]
+ListenStream=127.0.0.1:4141
+FreeBind=yes
+Backlog=4096
+
+[Install]
+WantedBy=sockets.target

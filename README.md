@@ -202,6 +202,29 @@ a cloud sends a request elsewhere, and is in no page, log or answer. Leave that 
 Keys that already work from there go on working. An agent passes on only requests to a model, and only to servers it found
 itself; the gateway can't use it to reach anything else on the machine.
 
+## Sign in with Microsoft Entra ID
+
+A gateway can let people sign in to the page with their Microsoft account instead of sharing the admin key. Add the
+gateway's public address, the Entra issuer, the app's client ID and a file holding its client secret:
+
+```sh
+inferyard gateway --listen 127.0.0.1:4141 \
+  --public-url https://inferyard.example.com \
+  --oidc-issuer https://login.microsoftonline.com/TENANT_ID/v2.0 \
+  --oidc-client-id APP_CLIENT_ID \
+  --oidc-client-secret-file /etc/inferyard/entra-client-secret
+```
+
+The same settings can come from `INFERYARD_PUBLIC_URL`, `INFERYARD_OIDC_ISSUER`, `INFERYARD_OIDC_CLIENT_ID`,
+`INFERYARD_OIDC_CLIENT_SECRET_FILE`, `INFERYARD_OIDC_ROLE` and `INFERYARD_OIDC_SESSION_HOURS`. `INFERYARD_OIDC_ROLE`
+defaults to `Inferyard.Admin`; a Microsoft account needs that app role for the app to be allowed in. Sessions last
+eight hours by default. The admin key still works as a break-glass sign-in, and `inferyard open` still signs in a local
+browser.
+
+The Entra app registration must be single-tenant, have the redirect URI `<public-url>/api/auth/entra/callback`, and
+define the `Inferyard.Admin` app role. Require assignment on the enterprise app and assign the role to the people or
+groups who may use the page. The public URL must use https (plain http is accepted only for localhost).
+
 ## Limits
 
 The Limits page shows what everything uses today: all of it together, each tool, each machine and each model. Click any

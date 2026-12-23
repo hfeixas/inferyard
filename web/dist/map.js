@@ -28,8 +28,9 @@ function ends(cards, name) {
 
 /** Draws every line. Each name has a lane for the model that answers and one for the rest, ordered so that few cross. */
 export function lines() {
-  const map = document.querySelector('.map'), box = map?.getBoundingClientRect(), was = map?.querySelector('svg.lines')
-  if (!box?.width || getComputedStyle(map).display !== 'grid') return was?.remove()
+  const map = document.querySelector('.map'), box = map?.getBoundingClientRect(), was = map?.querySelector('svg.lines'), style = map && getComputedStyle(map)
+  if (!box?.width || !style || style.display !== 'grid') return was?.remove()
+  const stacked = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length === 2
   const svg = shape('svg', { class: 'apart lines', 'aria-hidden': 'true' }), cards = [...map.querySelectorAll('[data-model]')].filter((e) => e.offsetHeight)
   const middle = (e) => { const r = e.getBoundingClientRect(); return r.top - box.top + r.height / 2 }
   const plan = [], lanes = [], arrive = new Map()
@@ -42,7 +43,10 @@ export function lines() {
       lanes.push(lane)
       for (const p of mine) { p.lane = lane; plan.push(p); arrive.has(p.to) ? arrive.get(p.to).push(p) : arrive.set(p.to, [p]) }
     }
-    if (name !== 'auto' && !all.some(([, e]) => e.first) && !isAuto(state.aliases.find((a) => a.name === name)?.targets[0] || '')) svg.append(shape('path', { class: 'nowhere', d: `M${x1} ${from}h20m4 -5l10 10m0 -10l-10 10` }))
+    if (name !== 'auto' && !all.some(([, e]) => e.first) && !isAuto(state.aliases.find((a) => a.name === name)?.targets[0] || '')) {
+      const d = stacked ? `M${x1 + 8} ${from - 5}l10 10m0 -10l-10 10` : `M${x1} ${from}h20m4 -5l10 10m0 -10l-10 10`
+      svg.append(shape('path', { class: 'nowhere', d }))
+    }
   }
   lanes.sort((a, b) => b.down - a.down || (a.down ? b.y1 - a.y1 : a.y1 - b.y1)).forEach((l, i) => { l.at = i })
   for (const [to, all] of arrive) { // where several arrive at one model, in the order that keeps them apart
@@ -50,10 +54,21 @@ export function lines() {
     const gap = Math.min(11, (to.offsetHeight - 26) / Math.max(1, all.length - 1))
     all.forEach((p, i) => { p.y2 += (i - (all.length - 1) / 2) * gap })
   }
+  const right = Math.max(0, ...[...map.querySelectorAll('[data-alias],[data-model]')].map((e) => e.getBoundingClientRect().right - box.left))
+  const railFrom = right + 9, railTo = Math.max(railFrom, box.width - 4)
   for (const p of plan.sort((a, b) => a.main - b.main)) {
-    const { x1, y1, y2 } = p, x2 = p.to.getBoundingClientRect().left - box.left - 1, wide = p.main || p.now > 0, stroke = colour(p.name)
-    const gap = Math.min(18, (x2 - x1 - 60) / Math.max(1, lanes.length - 1)), x = x1 + 28 + p.lane.at * gap, r = Math.min(12, Math.abs(y2 - y1) / 2), s = y2 > y1 ? 1 : -1
-    const d = Math.abs(y2 - y1) < 1.5 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x - r}Q${x} ${y1} ${x} ${y1 + s * r}V${y2 - s * r}Q${x} ${y2} ${x + r} ${y2}H${x2}`
+    const { x1, y1, y2 } = p, wide = p.main || p.now > 0, stroke = colour(p.name)
+    let x2, d
+    if (stacked) {
+      x2 = p.to.getBoundingClientRect().right - box.left
+      const x = railFrom + (lanes.length === 1 ? 0.5 : (p.lane.at + 1) / (lanes.length + 1)) * (railTo - railFrom)
+      const r = Math.min(5, Math.abs(y2 - y1) / 2), s = y2 > y1 ? 1 : -1
+      d = Math.abs(y2 - y1) < 1.5 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x - r}Q${x} ${y1} ${x} ${y1 + s * r}V${y2 - s * r}Q${x} ${y2} ${x - r} ${y2}H${x2}`
+    } else {
+      x2 = p.to.getBoundingClientRect().left - box.left - 1
+      const gap = Math.min(18, (x2 - x1 - 60) / Math.max(1, lanes.length - 1)), x = x1 + 28 + p.lane.at * gap, r = Math.min(12, Math.abs(y2 - y1) / 2), s = y2 > y1 ? 1 : -1
+      d = Math.abs(y2 - y1) < 1.5 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x - r}Q${x} ${y1} ${x} ${y1 + s * r}V${y2 - s * r}Q${x} ${y2} ${x + r} ${y2}H${x2}`
+    }
     const g = shape('g', { 'data-from': p.name, 'data-to': p.to.dataset.model })
     g.append(shape('path', { d, stroke, 'stroke-width': wide ? 4 : 2, 'stroke-dasharray': wide ? 'none' : '0.1 6' }))
     if (p.now) g.append(shape('path', { d, class: 'moving' }))

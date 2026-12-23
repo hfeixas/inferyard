@@ -5,21 +5,36 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Inferyard</title>
 <link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/big-shoulders-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#eceef0">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main" id="skip">Skip to the page</a>
 <header id="top" hidden>
-  <a class="brand" href="#/"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M2 15h28M4 15C12 15 14 5 22 5h8"/></svg>Inferyard</a>
-  <nav aria-label="Pages"><a href="#/">Models</a><a href="#/try">Try</a><a href="#/requests">Requests</a><a href="#/usage">Usage</a><a href="#/limits">Limits</a><a href="#/tools">Tools</a><a href="#/machines">Machines</a></nav>
+  <a class="brand" href="#/" aria-label="Inferyard"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M3 15h9m8 0h9M5 15c7 0 7-10 14-10h8M13 15c4 0 4-10 8-10"/><circle cx="3" cy="15" r="1.8"/><circle cx="26" cy="5" r="1.8"/><circle cx="29" cy="15" r="1.8"/></svg><span class="brand-name">Inferyard</span></a>
+  <button class="plain jump" id="jump" type="button"></button>
+  <nav aria-label="Pages">
+    <a href="#/"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13h11M4.5 13c4 0 2-10 6-10h2.5"/><circle cx="3" cy="13" r="1"/><circle cx="13" cy="3" r="1"/></svg>Models</a>
+    <a href="#/try"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7H7l-3 2.5v-2.5H2.5z"/></svg>Try</a>
+    <a href="#/requests"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h7.5M5 8h7.5M5 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>Requests</a>
+    <a href="#/usage"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/></svg>Usage</a>
+    <a href="#/limits"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0M8 10l3-4"/></svg>Limits</a>
+    <a href="#/tools"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="10.5" r="2.5"/><path d="M6.8 8.7 13.5 2M11 4.5l2 2M9 6.5l2 2"/></svg>Tools</a>
+    <a href="#/machines"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="4" rx="1"/><rect x="2.5" y="9" width="11" height="4" rx="1"/><path d="M5 5h.01M5 11h.01"/></svg>Machines</a>
+  </nav>
   <div class="side">
     <span id="live" role="status"></span>
     <button class="plain" id="address"></button>
+    <button class="plain only" id="theme" type="button"></button>
     <button class="plain only" id="bell" aria-label="Alerts"></button>
     <button class="plain only" id="who" popovertarget="me" aria-label="Your sign-in"></button>
     <div id="me" popover></div>
   </div>
 </header>
+<div id="status" class="status-strip" hidden></div>
 <main id="main" tabindex="-1"></main>
 <dialog id="dialog" aria-labelledby="says"></dialog>
 <div id="toast" role="status" popover="manual"></div>

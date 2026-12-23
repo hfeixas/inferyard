@@ -1,0 +1,42 @@
+[Unit]
+Description=Inferyard gateway
+Documentation=https://github.com/hfeixas/inferyard
+After=network-online.target
+Wants=network-online.target
+Requires=inferyard-gateway.socket
+StartLimitIntervalSec=0
+
+[Service]
+User=inferyard
+Group=inferyard
+Environment=INFERYARD_DATA=/var/lib/inferyard
+EnvironmentFile=-/etc/inferyard/inferyard.env
+# What is stopped is only the keeper. The process behind it finishes the answers under way, beside the next one.
+Environment=INFERYARD_KEEPER=1
+KillMode=process
+# inferyard-gateway.socket holds the port while the gateway is replaced.
+ExecStart=/opt/inferyard/inferyard gateway --listen 127.0.0.1:4141 --data /var/lib/inferyard
+Restart=always
+RestartSec=1
+StateDirectory=inferyard
+StateDirectoryMode=0700
+UMask=0077
+MemoryMax=512M
+CPUWeight=50
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -121,6 +121,12 @@ func TestConversationsNeitherMixNorSplit(t *testing.T) {
 	if a := ask("/api/conversations?model=small"); a.Total != 1 || a.Conversations[0].Requests != 4 {
 		t.Errorf("those that used the small one: %+v", a)
 	}
+	if a := ask("/api/conversations?search=small"); a.Total != 1 || a.Conversations[0].Requests != 4 {
+		t.Errorf("conversations matching a search: %+v", a)
+	}
+	if a := ask("/api/conversations?search=no-such-conversation"); a.Total != 0 {
+		t.Errorf("conversation search that matches nothing: %+v", a)
+	}
 	if a := ask("/api/conversations?limit=2&from=1"); len(a.Conversations) != 2 || a.Total != len(all) {
 		t.Errorf("a part of them: %+v", a)
 	}

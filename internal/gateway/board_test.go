@@ -499,6 +499,12 @@ func TestFindingRequests(t *testing.T) {
 	if a := ask("name=nothing"); a.Total != 0 || a.Requests == nil {
 		t.Errorf("%+v", a)
 	}
+	if a := ask("search=NIGHT"); a.Total != 3 || a.Failed != 3 {
+		t.Errorf("search by tool and reason: %+v", a)
+	}
+	if a := ask("search=no-such-request"); a.Total != 0 || a.Requests == nil {
+		t.Errorf("search that matches nothing: %+v", a)
+	}
 	if res, _ := y.send("GET", "/api/requests", "", "Authorization", ""); res.StatusCode != 401 {
 		t.Error("without a key:", res.StatusCode)
 	}
