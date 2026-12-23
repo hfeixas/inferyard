@@ -1,0 +1,36 @@
+.guide { display: grid; grid-template-columns: 23% minmax(0, 740px); gap: 8%; align-items: start; padding-block: clamp(48px, 6vw, 100px) var(--section) }
+.contents { display: grid; align-content: start; position: sticky; top: 32px; padding-top: 8px }
+.contents strong { margin-bottom: 12px; font-size: 20px; font-weight: 620; letter-spacing: -.035em }
+.contents a { color: var(--text); font-size: 16px; padding-block: 8px; text-decoration: none }
+.contents a:hover { color: var(--blue) }
+.guide h1 { font-size: clamp(40px, 5vw, 68px); margin-bottom: 26px }
+.guide h2 { font-size: clamp(30px, 3vw, 40px); margin-bottom: 24px }
+.guide h3 { margin: 36px 0 16px }
+.guide article { color: var(--text); font-size: 17px; line-height: 1.7; overflow-wrap: anywhere; letter-spacing: -.012em }
+.guide :is(h1,h2,h3,strong) { color: var(--ink) }
+.guide h1+p { font-size: clamp(18px, 1.6vw, 22px); line-height: 1.5 }
+.guide section { scroll-margin-top: 24px }
+.guide section+section { padding-top: 42px; margin-top: 48px; border-top: 1px solid var(--line); scroll-margin-top: 0 }
+.guide p+p, .guide ol+p { margin-top: 18px }
+.guide article a { color: #1646d7 }
+.guide article a:hover { text-decoration-thickness: 2px }
+.guide ol { padding-left: 1.4em; margin: 0 }
+.guide ol li { padding-left: .4em; margin-top: 12px }
+.guide ol li::marker { color: var(--blue); font-weight: 600 }
+.guide pre { background: #10141d; color: #f4f7ff; padding: 20px 78px 20px 20px; line-height: 1.7; margin: 24px 0; border-radius: 10px; position: relative; white-space: pre-wrap; letter-spacing: normal }
+.guide pre code { font-size: 14px; word-break: break-word }
+.guide pre button { position: absolute; top: 13px; right: 14px; padding: 7px 10px; color: #f4f7ff; font: 500 14px/1.5 "Public Sans", sans-serif; border-radius: 6px; background: #293344 }
+.guide pre button:hover { background: #3650a8 }
+.engines { list-style: none; columns: 3; column-gap: 24px; margin-top: 22px; padding: 0; font-size: 15px; color: #2a3344 }
+.engines li { padding-block: 8px; border-bottom: 1px solid var(--line); break-inside: avoid }
+footer { border-top: 1px solid var(--line) }
+@media (max-width: 760px) {
+  .guide { display: block; padding-top: 28px }
+  .contents { display: flex; position: static; flex-wrap: wrap; gap: 0 18px; padding-bottom: 22px; border-bottom: 1px solid var(--line); margin-bottom: 42px }
+  .contents strong { width: 100%; font-size: 18px }
+  .contents a { font-size: 14px; padding-block: 6px }
+  .guide article { font-size: 16px }
+  .guide pre { padding: 52px 15px 15px }
+  .guide pre button { top: 9px; right: 10px }
+  .engines { columns: 2; column-gap: 16px; font-size: 14px }
+}

@@ -75,22 +75,24 @@ It never starts, stops or changes a model server.
 There is nothing else to install: no database, no runtime. On each machine, Linux or Mac:
 
 ```sh
-mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard
+curl -fsSL https://inferyard.dev/install.sh | sh
 ```
 
-Or, with Go: `go install github.com/hfeixas/inferyard@latest`.
+It installs `inferyard` to `~/.local/bin` (or `/usr/local/bin` when run with `sudo`), verifies the release checksum,
+and prints the line to add that directory to your `PATH` if needed. Or, with Go:
+`go install github.com/hfeixas/inferyard@latest`.
 
 On the machine your tools will connect to:
 
 ```sh
-~/.local/bin/inferyard install gateway --listen 0.0.0.0:4141
+inferyard install gateway --listen 0.0.0.0:4141
 ```
 
 It prints an admin key, for the web page, and a join key, for machines. On each machine that runs models, including the
 gateway's own if it does, save the join key in a file and start the agent:
 
 ```sh
-~/.local/bin/inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
+inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
 ```
 
 Then open the gateway's page. On its own machine, `inferyard open` does that and signs you in. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,

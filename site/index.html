@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inferyard — One address for every model</title>
+  <link rel="canonical" href="https://inferyard.dev/">
+  <meta name="description" content="A self-hosted AI gateway that finds models across your machines. Route requests, switch models and set fallbacks without reconfiguring your tools.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="assets/icon.svg">
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/public-sans.woff2">
+  <link rel="stylesheet" href="assets/fonts/font.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <svg aria-hidden="true" class="sprites" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 32 20">
+      <path d="M3 15h9m8 0h9M5 15c7 0 7-10 14-10h7M12 15c5 0 5-10 10-10" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+      <g fill="currentColor"><circle cx="3" cy="15" r="2.7"/><circle cx="26" cy="5" r="2.7"/><circle cx="29" cy="15" r="2.7"/></g>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C10 4 5 3.5 2 4.5v15c3-1 8-.5 10 1.5 2-2 7-2.5 10-1.5v-15C19 3.5 14 4 12 6v15"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1.4 7M4 4v6h6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
+  <header id="top">
+    <div class="wrap navbar">
+      <a class="brand" href="#top" rel="home"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
+      <nav id="menu" aria-label="Main navigation">
+        <a href="#demo">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#integrations">Integrations</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="ts-button dark" href="docs.html">Get started<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><span></span><span></span></button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap hero-inner">
+        <div class="intro">
+          <h1>One address for<br><span>every model.</span></h1>
+          <p>Inferyard is a self-hosted AI gateway that finds models across your machines. Switch models, route requests, and set fallbacks without reconfiguring your tools.</p>
+          <div class="actions">
+            <a href="#demo" class="ts-button primary">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="docs.html" class="ts-button secondary"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
+          </div>
+        </div>
+        <div class="art" aria-hidden="true">
+          <img src="assets/routes.svg" alt="" width="900" height="680" class="routes">
+          <img src="assets/gateway.webp" alt="" width="1600" height="1600" fetchpriority="high" class="gateway">
+        </div>
+      </div>
+    </section>
+
+    <section class="compatibility">
+      <div class="wrap brands">
+        <h2>Works with</h2>
+        <div class="partners">
+          <span class="ollama"><img src="assets/icons/ollama.svg" alt=""><img src="assets/icons/ollama-text.svg" alt="Ollama"></span>
+          <span class="openai"><img src="assets/icons/openai.svg" alt=""><img src="assets/icons/openai-text.svg" alt="OpenAI"></span>
+          <span class="claude"><img src="assets/icons/claude.svg" alt=""><img src="assets/icons/claude-text.svg" alt="Claude"></span>
+          <span class="vllm"><img src="assets/icons/vllm.svg" alt=""><img src="assets/icons/vllm-text.svg" alt="vLLM"></span>
+          <span class="deepseek"><img src="assets/icons/deepseek.svg" alt=""><img src="assets/icons/deepseek-text.svg" alt="DeepSeek"></span>
+          <span class="gemini"><img src="assets/icons/gemini.svg" alt=""><img src="assets/icons/gemini-text.svg" alt="Gemini"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo" class="wrap section">
+      <div class="section-heading">
+        <h2>Switch models.<br>Keep your setup.</h2>
+        <p>Your tool asks for <code>coding</code>. In this demo, pick the model that answers, then take its machine offline to see the fallback take over.</p>
+      </div>
+      <div class="demo-panel" data-active="0">
+        <div class="diagram">
+          <div class="source node">
+            <svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>
+            <div><strong>Codex</strong><code>model = "coding"</code></div>
+          </div>
+          <div class="inbound"></div>
+          <div class="router node">
+            <svg aria-hidden="true"><use href="#mark"/></svg>
+            <div><strong>Inferyard</strong><code>localhost:4141</code></div>
+          </div>
+          <svg class="links" viewBox="0 0 100 200" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M35 100Q50 100 50 85V59Q50 44 65 44H100"/>
+            <line x1="0" y1="100" x2="35" y2="100"/>
+            <path d="M35 100Q50 100 50 115V141Q50 156 65 156H100"/>
+          </svg>
+          <div class="machines" role="group" aria-label="Choose the primary model">
+            <button type="button" class="node" data-model="DeepSeek" data-host="spark-01" aria-pressed="true">
+              <img src="assets/icons/deepseek.svg" width="34" height="34" alt="">
+              <span><strong>DeepSeek</strong><code>spark-01</code></span>
+              <span class="state">Primary</span>
+            </button>
+            <button type="button" class="node" data-model="Qwen" data-host="studio" aria-pressed="false">
+              <img src="assets/icons/qwen.svg" width="34" height="34" alt="">
+              <span><strong>Qwen</strong><code>studio</code></span>
+              <span class="state">Fallback</span>
+            </button>
+          </div>
+        </div>
+        <div class="simulation">
+          <p role="status">DeepSeek on spark-01 answers requests for coding.</p>
+          <div class="demo-buttons">
+            <button type="button" class="ts-button secondary" id="disconnect">Take spark-01 offline</button>
+            <button type="button" id="reset"><svg class="icon" aria-hidden="true"><use href="#reset-icon"/></svg>Reset</button>
+          </div>
+        </div>
+      </div>
+      <noscript>The diagram shows a sample route. Enable JavaScript to change it.</noscript>
+    </section>
+
+    <section id="features" class="tour">
+      <div class="wrap section">
+        <h2>See where every request goes.</h2>
+        <div class="tour-layout">
+          <div class="views" role="group" aria-label="Dashboard preview">
+            <div>
+              <h3><button type="button" data-page="requests" aria-pressed="true">Trace a request</button></h3>
+              <p>See which machine answered, how long it took, and why a request failed. Inferyard keeps the counts without storing prompts or replies.</p>
+            </div>
+            <div>
+              <h3><button type="button" data-page="usage" aria-pressed="false">Track usage</button></h3>
+              <p>Break down tokens, cache hits, and cloud costs by tool, model, or conversation. Export the request history as a CSV file.</p>
+            </div>
+            <div>
+              <h3><button type="button" data-page="limits" aria-pressed="false">Set limits</button></h3>
+              <p>Set daily token caps and monthly cloud budgets. Give each tool its own allowance or set one limit for the entire gateway.</p>
+            </div>
+          </div>
+          <figure>
+            <a id="enlarge" href="assets/preview/requests.png" aria-label="Enlarge dashboard preview">
+              <img id="preview" src="assets/preview/requests.png" alt="Requests dashboard with the tool, model, machine and response time for each request" width="1440" height="900" loading="lazy">
+              <svg class="icon" aria-hidden="true"><use href="#expand"/></svg>
+            </a>
+            <figcaption>Inferyard dashboard with sample data</figcaption>
+          </figure>
+        </div>
+        <dialog aria-label="Dashboard preview">
+          <form method="dialog"><button type="submit" aria-label="Close preview" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+          <picture>
+            <source media="(max-width: 760px)">
+            <img alt="">
+          </picture>
+        </dialog>
+      </div>
+    </section>
+
+    <section class="wrap section info" id="integrations">
+      <div>
+        <h2>Keep the tools<br>you use today.</h2>
+        <p>Run an agent on each machine. It finds model servers already running there and checks that they can answer before offering them to your tools.</p>
+        <a class="inline-link" href="docs.html#compatibility">See all integrations <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <dl class="stack">
+        <div>
+          <dt><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Tools</dt>
+          <dd>Use Claude Code, Codex, opencode, or any client that speaks OpenAI Chat, Responses, Anthropic Messages, or Ollama.</dd>
+        </div>
+        <div>
+          <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1m-1 11h1"/></svg>34 engines</dt>
+          <dd>Discover Ollama, llama.cpp, MLX, LM Studio, vLLM, and more. Inferyard also recognizes servers that expose an OpenAI-style model list.</dd>
+        </div>
+        <div>
+          <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a5 5 0 1 1 0-10 6 6 0 0 1 11.8 1A4.5 4.5 0 0 1 18 19Z"/></svg>Optional clouds</dt>
+          <dd>Add a key for OpenAI, Anthropic, Gemini, or another provider. Choose a cloud model directly or set one as a fallback.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="wrap example" id="example">
+      <div>
+        <h2>Send a request</h2>
+        <p>Once you’ve <a href="docs.html#tools">connected a tool</a>, set <code>INFERYARD_KEY</code> to its key. This example asks your local gateway for the model named <code>coding</code>.</p>
+      </div>
+      <div class="sample">
+        <div class="languages" role="group" aria-label="Request example">
+          <button type="button" aria-pressed="true" aria-controls="curl">curl</button>
+          <button type="button" aria-pressed="false" aria-controls="python">Python</button>
+        </div>
+        <pre id="curl"><code tabindex="0">curl http://127.0.0.1:4141/v1/chat/completions \
+  -H "Authorization: Bearer $INFERYARD_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": <b>"coding"</b>,
+    "messages": [{"role": "user", "content": "Hello"}]
+  }'</code></pre>
+        <pre id="python" hidden><code tabindex="0">import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:4141/v1",
+    api_key=os.environ["INFERYARD_KEY"],
+)
+reply = client.chat.completions.create(
+    model=<b>"coding"</b>,
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(reply.choices[0].message.content)</code></pre>
+      </div>
+    </section>
+
+    <section class="wrap section info" id="faq">
+      <h2>Common questions</h2>
+      <div class="questions">
+        <details>
+          <summary>Can I keep everything local?</summary>
+          <p>Yes. A gateway and an agent can run on the same machine. You can also connect other machines on your network. Cloud providers are optional, and automatic routing only chooses local models.</p>
+        </details>
+        <details>
+          <summary>Will Inferyard start or stop my models?</summary>
+          <p>No. You manage your servers as usual. The agent discovers them and checks whether they can answer requests. When a server stops, its models disappear from the list.</p>
+        </details>
+        <details>
+          <summary>What if a model fails halfway through an answer?</summary>
+          <p>If the model fails before it starts answering, the gateway tries the next model you configured. Once a reply starts streaming, Inferyard never restarts it on another model.</p>
+        </details>
+        <details>
+          <summary>Can I compare two models before switching?</summary>
+          <p>Yes. Send one prompt to up to four models on the Try page. Compare their answers, speed, and cost side by side. You can also give a new model a share of real conversations in a trial.</p>
+        </details>
+        <details>
+          <summary>Where can I run Inferyard?</summary>
+          <p>The gateway and agent run on macOS and Linux on x86-64 and ARM64 machines. Both are part of the same binary. You don’t need a separate runtime or database.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="start">
+      <div class="wrap">
+        <h2>Connect your first model.</h2>
+        <pre class="install"><code>curl -fsSL https://inferyard.dev/install.sh | sh</code></pre>
+        <a class="ts-button primary" href="docs.html">Get started<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap footer-links">
+      <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
+      <a href="docs.html">Documentation</a>
+      <a href="assets/LICENSE.txt">Apache 2.0</a>
+    </div>
+  </footer>
+</body>
+</html>
