@@ -40,6 +40,7 @@ type Key struct {
 	Name    string    `json:"name"`
 	Hash    string    `json:"hash,omitempty"`
 	Hint    string    `json:"hint"`
+	Keyless bool      `json:"keyless,omitempty"`
 	Created time.Time `json:"created"`
 	Used    time.Time `json:"used,omitzero"`
 	Limits
@@ -258,30 +259,41 @@ func (st *Store) knows(key string) bool {
 	return slices.ContainsFunc(st.s.Keys, func(k Key) bool { return matches(key, k.Hash) }) || slices.ContainsFunc(st.s.Machines, func(m Machine) bool { return matches(key, m.Hash) })
 }
 
-// Client is the key a request came with, if it is one of ours.
+// Client is the key a request came with, if it is one of ours. A keyless client
+// answers requests that carry no key or the no-key placeholder; a wrong key is still wrong.
 func (st *Store) Client(key string) (Key, bool) {
-	if key == "" {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if key == "" || key == "no-key" {
+		for i := range st.s.Keys {
+			if st.s.Keys[i].Keyless {
+				st.touch(&st.s.Keys[i])
+				return st.s.Keys[i], true
+			}
+		}
 		return Key{}, false
 	}
 	h := hash(key)
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	for i := range st.s.Keys {
 		if subtle.ConstantTimeCompare([]byte(h), []byte(st.s.Keys[i].Hash)) == 1 {
-			if now := time.Now(); now.Sub(st.s.Keys[i].Used) > time.Minute {
-				st.s.Keys[i].Used = now.UTC()
-				st.save()
-			}
+			st.touch(&st.s.Keys[i])
 			return st.s.Keys[i], true
 		}
 	}
 	return Key{}, false
 }
 
+func (st *Store) touch(k *Key) {
+	if now := time.Now(); now.Sub(k.Used) > time.Minute {
+		k.Used = now.UTC()
+		st.save()
+	}
+}
+
 func keyName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 60 {
-		return "", errors.New("give the key a name of up to 60 characters")
+		return "", errors.New("give the client a name of up to 60 characters")
 	}
 	return name, nil
 }
@@ -300,6 +312,26 @@ func (st *Store) AddKey(name string, l Limits) (Key, string, error) {
 	k := Key{ID: newKey("")[:10], Name: name, Hash: hash(secret), Hint: secret[len(secret)-4:], Created: time.Now().UTC(), Limits: l}
 	st.s.Keys = append(st.s.Keys, k)
 	return k, secret, st.save()
+}
+
+// AddKeyless adds the one client that answers requests carrying no key. A
+// second would make it unclear whose use a keyless request is, so it is refused.
+func (st *Store) AddKeyless(name string, l Limits) (Key, error) {
+	name, err := keyName(name)
+	if err == nil {
+		err = l.tidy(none)
+	}
+	if err != nil {
+		return Key{}, err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if slices.ContainsFunc(st.s.Keys, func(k Key) bool { return k.Keyless }) {
+		return Key{}, errors.New("a keyless client already exists; remove it first")
+	}
+	k := Key{ID: newKey("")[:10], Name: name, Hint: "no key", Keyless: true, Created: time.Now().UTC(), Limits: l}
+	st.s.Keys = append(st.s.Keys, k)
+	return k, st.save()
 }
 
 // SetKey gives a key another name and other limits. They hold from its next request.

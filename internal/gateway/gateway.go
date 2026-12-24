@@ -174,7 +174,14 @@ func (g *Gateway) Handler() http.Handler {
 		if !ok {
 			return
 		}
-		key, secret, err := g.store.AddKey(in.Name, in.Limits)
+		var key Key
+		var secret string
+		var err error
+		if in.Keyless {
+			key, err = g.store.AddKeyless(in.Name, in.Limits)
+		} else {
+			key, secret, err = g.store.AddKey(in.Name, in.Limits)
+		}
 		if bad(w, err) {
 			return
 		}
@@ -368,7 +375,8 @@ func (g *Gateway) keyView(k Key) KeyView {
 }
 
 type keyWish struct {
-	Name string
+	Name    string
+	Keyless bool
 	Limits
 }
 

@@ -12,40 +12,60 @@ const settings = {
   Python: (u, k, m) => [['With the openai package', `from openai import OpenAI\n\nclient = OpenAI(base_url="${u}/v1", api_key="${k}")\nanswer = client.chat.completions.create(\n    model="${m}",\n    messages=[{"role": "user", "content": "Hello"}],\n)\nprint(answer.choices[0].message.content)`]],
   curl: (u, k, m) => [['OpenAI’s format', `curl ${u}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -d '{"model": "${m}", "messages": [{"role": "user", "content": "Hello"}]}'`], ['Claude’s format', `curl ${u}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -d '{"model": "${m}", "max_tokens": 200, "messages": [{"role": "user", "content": "Hello"}]}'`]],
   'Ollama’s API': (u, k, m) => [['Address, where it asks for Ollama’s. The key is part of it', `${u}/key/${k}`], ['Model', m]],
-  'Anything else': (u, k, m) => [['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Key', k], ['Model', m]],
+  'Anything else': (u, k, m) => [['Key', k], ['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Model', m]],
 }
 
-/** Connecting a client: which one, what it asks for, a key, and its settings. */
+/** The settings to show for a client name. A name such as "Claude Code on Spark" is enough. */
+const presetFor = (name) => {
+  const n = name.toLowerCase()
+  if (n.includes('claude')) return 'Claude Code'
+  if (n.includes('opencode')) return 'opencode'
+  if (n.includes('codex')) return 'Codex'
+  if (n.includes('python')) return 'Python'
+  if (n.includes('curl')) return 'curl'
+  if (n.includes('ollama')) return 'Ollama’s API'
+  return 'Anything else'
+}
+
+/** Connecting a client: its name, what it asks for, access, and its settings. */
 function setup() {
   const names = askable().filter((n) => !n.endsWith('*')), away = cloudChat().filter((n) => !names.includes(n)), option = (n) => h('option', { value: n, selected: n === state.name }, n)
   if (!names.includes(state.name) && !away.includes(state.name)) state.name = names[0] || away[0] || ''
   const alias = state.aliases.find((a) => a.name === state.name), all = (alias ? alias.targets : [state.name]).flatMap(answers).map((l) => l.x.context).filter(Boolean)
   const room = all.length ? Math.min(...all) : 0 // what fits every model it may go to
-  /** Makes the key with what was filled in, and copies text with the key in it. */
-  const make = async (e, text) => {
+  const existingKeyless = keyRows().some((k) => k.keyless)
+  const make = async (e) => {
     e?.preventDefault()
+    const name = $('keyname').value.trim()
+    if (!name) { $('keyname-err').textContent = 'Give this client a name.'; $('keyname').setAttribute('aria-invalid', 'true'); return $('keyname').focus() }
     const most = $('keymost').value.trim(), n = most ? amount(most) : 0
     if (most && !(n > 0)) { $('keymost-err').textContent = 'Write a number, such as 500K or 2M, or leave it empty.'; $('keymost').setAttribute('aria-invalid', 'true'); return $('keymost').focus() }
     try {
-      const r = await api('POST', '/keys', { name: $('keyname').value.trim() || state.tool, ...(n ? { tokens: n } : {}) })
-      Object.assign(state, { secret: r.secret, made: r.key, heard: null, copied: false })
-      if (text) await keep(text(r.secret))
+      const r = await api('POST', '/keys', { name, keyless: !!$('keyless')?.checked, ...(n ? { tokens: n } : {}) })
+      Object.assign(state, { secret: r.secret || '', made: r.key, heard: null, copied: false })
       await page.load(); page.render()
     } catch (x) { toast(x.message) }
   }
   const keep = async (text) => { state.copied = true; state.leaving = false; await copy(text); page.render() }
-  const row = state.secret && keyRows().find((k) => k.id === state.made.id), parts = settings[state.tool](location.origin, 'YOUR_KEY', state.name || 'MODEL', room)
+  const row = state.made && keyRows().find((k) => k.id === state.made.id)
+  const keyless = state.made?.keyless
+  const preset = presetFor(state.made?.name || state.clientName || '')
+  const parts = state.made ? settings[preset](location.origin, keyless ? 'no-key' : state.secret, state.name || 'MODEL', room) : []
   return h('ol.steps',
-    h('li', h('h3', 'Which client?'), h('.chips', { role: 'group', 'aria-label': 'Client' }, Object.keys(settings).map((t) => h('button', { type: 'button', 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; page.render() } }, t)))),
+    h('li', h('h3', h('label', { for: 'keyname', style: { font: 'inherit' } }, 'Client name')), h('input', { id: 'keyname', required: true, placeholder: 'Claude Code, Spark worker…', value: state.clientName || '', autocomplete: 'off', 'aria-describedby': 'keyname-err', oninput: (e) => { state.clientName = e.target.value; $('keyname-err').textContent = ''; $('keyname').removeAttribute('aria-invalid') }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); make() } } }),
+      h('p.err', { id: 'keyname-err', role: 'alert' }), h('p.small.soft', 'The name is enough. Settings below follow names such as Claude Code, Codex, opencode, Python, curl or Ollama.')),
     h('li', h('h3', h('label', { for: 'model', style: { font: 'inherit' } }, 'Which model does it ask for?')), h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; page.render() } }, names.map(option), away.length > 0 && h('optgroup', { label: COSTS }, away.map(option)), !names.length && !away.length && h('option', 'Nothing is running')),
       alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name on the Models page, and you can change the model later without touching the client.')),
-    h('li', { 'data-key': state.secret ? 'made' : 'make' }, h('h3', state.secret ? 'Its key is made' : 'A key of its own'), state.secret
-      ? h('p.small.soft', 'It is filled in below, and shown only now. ', row && told(row).length ? capital(told(row).join(', ')) + '. ' : 'It has no limits. ', 'You can change those on the Clients page.')
-      : h('form.stack.close', { onsubmit: make }, h('.pair', h('label', 'Name', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })),
-        h('label', 'Tokens a day', h('input', { id: 'keymost', placeholder: state.board.each.tokens ? `Every client: ${count(state.board.each.tokens)}` : 'No limit', autocomplete: 'off', 'aria-describedby': 'keymost-err', oninput: () => { $('keymost-err').textContent = ''; $('keymost').removeAttribute('aria-invalid') } }))),
-        h('p.err', { id: 'keymost-err', role: 'alert' }), h('div', h('button.main', { type: 'submit' }, 'Make the key')))),
-    h('li', h('h3', 'Its settings'), parts.map(([t, c]) => { const text = (key) => c.replaceAll('YOUR_KEY', key), hasKey = c.includes('YOUR_KEY')
-      return h('.tight', h('p.small.soft', t), code(state.secret ? text(state.secret) : c, !hasKey ? undefined : state.secret ? () => keep(text(state.secret)) : () => make(null, text), hasKey && !state.secret ? 'Make the key and copy' : 'Copy')) }), state.made && heard()))
+    h('li', { 'data-key': state.made ? 'made' : 'make' }, h('h3', state.made ? (keyless ? 'Client added without a key' : 'Its key is made') : 'Access'),
+      state.made
+        ? h('p.small.soft', keyless ? 'Requests without a key, or with no-key, count as this client. Anyone who can reach the gateway can use it. ' : 'It is filled in below, and shown only now. ', row && told(row).length ? capital(told(row).join(', ')) + '. ' : 'It has no limits. ', 'You can change those on the Clients page.')
+        : h('form.stack.close', { onsubmit: make }, h('label', 'Tokens a day', h('input', { id: 'keymost', placeholder: state.board.each.tokens ? `Every client: ${count(state.board.each.tokens)}` : 'No limit', autocomplete: 'off', 'aria-describedby': 'keymost-err', oninput: () => { $('keymost-err').textContent = ''; $('keymost').removeAttribute('aria-invalid') } })),
+          h('label.check', h('input', { type: 'checkbox', id: 'keyless', checked: !!state.keyless, disabled: existingKeyless, onchange: (e) => { state.keyless = e.target.checked; page.render() } }), h('span', 'No API key', h('small.soft', existingKeyless ? ' A keyless client already exists; remove it first.' : ' Requests without a key, or with no-key, use this client.'))),
+          h('p.err', { id: 'keymost-err', role: 'alert' }), h('div', h('button.main', { type: 'submit' }, state.keyless ? 'Add without a key' : 'Make the key')))),
+    state.made && h('li', h('h3', 'Its settings'), keyless && h('p.small.soft', 'No key is required. If your client asks for one, use no-key.'), parts.map(([t, c]) => {
+      const text = keyless ? c : c.replaceAll('YOUR_KEY', state.secret)
+      return h('.tight', h('p.small.soft', t), code(text, keyless ? undefined : () => keep(text), 'Copy'))
+    }), state.made && heard()))
 }
 
 /** Whether the client that was just given a key has got through, and what it got. */
@@ -57,7 +77,7 @@ function heard() {
 }
 
 const connect = () => {
-  Object.assign(state, { secret: '', made: '', heard: null, copied: false, leaving: false })
+  Object.assign(state, { secret: '', made: '', heard: null, copied: false, leaving: false, clientName: '', keyless: false })
   sheet(() => pane({ title: 'Connect a client', sub: 'Point it here once. After that you change models here, and the client never knows.', body: setup(),
     foot: state.leaving ? [h('p', { role: 'alert' }, 'You haven’t copied this key yet, and it won’t be shown again.'), h('button.main', { type: 'button', onclick: () => { state.copied = true; state.leaving = false; copy(state.secret); page.render() } }, 'Copy the key'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Close anyway')]
       : h('button.main', { type: 'button', onclick: shut }, 'Done') }),
@@ -76,7 +96,7 @@ export function tools() {
 
 function tool(k) {
   const u = k.use, most = k.tokens > 0 ? k.tokens : k.tokens === -1 ? 0 : state.board.each.tokens || 0, all = told(k)
-  return h('.row.key-row', { 'data-key': 'key ' + k.id }, h('div', h('h2', k.name), h('p.small.soft', `Ends in ${k.hint}. `, k.used ? `Last used ${ago(k.used)}` : 'Never used')),
+  return h('.row.key-row', { 'data-key': 'key ' + k.id }, h('div', h('h2', k.name), h('p.small.soft', k.keyless ? 'No API key. ' : `Ends in ${k.hint}. `, k.used ? `Last used ${ago(k.used)}` : 'Never used')),
     h('.keyed', h('p', u.requests || u.now ? [h('b', count(u.tokens)), most ? ` of ${count(most)}` : '', ` tokens today, not from a cache, in ${plural(u.requests, 'request')}`] : h('span.soft', 'Not used today')), most > 0 && meter(u.tokens, most),
       h('p.small' + (over(k) ? '.failing' : '.soft'), all.length ? capital(all.join(', ')) : 'No limits', u.refused ? `. Turned away ${plural(u.refused, 'time')} today.` : '', u.refused > 0 && [' ', h('button.link', { type: 'button', onclick: () => limit(k, 'tokens') }, 'Change limit')])),
     h('.acts', h('button', { 'aria-label': 'Limits for ' + k.name, onclick: () => limit(k) }, 'Limits'), h('button.plain.danger', { 'aria-label': 'Remove ' + k.name, onclick: () => drop(k) }, 'Remove')))

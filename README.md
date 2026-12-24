@@ -97,6 +97,8 @@ inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-
 
 Then open the gateway's page. On its own machine, `inferyard open` does that and signs you in. **Connect** makes a key for each client and shows the settings for Claude Code, opencode,
 Codex, Python and curl. It tells you when the client's first request gets through, or what is wrong if it doesn't.
+A client can also be added without a key on **Clients → Connect a client → No API key**: requests with no key, or with
+`no-key` as a placeholder, count as that client. Only one keyless client can exist, and anyone who can reach the gateway can use it.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and

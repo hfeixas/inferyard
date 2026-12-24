@@ -1,7 +1,7 @@
 // What every page is made of. No framework and no build step: these files are what runs.
 export const $ = (id) => document.getElementById(id)
 export const dialog = $('dialog')
-export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
+export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, clientName: '', keyless: false, name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
 // The public demo reuses these views with an in-memory gateway and no browser storage.

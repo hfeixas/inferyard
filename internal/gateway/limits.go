@@ -806,6 +806,8 @@ func (g *Gateway) limits(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) client(r *http.Request) (Key, string) {
 	k, ok := g.store.Client(keyOf(r))
 	switch {
+	case !ok && keyOf(r) == "":
+		return Key{}, "This gateway needs a client key. Make one on its Clients page, or add a keyless client."
 	case !ok:
 		return Key{}, "This gateway doesn't know that key. Make one on its Clients page."
 	case k.over():
