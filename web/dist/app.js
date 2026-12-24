@@ -7,6 +7,7 @@ import { lines } from './map.js'
 import { models, palette } from './models.js'
 import { newer, readProblems, requests } from './requests.js'
 import { heard } from './talks.js'
+import { readTraffic, remember } from './traffic.js'
 import { tools } from './tools.js'
 import { compare, tried } from './try.js'
 import { readUsage, usage } from './usage.js'
@@ -57,7 +58,7 @@ function drawStatus() {
     items.push(h('button.strip-item' + (full ? '.full' : '.near'), { type: 'button', onclick: () => {
       const tight = document.querySelector('.tight')
       route() === 'limits' && tight ? tight.scrollIntoView({ block: 'start' }) : location.hash = '#/limits'
-    } }, icon('limit'), h('span', `${plural(near.length, 'limit')} need attention`)))
+    } }, icon('limit'), h('span', plural(near.length, 'limit needs attention', 'limits need attention'))))
   }
   if (route() !== '') {
     const spent = state.aliases.filter((a) => a.state === 'spent'), down = state.aliases.filter((a) => a.state === 'down')
@@ -70,7 +71,7 @@ function drawStatus() {
   box.hidden = !items.length
 }
 
-let last = '', seen = '', asked = 0, shown = 0
+let last = '', seen = '', asked = 0, shown = 0, displayed
 page.load = async ({ refreshClouds = false } = {}) => {
   if (refreshClouds) seen = null
   const turn = ++asked
@@ -86,7 +87,10 @@ page.load = async ({ refreshClouds = false } = {}) => {
   const selected = dialog.open && route() === 'tools' && state.models.find((m) => m.id === state.name)
   const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, selected, state.accounts, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, autoNow: f.autoNow, board: { ...board, each: board.each || {} } })
-  if (now !== last || catalogue) { last = now; if (route() !== 'usage') page.render() }
+  if (now !== last || catalogue || (!route() && displayed !== state.recent)) {
+    last = now; displayed = state.recent
+    if (route() !== 'usage') page.render()
+  }
 }
 
 // Signing in and out -----------------------------------------------------------------------------------------------------
@@ -96,6 +100,7 @@ page.door = (said = '') => {
   $('status').hidden = true
   if (dialog.open) dialog.close()
   source?.close(); source = null
+  state.recent = displayed = null
   const err = h('p.err', { role: 'alert', id: 'door-err' }, said), go = h('button.main', { type: 'submit' }, 'Sign in')
   const input = h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', required: true, autofocus: true, 'aria-describedby': said ? 'door-err' : false })
   const wrong = (text) => { err.textContent = text; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'door-err'); input.focus() }
@@ -193,11 +198,16 @@ function start() {
     api('GET', '/session').then((info) => drawAccount(info?.user || null)).catch(() => {})
     source?.close()
     source = new EventSource('/api/events')
-    source.addEventListener('hello', (e) => { $('live').textContent = 'Live'; $('live').dataset.state = 'live'; renewed(JSON.parse(e.data).page); page.load().catch(() => {}) })
+    source.addEventListener('hello', (e) => {
+      $('live').textContent = 'Live'; $('live').dataset.state = 'live'
+      renewed(JSON.parse(e.data).page)
+      page.load().catch(() => {})
+      readTraffic(source)
+    })
     source.addEventListener('fleet', () => page.load().catch(() => {}))
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
-      heard(r); tried(r)
+      remember(r); heard(r); tried(r)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
       clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') newer(); if (r.error) readProblems() }, 300) })
     source.onerror = () => { $('live').textContent = 'Reconnecting…'; $('live').dataset.state = 'retry' }
@@ -211,7 +221,7 @@ addEventListener('hashchange', () => {
   state.join = state.secret = state.made = ''; state.heard = null
   if (route() === 'usage') state.usage = null
   if (route() === 'requests') state.requests = null
-  arrived = true; page.render(); scrollTo(0, 0)
+  arrived = true; page.render(); $('workspace').scrollTop = 0
 })
 addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase()

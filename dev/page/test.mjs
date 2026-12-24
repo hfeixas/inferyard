@@ -38,6 +38,11 @@ async function open(width, scheme, signedIn = true) {
   page.on('pageerror', (e) => page.errors.push(e.message))
   return page
 }
+const overflow = (page) => page.evaluate(() => {
+  const view = document.getElementById('workspace')
+  return Math.max(document.documentElement.scrollWidth - innerWidth, view.scrollWidth - view.clientWidth)
+})
+
 async function check(page, where) {
   await page.evaluate(axe)
   const found = await page.evaluate(async () => (await axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] })).violations
@@ -71,7 +76,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const page = await open(390, 'light')
   for (const [name, at] of Object.entries(pages)) {
     await page.goto(base + '/' + at); await page.waitForSelector('main h1'); await page.waitForTimeout(400)
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    const over = await overflow(page)
     say(over <= 0, `${name} fits a phone`, `${over} pixels too wide`)
     const small = await page.evaluate(() => [...document.querySelectorAll('main button, nav a, main select, main input')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.height < 24 }).map((e) => e.textContent || e.id))
     say(!small.length, `${name}: everything is large enough to touch`, small.slice(0, 5).join(', '))
@@ -481,7 +486,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     })
     await page.goto(base + '/#/tools'); await page.waitForSelector('main h1')
     const strip = await page.locator('#status').innerText()
-    say(/1 name stopped by a limit/.test(strip) && /1 limit need attention/.test(strip), 'the compact status strip says what needs attention on other pages', strip)
+    say(/1 name stopped by a limit/.test(strip) && /1 limit needs attention/.test(strip), 'the compact status strip says what needs attention on other pages', strip)
     await page.goto(base + '/#/'); await page.waitForSelector('main .home h1')
     await page.locator('.fix-limit').first().click(); await page.waitForSelector('dialog[open]')
     say(await page.locator('#tokens').count() === 1 && /Tokens a day/.test(await page.locator('dialog').innerText()), 'a used-up name opens the exact limit that stops it')
@@ -502,12 +507,12 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
       } catch { /* the page closed as it was fetched */ }
     })
     await page.goto(base + '/#/'); await page.waitForSelector('main .home h1'); await page.waitForTimeout(600)
-    const wide = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, p: document.querySelector('.name footer p')?.getBoundingClientRect().width || 0, lines: document.querySelectorAll('svg.lines g').length, cols: getComputedStyle(document.querySelector('.map')).gridTemplateColumns.split(' ').length }))
-    say(wide.doc <= 0 && wide.p > 100, 'a long client name fits a phone without crushing the description', JSON.stringify(wide))
+    const wide = await page.evaluate(() => ({ p: document.querySelector('.name footer p')?.getBoundingClientRect().width || 0, lines: document.querySelectorAll('svg.lines g').length, cols: getComputedStyle(document.querySelector('.map')).gridTemplateColumns.split(' ').length }))
+    say(await overflow(page) <= 0 && wide.p > 100, 'a long client name fits a phone without crushing the description', JSON.stringify(wide))
     say(wide.lines > 0 && wide.cols === 2, 'the wiring diagram stays on a phone as a rail', JSON.stringify(wide))
     await page.goto(base + '/#/machines'); await page.waitForSelector('.cards .card')
-    const mach = await page.evaluate(() => { const card = document.querySelector('.cards .card'), st = card.querySelector('.state'); return { doc: document.documentElement.scrollWidth - innerWidth, state: Math.round(st.getBoundingClientRect().width), over: st.scrollWidth > st.clientWidth + 1 } })
-    say(mach.doc <= 0 && !mach.over && mach.state >= 50, 'and a long machine name keeps its status whole', JSON.stringify(mach))
+    const mach = await page.evaluate(() => { const st = document.querySelector('.cards .card .state'); return { state: Math.round(st.getBoundingClientRect().width), over: st.scrollWidth > st.clientWidth + 1 } })
+    say(await overflow(page) <= 0 && !mach.over && mach.state >= 50, 'and a long machine name keeps its status whole', JSON.stringify(mach))
     await page.context().close()
   }
   { // empty pages keep a next step

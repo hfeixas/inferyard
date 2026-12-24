@@ -1,6 +1,7 @@
 // A disposable fleet for the public demo. Only request metadata is kept, in this module.
 const hour = 3600000
 const iso = ms => new Date(ms).toISOString()
+const ended = r => Date.parse(r.at) + r.ms
 const unique = values => [...new Set(values.filter(Boolean))]
 const deep = 'DeepSeek-V4.1-Flash', qwen = 'Qwen4-35B-A3B-4bit', small = 'Mistral-5-Nano-Q4_K_M', gemma = 'Gemma-5-27B-it-Q6_K'
 
@@ -21,14 +22,14 @@ function sampleHistory(all, tools) {
   // Bursts of related requests, with heavier traffic during the last hour.
   for (let i = 0; i < 480; i++) {
     const age = i < 32 ? i / 32 : i < 200 ? 1 + 23 * ((i - 32) / 168) ** 1.4 : 24 + 696 * ((i - 200) / 280) ** 2
-    const { m, x } = all[[0, 2, 0, 1, 2, 3, 0][i % 7]]
+    const { m, s, x } = all[[0, 2, 0, 1, 2, 3, 0][i % 7]]
     const { name, id } = tools[i % tools.length]
     for (let j = 0; j <= i % 6; j++) {
       const input = 720 + (i * 353 + j * 2557) % 14400, out = 52 + (i * 479 + j * 197) % 790
       const firstMs = 82 + (i * 43 + j * 135) % 490
       const row = {
         at: iso(now - 12000 - age * hour - j * 11500), talk: 'sample-' + i, client: name, key: id,
-        asked: x.id === deep ? 'coding' : x.id === small ? 'fast' : 'review', model: x.id, machine: m.name,
+        asked: x.id === deep ? 'coding' : x.id === small ? 'fast' : 'review', model: x.id, machine: m.name, place: s.place,
         in: input, cached: Math.floor(input * (j ? .8 : .45)), out, firstMs, ms: firstMs + Math.round(out * 1000 / x.speed.write), status: 200,
       }
       if (i % 73 === 16 && !j) Object.assign(row, { status: 503, error: 'The server stopped responding', ms: 30000, firstMs: 0, in: 0, cached: 0, out: 0 })
@@ -67,7 +68,8 @@ function history(rows, q, whole) {
     (!q.get('again') || r.again) && (!q.get('trial') || (r.asked === q.get('trial') && r.trial === 'new')) &&
     (!search || [r.asked, r.client, r.model, r.machine, r.error].join(' ').toLowerCase().includes(search)))
   const items = whole ? groups(matches, 'talk').map(({ name, items, ...stats }) => ({
-    ...stats, id: name, client: items[0].client, at: items.at(-1).at, last: items[0].at,
+    ...stats, id: name, client: items[0].client, at: items.at(-1).at,
+    last: iso(items.reduce((last, r) => Math.max(last, ended(r)), 0)),
     names: unique(items.map(r => r.asked)), models: unique(items.map(r => r.model)), again: items.reduce((n, r) => n + (r.again?.tokens || 0), 0),
   })) : matches
   const failed = items.filter(r => r.error || r.failed)
@@ -81,9 +83,11 @@ function history(rows, q, whole) {
 }
 
 function usage(rows, hours) {
-  const step = hours * hour / 48, from = Date.now() - hours * hour
-  const buckets = Array.from({ length: 48 }, () => [])
-  for (const r of rows) buckets[Math.max(0, Math.min(47, Math.floor((Date.parse(r.at) - from) / step)))].push(r)
+  const step = hours === 1 ? 120000 : hours === 24 ? hour / 2 : hours === 168 ? 3 * hour : 24 * hour
+  const zone = new Date().getTimezoneOffset() * 60000
+  const from = Math.floor((Date.now() - zone) / step) * step + zone - hours * hour
+  const buckets = Array.from({ length: hours * hour / step + 1 }, () => [])
+  for (const r of rows) buckets[Math.floor((Date.parse(r.at) - from) / step)].push(r)
   const by = key => groups(rows, key).map(({ items, ...stats }) => stats).sort((a, b) => b.requests - a.requests)
   return {
     requests: rows.length, cost: 0, clients: by('client'), models: by('model'), runs: [],
@@ -195,14 +199,18 @@ export function createSimulation(start = {}) {
       return { kind, model: x?.id, machine: m?.name, targets, target: targets[0] }
     })
     const autoNow = Object.fromEntries([...pending].filter(r => r.asked === 'auto').map(r => [r.place + ' ' + r.model, 1]))
-    return { aliases: names, machines, board, auto: picks, autoNow, problems: day.filter(r => r.error).slice(0, 4) }
+    return { aliases: names, machines, board, auto: picks, autoNow, recent: day.slice(0, 32).reverse(), problems: day.filter(r => r.error).slice(0, 4) }
   }
 
+  function trialRows(alias) {
+    const since = Date.parse(alias.trial.since)
+    return log.filter(r => r.trial && r.asked === alias.name && ended(r) >= since)
+  }
   async function send(asked, key, play) {
     const board = limits(), tool = board.keys.find(t => t.id === key)
     const alias = aliases.find(a => a.name === asked)
     const trial = alias?.trial
-    const test = trial && log.filter(r => r.asked === asked && r.at >= trial.since).length % (100 / trial.share) === 0
+    const test = trial && trialRows(alias).length % (100 / trial.share) === 0
     const targets = alias?.targets || [asked]
     const { m, s, x, path } = resolve(test ? [trial.model, ...targets] : targets, board)
     const denied = tool && (full(tool, board.each) || (tool.until && Date.parse(tool.until) < Date.now()) ||
@@ -214,6 +222,7 @@ export function createSimulation(start = {}) {
       trial: trial ? (test && !path.length ? 'new' : 'usual') : undefined,
     }
     if (denied || !x) {
+      if (denied) Object.assign(r, { machine: '', place: '', model: '', path: [] })
       r.status = denied || path.some(p => p.what.includes('limit')) ? 429 : 503
       r.error = denied ? 'Check the limits and allowed models for ' + tool.name : r.status === 429 ? 'No model has capacity under the current limits' : 'No model is available'
     } else {
@@ -225,7 +234,8 @@ export function createSimulation(start = {}) {
       try { await play?.(r, x) } finally { pending.delete(r) }
       r.ms = r.firstMs + Math.round(r.out * 1000 / x.speed.write)
     }
-    r.at = iso(Date.now())
+    // Playback is compressed. End the simulated work now, not several seconds in the future.
+    r.at = iso(Date.now() - r.ms)
     log.unshift(r)
     return r
   }
@@ -259,7 +269,7 @@ export function createSimulation(start = {}) {
       if (method === 'DELETE') delete a.trial
       else if (method === 'PUT') a.trial = { since: a.trial?.model === body.model ? a.trial.since : iso(Date.now()), ...body }
       else {
-        const rows = log.filter(r => r.asked === a.name && r.at >= a.trial.since)
+        const rows = trialRows(a)
         return { ...a.trial, tried: totals(rows.filter(r => r.trial === 'new'), a.trial.model), usual: totals(rows.filter(r => r.trial === 'usual'), a.targets[0]) }
       }
     } else throw new Error('That action requires a connected gateway.')
