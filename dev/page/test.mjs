@@ -45,9 +45,9 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Tools: '#/tools', Machines: '#/machines' }
+const pages = { Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Clients: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
-  ['#/tools', 'button:has-text("Connect a tool")', 'connecting a tool'], ['#/limits', '[aria-label="Limits for Night script"]', 'a tool’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
+  ['#/tools', 'button:has-text("Connect a client")', 'connecting a client'], ['#/limits', '[aria-label="Limits for Night script"]', 'a client’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
   ['#/', '#jump', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/try', 'button:has-text("Add a model")', 'picking a model to try'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
@@ -157,7 +157,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.locator('.model', { hasText: 'Gemma-5-27B' }).getByRole('button', { name: /Use for/ }).click(); await page.locator('.tick', { hasText: 'vision' }).click(); await page.getByRole('button', { name: 'Switch', exact: true }).click(); await says('vision', 'Gemma')
   await page.getByRole('button', { name: 'Edit vision' }).click(); await page.getByRole('button', { name: 'Remove name' }).click(); await row('vision').waitFor({ state: 'detached' }); await undo()
   say(await says('vision', 'Gemma-5-27B-it-Q6_K'), 'a name that was removed can be brought back')
-  // A cloud: only what is set up there, and it can be chosen from its card, for a name, and for a tool.
+  // A cloud: only what is set up there, and it can be chosen from its card, for a name, and for a client.
   const sky = page.locator('.model', { hasText: 'Azure AI Foundry' }); await sky.getByText('Check again').waitFor({ timeout: 20000 })
   say(/15 for chat/.test(await sky.innerText()) && /198 more are listed, but aren’t set up/.test(await sky.innerText()), 'a cloud says how many of its models can answer', await sky.innerText())
   await sky.getByRole('button', { name: 'Choose a model…' }).click(); const picks = await page.locator('.options').innerText()
@@ -168,7 +168,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await sky.getByRole('button', { name: 'Choose a model…' }).click(); await page.keyboard.type('deepseek v4 pro'); await page.keyboard.press('Enter'); await page.locator('.tick', { hasText: 'fast' }).click(); await page.getByRole('button', { name: 'Switch', exact: true }).click(); await says('fast', 'DeepSeek-V4-Pro')
   await row('fast').locator('.ends').waitFor(); say(/^DeepSeek-V4-Pro stops on .*\d{4}$/.test(await row('fast').locator('.ends .busy').innerText()), 'a name says when its model will stop', await row('fast').innerText()); await check(page, 'a name whose model will stop'); await undo(); await says('fast', 'Qwen4'); await row('fast').locator('.ends').waitFor({ state: 'detached' })
   await row('fast').locator('.swap').click(); say(/Cloud, may cost money\s+gpt-6\.3-astra/.test(await page.locator('.options').innerText()), 'and they are in the list for every name'); await page.keyboard.press('Escape')
-  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a tool' }).click(); await page.locator('#model').selectOption('Kimi-K3.1-Pro'); say(/Kimi-K3\.1-Pro/.test(await page.locator('dialog').innerText()) && await page.locator('#model').inputValue() === 'Kimi-K3.1-Pro', 'a tool can be set up to ask for one')
+  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a client' }).click(); await page.locator('#model').selectOption('Kimi-K3.1-Pro'); say(/Kimi-K3\.1-Pro/.test(await page.locator('dialog').innerText()) && await page.locator('#model').inputValue() === 'Kimi-K3.1-Pro', 'a client can be set up to ask for one')
   await page.keyboard.press('Escape'); await page.goto(base + '/#/'); await page.waitForSelector('svg.lines g')
   // Rows that come, go and change places take nobody's focus away.
   const kept = await page.evaluate(async () => {
@@ -186,7 +186,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const save = page.getByRole('button', { name: 'Save' }), at = await save.boundingBox(); await save.click(); const now = await save.boundingBox()
   say(/already/.test(await page.locator('#name-err').innerText()) && await page.evaluate(() => document.activeElement.id === 'name') && at.y === now.y && at.x === now.x, 'a name that is taken is said beside the field, and nothing moves', JSON.stringify([at, now])); await page.keyboard.press('Escape')
   // A key is shown once, so it can't be lost by a stray click.
-  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a tool' }).click(); await page.locator('#keyname').fill('mouse test'); await page.locator('#keymost').fill('2M'); await page.getByRole('button', { name: 'Make the key', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_'))
+  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a client' }).click(); await page.locator('#keyname').fill('mouse test'); await page.locator('#keymost').fill('2M'); await page.getByRole('button', { name: 'Make the key', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_'))
   say(/2M tokens a day/.test(await page.locator('dialog').innerText()), 'a new key can have a limit from the start'); await page.keyboard.press('Escape')
   say(await page.locator('dialog').isVisible() && /won’t be shown again/.test(await page.locator('dialog footer').innerText()), 'a key nobody copied isn’t lost by closing the panel'); await page.getByRole('button', { name: 'Close anyway' }).click(); await page.waitForSelector('dialog', { state: 'hidden' })
   // Requests: sorted by a heading, and still while being read.
@@ -218,7 +218,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   if (term) {
     await Promise.all([page.waitForResponse((r) => /\/api\/requests\?.*search=/.test(r.url())), page.locator('#search').fill(term)])
     await page.waitForFunction((t) => { const rows = [...document.querySelectorAll('.blocks tbody tr')]; return rows.length > 0 && rows.every((r) => r.innerText.includes(t)) }, term)
-    say(true, 'requests can be searched by what was asked or by which tool asked')
+    say(true, 'requests can be searched by what was asked or by which client asked')
   }
   await page.locator('#search').fill('zzzz-no-such-request'); await page.waitForSelector('.nothing')
   say(/No request/.test(await page.locator('.nothing').innerText()) && await page.getByRole('button', { name: 'Clear filters' }).isVisible(), 'a search with no results says so and offers a way back')
@@ -274,7 +274,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const saves = async () => { await to(/^Save/); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' }) }
   const dial = async (id) => { const field = page.locator('dialog #' + id); if (!(await field.isVisible())) { await page.locator(`dialog details.dial:has(#${id}) > summary`).click(); await field.waitFor({ state: 'visible' }) } return field }
   const board = (name) => page.locator('.board tr', { hasText: name }).first().innerText()
-  await page.goto(base + '/#/tools'); await page.waitForSelector('.key-row'); await opens('Connect a tool')
+  await page.goto(base + '/#/tools'); await page.waitForSelector('.key-row'); await opens('Connect a client')
   await page.locator('#keyname').focus(); await page.keyboard.type('keyboard test'); await press('Enter') // Enter in a field is enough
   await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_')); say(true, 'keyboard: made a key')
   // Its limits, and what they stop.
@@ -294,18 +294,18 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   say(await page.evaluate(() => document.activeElement.getAttribute('aria-pressed')) === 'true', 'picking a model keeps your place', await focused()); await saves()
   const row = page.locator('.key-row', { hasText: 'keyboard test' })
   await row.filter({ hasText: '1.5M tokens a day' }).waitFor() // the page reads them back from the gateway
-  say(/1\.5M tokens a day, never a cloud, 2 at once, 60 a minute, only fast/.test(await row.innerText()), 'keyboard: gave it limits, beside the ones every tool has', await row.innerText())
+  say(/1\.5M tokens a day, never a cloud, 2 at once, 60 a minute, only fast/.test(await row.innerText()), 'keyboard: gave it limits, beside the ones every client has', await row.innerText())
   const no = await ask('coding'); say(no.status === 403 && /It may ask for fast/.test(await no.text()), 'a model it may not ask for is refused', String(no.status))
   await page.waitForFunction(() => [...document.querySelectorAll('.key-row')].some((r) => /Turned away 1 time today/.test(r.innerText)), null, { timeout: 8000 }); say(true, 'and the page says so')
   // Limits on everything else, from the board.
   await page.goto(base + '/#/limits'); await page.waitForSelector('.board')
-  await opens('Limits for Every tool'); await (await dial('perMinute')).fill('1'); await saves()
-  await page.waitForFunction(() => /keyboard test[^]*of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'a limit for every tool shows on each one without its own')
+  await opens('Limits for Every client'); await (await dial('perMinute')).fill('1'); await saves()
+  await page.waitForFunction(() => /keyboard test[^]*of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /keyboard test/.test(r.innerText))?.innerText)); say(true, 'a limit for every client shows on each one without its own')
   const first = await ask('fast'), second = await ask('fast'), told = await second.text()
   say(first.ok && second.status === 429 && /1 request a minute/.test(told), 'and holds from the next request', `${first.status}, ${second.status} ${told}`); await first.text()
   await opens('Limits for keyboard test'); await (await dial('perMinute')).fill('no limit'); await saves()
-  const third = await ask('fast'); say(third.ok, 'a tool can be let off it', String(third.status)); await third.text()
-  await opens('Limits for Every tool'); await (await dial('perMinute')).fill(''); await saves()
+  const third = await ask('fast'); say(third.ok, 'a client can be let off it', String(third.status)); await third.text()
+  await opens('Limits for Every client'); await (await dial('perMinute')).fill(''); await saves()
   await page.locator('.board tr', { hasText: 'studio' }).first().locator('.cell').first().focus(); await press('Enter'); await page.waitForSelector('dialog[open]')
   say(await focused() === 'tokens', 'a figure opens its own limit', await focused()); await page.keyboard.type('1'); say(/used already, so this stops it until midnight/.test(await page.locator('dialog').innerText()), 'a limit that would stop it now says so before it is saved'); await saves()
   await page.waitForFunction(() => /of 1\b/.test([...document.querySelectorAll('.board tr')].find((r) => /^studio/.test(r.innerText))?.innerText)); say(true, 'keyboard: gave a machine a limit')
@@ -442,7 +442,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   await page.waitForFunction(() => /heron is ready, with 2 models/.test(document.querySelector('#toast').innerText)); const its = page.locator('.clouds .card', { hasText: 'heron' })
   await page.waitForFunction(() => /Key ends in 1111/.test(document.querySelector('.clouds')?.innerText)); say(/2 models/.test(await its.innerText()) && !flown.length, 'keyboard: added a cloud, and nothing was asked of it', await its.innerText()); await check(page, 'Machines, with a cloud')
   const as = { headers: { Authorization: 'Bearer ' + admin } }, its2 = await (await fetch(base + '/api/keys', { ...as, method: 'POST', body: '{"name":"heron test"}' })).json(), fly = () => fetch(base + '/v1/chat/completions', { method: 'POST', headers: { Authorization: 'Bearer ' + its2.secret }, body: JSON.stringify({ model: 'heron/heron-1', messages: [{ role: 'user', content: 'Hello' }] }) })
-  const up = await fly(); say(up.ok && /Hello from above/.test(await up.text()) && flown.join() === 'heron-1', 'a tool can ask for its models', `${up.status} ${flown}`)
+  const up = await fly(); say(up.ok && /Hello from above/.test(await up.text()) && flown.join() === 'heron-1', 'a client can ask for its models', `${up.status} ${flown}`)
   await page.goto(base + '/#/'); await page.waitForFunction(() => /heron\s+Cloud/.test(document.querySelector('.yard')?.innerText)); await page.locator('.machine', { hasText: 'heron' }).getByRole('button', { name: 'Choose a model…' }).click()
   say(/heron-1-mini/.test(await page.locator('.options').innerText()), 'and they can be chosen for a name'); await press('Escape')
   good = 'sk-made-up-by-the-test-3333'; await page.goto(base + '/#/machines'); await opens('New key for heron'); await page.keyboard.type(good); await press('Enter'); await page.waitForSelector('dialog', { state: 'hidden' })
@@ -503,7 +503,7 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     })
     await page.goto(base + '/#/'); await page.waitForSelector('main .home h1'); await page.waitForTimeout(600)
     const wide = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, p: document.querySelector('.name footer p')?.getBoundingClientRect().width || 0, lines: document.querySelectorAll('svg.lines g').length, cols: getComputedStyle(document.querySelector('.map')).gridTemplateColumns.split(' ').length }))
-    say(wide.doc <= 0 && wide.p > 100, 'a long tool name fits a phone without crushing the description', JSON.stringify(wide))
+    say(wide.doc <= 0 && wide.p > 100, 'a long client name fits a phone without crushing the description', JSON.stringify(wide))
     say(wide.lines > 0 && wide.cols === 2, 'the wiring diagram stays on a phone as a rail', JSON.stringify(wide))
     await page.goto(base + '/#/machines'); await page.waitForSelector('.cards .card')
     const mach = await page.evaluate(() => { const card = document.querySelector('.cards .card'), st = card.querySelector('.state'); return { doc: document.documentElement.scrollWidth - innerWidth, state: Math.round(st.getBoundingClientRect().width), over: st.scrollWidth > st.clientWidth + 1 } })

@@ -12,14 +12,14 @@ export function usage() {
   if (!u) { readUsage(); return h('p.soft', 'Reading the log…') }
   const sum = (k) => u.clients.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
   const period = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; readUsage() } }, t)))
-  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), h('.buttons', period, u.requests > 0 && h('a.button', { href: demo ? page.simulation.csv(state.hours) : '/api/usage.csv?hours=' + state.hours, download: demo ? 'inferyard-demo.csv' : '', 'aria-label': 'Download usage as CSV', title: 'Download usage as CSV' }, icon('save'), h('span.dl', 'Download'))))
+  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your clients asked for. Inferyard keeps the counts, and never what was said.')), h('.buttons', period, u.requests > 0 && h('a.button', { href: demo ? page.simulation.csv(state.hours) : '/api/usage.csv?hours=' + state.hours, download: demo ? 'inferyard-demo.csv' : '', 'aria-label': 'Download usage as CSV', title: 'Download usage as CSV' }, icon('save'), h('span.dl', 'Download'))))
   if (!u.requests) return h('div', head, h('.panel.row.empty-state', h('p.soft', 'No requests in this period.'), h('.buttons',
     state.hours !== 168 && state.hours !== 720 && h('button', { type: 'button', onclick: () => { state.hours = 168; readUsage() } }, 'Show the week'),
     h('a.button', { href: '#/try' }, 'Try models'), h('a.button', { href: '#/machines' }, 'Machines'))))
   const legend = h('.legend', h('span', h('i.kept'), 'Read from a cache'), h('span', h('i'), 'Not cached'))
   const paid = u.cost > 0 || u.unpriced > 0, costs = (r) => paid ? [r.cost || r.unpriced ? bill(r) : '–'] : []
   const inMoney = u.cost > 0 && state.inMoney
-  const groups = [['By tool', 'clients', 1], ['By run', 'runs', 0]].filter(([, k, n]) => u[k].length > n)
+  const groups = [['By client', 'clients', 1], ['By run', 'runs', 0]].filter(([, k, n]) => u[k].length > n)
   return h('div', head,
     h('section.panel', { 'aria-label': 'In all' }, h('dl.figures' + (paid ? '.four' : ''), [['Requests', count(u.requests), sum('failed') ? h('a.failing', { href: `#/requests?failed=1&hours=${state.hours}` }, `${count(sum('failed'))} failed`) : 'None failed'], ['Tokens read', count(input), input ? `${Math.round(cached / input * 100)}% came from a cache` : ''], ['Tokens written', count(sum('out')), ''], ...(paid ? [['Spent at clouds', money(u.cost), u.unpriced > 0 ? h('button.link', { onclick: prices }, `${plural(u.unpriced, 'request')} had no price`) : 'By the prices you set']] : [])].map(([t, n, more]) => h('div', h('dt', t), h('dd', n, more && h('small', more)))))),
     u.series && h('section.panel', { 'aria-label': 'Over time' }, h('.title', h('h2', inMoney ? 'Dollars over time' : 'Tokens over time'), h('.buttons', !inMoney && legend.cloneNode(true),

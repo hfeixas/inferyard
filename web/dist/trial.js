@@ -83,7 +83,7 @@ function compared(name) {
         a.idle && h('p.busy', `${a.idle} Until it is back, ${a.targets[0]} gets them all.`),
         !d ? h('p.soft', 'Reading the log…') : h('table.versus', h('thead', h('tr', h('td'), h('th', { scope: 'col' }, h('small', 'Usual'), d.usual.name), h('th', { scope: 'col' }, h('small', 'On trial'), d.tried.name))),
           h('tbody', rows.filter(([label]) => label !== 'Cost' || money).map((r) => h('tr', h('th', { scope: 'row' }, r[0]), cell(d.usual, d.tried, r), cell(d.tried, d.usual, r))))),
-        d?.tried.lost > 0 && h('p.small.soft', `${plural(d.tried.lost, 'request')} got no answer from ${t.model}, and another model answered instead, so your tools never noticed.`),
+        d?.tried.lost > 0 && h('p.small.soft', `${plural(d.tried.lost, 'request')} got no answer from ${t.model}, and another model answered instead, so your clients never noticed.`),
         d && h('p.small.soft', few ? `Too early to compare: wait until each has had ${FEW} conversations. ` : 'Each had its own conversations, so a small difference may mean nothing. ', 'How good the answers are, only you can tell. ', h('a', { href: `#/requests?by=talk&hours=720&trial=${encodeURIComponent(name)}`, onclick: shut }, 'Its conversations'))],
       foot: [wrong, h('button.main', { type: 'button', onclick: act(async () => { shut(); await use(t.model, name) }) }, 'Use it for all'), h('button', { type: 'button', onclick: end }, 'End the trial'), h('button.plain.end', { type: 'button', onclick: shut }, 'Close')] })
   }, { live: true })

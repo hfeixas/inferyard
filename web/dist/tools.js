@@ -1,4 +1,4 @@
-// Tools: the keys they came with, and how to connect another.
+// Clients: the keys they came with, and how to connect another.
 import { $, answers, api, ago, askable, capital, cloudChat, code, COSTS, copy, count, dialog, h, icon, isAuto, listed, meter, page, pane, plural, sheet, shut, span, state, status, sure, toast } from './ui.js'
 import { amount, keyRows, limit, over, told } from './limits.js'
 
@@ -15,7 +15,7 @@ const settings = {
   'Anything else': (u, k, m) => [['Address, for OpenAI’s format', u + '/v1'], ['Address, for Claude’s format', u], ['Key', k], ['Model', m]],
 }
 
-/** Connecting a tool: which one, what it asks for, a key, and its settings. */
+/** Connecting a client: which one, what it asks for, a key, and its settings. */
 function setup() {
   const names = askable().filter((n) => !n.endsWith('*')), away = cloudChat().filter((n) => !names.includes(n)), option = (n) => h('option', { value: n, selected: n === state.name }, n)
   if (!names.includes(state.name) && !away.includes(state.name)) state.name = names[0] || away[0] || ''
@@ -36,19 +36,19 @@ function setup() {
   const keep = async (text) => { state.copied = true; state.leaving = false; await copy(text); page.render() }
   const row = state.secret && keyRows().find((k) => k.id === state.made.id), parts = settings[state.tool](location.origin, 'YOUR_KEY', state.name || 'MODEL', room)
   return h('ol.steps',
-    h('li', h('h3', 'Which tool?'), h('.chips', { role: 'group', 'aria-label': 'Tool' }, Object.keys(settings).map((t) => h('button', { type: 'button', 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; page.render() } }, t)))),
+    h('li', h('h3', 'Which client?'), h('.chips', { role: 'group', 'aria-label': 'Client' }, Object.keys(settings).map((t) => h('button', { type: 'button', 'aria-pressed': String(t === state.tool), onclick: () => { state.tool = t; page.render() } }, t)))),
     h('li', h('h3', h('label', { for: 'model', style: { font: 'inherit' } }, 'Which model does it ask for?')), h('select', { id: 'model', onchange: (e) => { state.name = e.target.value; page.render() } }, names.map(option), away.length > 0 && h('optgroup', { label: COSTS }, away.map(option)), !names.length && !away.length && h('option', 'Nothing is running')),
-      alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name on the Models page, and you can change the model later without touching the tool.')),
+      alias || isAuto(state.name) ? null : h('p.small.soft', 'This is a model’s own name. Add a name on the Models page, and you can change the model later without touching the client.')),
     h('li', { 'data-key': state.secret ? 'made' : 'make' }, h('h3', state.secret ? 'Its key is made' : 'A key of its own'), state.secret
-      ? h('p.small.soft', 'It is filled in below, and shown only now. ', row && told(row).length ? capital(told(row).join(', ')) + '. ' : 'It has no limits. ', 'You can change those on the Tools page.')
+      ? h('p.small.soft', 'It is filled in below, and shown only now. ', row && told(row).length ? capital(told(row).join(', ')) + '. ' : 'It has no limits. ', 'You can change those on the Clients page.')
       : h('form.stack.close', { onsubmit: make }, h('.pair', h('label', 'Name', h('input', { id: 'keyname', placeholder: state.tool, autocomplete: 'off' })),
-        h('label', 'Tokens a day', h('input', { id: 'keymost', placeholder: state.board.each.tokens ? `Every tool: ${count(state.board.each.tokens)}` : 'No limit', autocomplete: 'off', 'aria-describedby': 'keymost-err', oninput: () => { $('keymost-err').textContent = ''; $('keymost').removeAttribute('aria-invalid') } }))),
+        h('label', 'Tokens a day', h('input', { id: 'keymost', placeholder: state.board.each.tokens ? `Every client: ${count(state.board.each.tokens)}` : 'No limit', autocomplete: 'off', 'aria-describedby': 'keymost-err', oninput: () => { $('keymost-err').textContent = ''; $('keymost').removeAttribute('aria-invalid') } }))),
         h('p.err', { id: 'keymost-err', role: 'alert' }), h('div', h('button.main', { type: 'submit' }, 'Make the key')))),
     h('li', h('h3', 'Its settings'), parts.map(([t, c]) => { const text = (key) => c.replaceAll('YOUR_KEY', key), hasKey = c.includes('YOUR_KEY')
       return h('.tight', h('p.small.soft', t), code(state.secret ? text(state.secret) : c, !hasKey ? undefined : state.secret ? () => keep(text(state.secret)) : () => make(null, text), hasKey && !state.secret ? 'Make the key and copy' : 'Copy')) }), state.made && heard()))
 }
 
-/** Whether the tool that was just given a key has got through, and what it got. */
+/** Whether the client that was just given a key has got through, and what it got. */
 function heard() {
   const r = state.heard
   if (!r) return h('.heard', { role: 'status' }, status('loading', 'Waiting'), h('p', `Start ${state.made.name} and ask it anything. Its first request will show up here once it is answered.`))
@@ -58,20 +58,20 @@ function heard() {
 
 const connect = () => {
   Object.assign(state, { secret: '', made: '', heard: null, copied: false, leaving: false })
-  sheet(() => pane({ title: 'Connect a tool', sub: 'Point it here once. After that you change models here, and the tool never knows.', body: setup(),
+  sheet(() => pane({ title: 'Connect a client', sub: 'Point it here once. After that you change models here, and the client never knows.', body: setup(),
     foot: state.leaving ? [h('p', { role: 'alert' }, 'You haven’t copied this key yet, and it won’t be shown again.'), h('button.main', { type: 'button', onclick: () => { state.copied = true; state.leaving = false; copy(state.secret); page.render() } }, 'Copy the key'), h('button', { type: 'button', onclick: () => dialog.close() }, 'Close anyway')]
       : h('button.main', { type: 'button', onclick: shut }, 'Done') }),
   { live: true, wide: true, keep: () => { if (!state.secret || state.copied || state.heard || state.leaving) return false; state.leaving = true; page.render(); return true } })
 }
 
-const drop = (k) => sure(`Remove the key “${k.name}”?`, 'Any tool using it stops working at once.', 'Remove it', async () => { await api('DELETE', '/keys/' + k.id); dialog.close(); await page.load(); page.render(); toast('Removed') }, 'Keep it')
+const drop = (k) => sure(`Remove the key “${k.name}”?`, 'Any client using it stops working at once.', 'Remove it', async () => { await api('DELETE', '/keys/' + k.id); dialog.close(); await page.load(); page.render(); toast('Removed') }, 'Keep it')
 
 export function tools() {
   const keys = keyRows()
   if (!state.board) return h('p.soft', 'One moment…')
-  if (!keys.length) return h('.empty', h('h1', 'Connect your first tool'), h('p.soft', 'Point it here once. After that you change models here, and the tool never knows.'), h('div', h('button.main', { onclick: connect }, icon('plus'), 'Connect a tool')))
-  return h('div', h('.head', h('div', h('h1', 'Tools'), h('p', 'Each has a key of its own, so you can see what it uses, limit it, or cut it off.')), h('button.main', { onclick: connect }, icon('plus'), 'Connect a tool')),
-    h('section.panel', { 'aria-label': 'Tools' }, keys.map(tool)))
+  if (!keys.length) return h('.empty', h('h1', 'Connect your first client'), h('p.soft', 'Point it here once. After that you change models here, and the client never knows.'), h('div', h('button.main', { onclick: connect }, icon('plus'), 'Connect a client')))
+  return h('div', h('.head', h('div', h('h1', 'Clients'), h('p', 'Each has a key of its own, so you can see what it uses, limit it, or cut it off.')), h('button.main', { onclick: connect }, icon('plus'), 'Connect a client')),
+    h('section.panel', { 'aria-label': 'Clients' }, keys.map(tool)))
 }
 
 function tool(k) {

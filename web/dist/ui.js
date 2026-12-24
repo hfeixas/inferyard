@@ -211,5 +211,5 @@ export const age = (x) => [x?.made && 'from ' + inUTC(x.made * 1000, { month: 's
 export const COSTS = 'Cloud, may cost money'
 export const isAuto = (t) => /^auto(:|$)/i.test(t)
 export const anyAuto = () => state.auto.some((a) => a.model)
-/** What a tool can ask for: your names, auto, and the models on your machines. */
+/** What a client can ask for: your names, auto, and the models on your machines. */
 export const askable = () => [...new Set([...state.aliases.map((a) => a.name), ...(anyAuto() ? ['auto'] : []), ...[...live()].filter((a) => a.x.kind === 'chat' && !a.s.cloud).map((a) => a.x.id)])]

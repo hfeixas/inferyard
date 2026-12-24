@@ -42,7 +42,7 @@ async function ask(was) {
     busy = false; go.ariaDisabled = null; told.textContent = ''
   }
   draw()
-  sheet(() => pane({ title: was ? `A new key for ${was.name}` : 'Add a cloud', sub: was ? 'The old one is used until this one is accepted.' : 'The gateway asks it directly. Nothing is sent there until a tool asks for one of its models, or a name leads to one.', save,
+  sheet(() => pane({ title: was ? `A new key for ${was.name}` : 'Add a cloud', sub: was ? 'The old one is used until this one is accepted.' : 'The gateway asks it directly. Nothing is sent there until a client asks for one of its models, or a name leads to one.', save,
     body: [!was && h('label', 'Which one?', which), rest, bad, h('p.small.soft', 'The key is kept on the gateway, in a file only it can read. It goes to this cloud alone, and isn’t shown again.')],
     foot: [go, h('button', { type: 'button', onclick: shut }, 'Cancel'), told] }))
   ;(was ? key : which).focus()
@@ -57,7 +57,7 @@ function card(m) {
   const s = m.servers[0], a = mine(m), row = rowOf('machine ' + m.id), refused = s.state === 'needs-key'
   return h('section.panel.card', { 'data-key': 'cloud ' + m.id, 'aria-label': called(m) },
     h('header', h('div', h('h2', called(m)), h('p.small.soft', [called(m) !== s.name && s.engine !== 'other' && s.name, s.engine === 'other' && a && new URL(a.base).host, a?.hint && `Key ends in ${a.hint}`].filter(Boolean).join(', ') || 'Cloud')), status(refused ? 'needs-key' : s.shared ? 'ready' : 'off')),
-    h('ul', h('li', h('div', h('b', plural(s.count, 'model')), h('p.small.soft', refused ? s.why : s.why ? `${s.why} It is asked again soon.` : s.checking ? `Finding out which it answers with. ${s.checking} to go.` : 'May cost money. Asked only when a tool or a name wants one.')),
+    h('ul', h('li', h('div', h('b', plural(s.count, 'model')), h('p.small.soft', refused ? s.why : s.why ? `${s.why} It is asked again soon.` : s.checking ? `Finding out which it answers with. ${s.checking} to go.` : 'May cost money. Asked only when a client or a name wants one.')),
       h('.acts', refused ? h('button', { onclick: () => ask(a), 'aria-label': `New key for ${m.name}` }, 'New key') : s.shared ? h('button.plain', { onclick: () => share(s.place, false), 'aria-label': `Stop using ${called(m)}` }, 'Stop using') : h('button', { onclick: () => share(s.place, true), 'aria-label': `Use ${called(m)}` }, 'Use')))),
     h('footer', h('span.small.soft', held(row)), h('.acts', !refused && h('button.plain', { onclick: () => ask(a), 'aria-label': `New key for ${m.name}` }, 'New key'), limitButton(row), h('button.plain.danger', { 'aria-label': 'Remove ' + called(m), onclick: () => drop(m) }, 'Remove'))))
 }

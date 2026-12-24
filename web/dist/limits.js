@@ -23,7 +23,7 @@ const shown = (kind, n) => kind === 'cloud' && n === 0 ? 'Never' : much(kind, n)
 const away = ['cloud', 'money', 'month']
 const inUse = () => { const b = state.board, rows = [b.all, b.each, ...b.keys, ...b.models]; return Object.keys(kinds).filter((k) => !away.includes(k) || state.clouds.length > 0 || rows.some((r) => holds(r, k) !== undefined || (r.use && kinds[k].used(r.use) > 0))) }
 
-/** What holds for a row: its own limit, or for a tool the one every tool has. */
+/** What holds for a row: its own limit, or for a client the one every client has. */
 function holds(row, kind) {
   const own = row[kind]
   if (row.kind !== 'key') return own || (kind === 'cloud' && own === 0) ? own : undefined
@@ -48,7 +48,7 @@ const scopeOf = (of) => {
   const b = state.board
   if (!b) return null
   if (of === 'all') return { ...b.all, name: 'Everything together' }
-  if (of === 'each') return { ...b.each, id: 'each', name: 'Every tool', kind: 'each' }
+  if (of === 'each') return { ...b.each, id: 'each', name: 'Every client', kind: 'each' }
   if (of.startsWith('key ')) return keyRows().find((k) => 'key ' + k.id === of)
   const r = rowOf(of)
   return r && (of.startsWith('machine ') || of.startsWith('model ') ? { ...r, kind: of.split(' ')[0] } : r)
@@ -92,16 +92,16 @@ const tight = (all) => all.length > 0 && h('ul.panel.tight', { 'aria-label': 'Li
 export function limits() {
   const b = state.board
   if (!b) return h('p.soft', 'One moment…')
-  const all = { ...b.all, name: 'Everything together' }, each = { ...b.each, id: 'each', name: 'Every tool', kind: 'each' }
+  const all = { ...b.all, name: 'Everything together' }, each = { ...b.each, id: 'each', name: 'Every client', kind: 'each' }
   const left = Math.max(0, new Date(b.ends) - Date.now()), hours = Math.floor(left / 36e5), wait = hours ? `${plural(hours, 'hour')}` : plural(Math.max(1, Math.round(left / 6e4)), 'minute')
   const group = (name, note, rows, more) => rows.length || more ? h('tbody', { 'data-key': 'group ' + name }, h('tr.group', h('th', { colspan: 1 + inUse().length, scope: 'rowgroup' }, name, note && h('small', note), more)), rows) : null
   const others = () => cloudChat().filter((id) => !b.models.some((m) => m.id === 'model ' + id.toLowerCase()))
   return h('div', h('.head', h('div', h('h1', 'Limits'), h('p', `Select any figure to set a limit. Today’s counts start again in ${wait}, at midnight where the gateway runs.`)), state.clouds.length > 0 && h('.buttons', h('button', { type: 'button', onclick: prices, title: 'What cloud models cost' }, 'Set prices'))),
     tight(b.near),
     h('section.panel', { 'aria-label': 'Everything together' }, h('.title', h('h2', 'Everything together')), h('.gauges', { style: { '--n': inUse().length } }, inUse().map((k) => gauge(all, k)))),
-    h('section.panel', { 'aria-label': 'Tools, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
+    h('section.panel', { 'aria-label': 'Clients, machines and models' }, h('table.board' + (inUse().length > 4 ? '.many' : ''), h('colgroup', h('col'), inUse().map(() => h('col'))),
       h('thead', h('tr', h('td'), inUse().map((k) => h('th', { scope: 'col' }, kinds[k].short)))),
-      group('Tools', 'A tool that reaches a limit is told why, and when to ask again.', [row(each, 'For each one without a limit of its own'), ...keyRows().map((k) => row(k, k.use.refused ? `Turned away ${plural(k.use.refused, 'time')} today` : ''))]),
+      group('Clients', 'A client that reaches a limit is told why, and when to ask again.', [row(each, 'For each one without a limit of its own'), ...keyRows().map((k) => row(k, k.use.refused ? `Turned away ${plural(k.use.refused, 'time')} today` : ''))]),
       group('Machines', 'Requests go to the next choice, or wait their turn.', b.machines.map((m) => row({ ...m, kind: 'machine' }, m.id.startsWith('machine cloud:') ? 'A cloud' : m.here ? '' : 'Offline'))),
       group('Models', b.models.some((m) => m.paid) ? 'Those at a cloud can be limited in dollars.' : '', b.models.map((m) => row({ ...m, kind: 'model' }, !m.here ? 'Not running' : m.paid && (m.unpriced ? 'At a cloud, without a price' : 'At a cloud'))),
         others().length > 0 && h('button.plain', { type: 'button', onclick: (e) => another(e.currentTarget, others) }, icon('plus'), 'Another cloud model')))), priceNote())
@@ -115,7 +115,7 @@ const suits = (r, k) => !away.includes(k) || !(r.id.startsWith('machine ') || r.
 
 const rules = (r) => [r.models?.length && 'Only ' + listed(r.models), r.until && (over(r) ? 'Ended on ' : 'Until ') + lastDay(r.until)].filter(Boolean)
 const row = (r, note) => h('tr' + (Object.keys(kinds).some((k) => !suits(r, k)) && !r.paid ? '.three' : ''), { 'data-key': 'limits ' + r.id }, h('th', { scope: 'row' }, h('button.link', { 'aria-label': 'Limits for ' + r.name, onclick: () => limit(r) }, r.name), [...rules(r), note].filter(Boolean).map((t) => h('small', t))),
-  inUse().map((k) => !suits(r, k) ? h('td.no', h('span.na', { title: 'Set it for a tool, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
+  inUse().map((k) => !suits(r, k) ? h('td.no', h('span.na', { title: 'Set it for a client, or for everything' }, '–')) : h('td', { 'data-of': kinds[k].short }, cell(r, k))))
 
 function cell(r, k) {
   const most = holds(r, k), what = kinds[k], used = r.use ? what.used(r.use) : undefined
@@ -149,22 +149,22 @@ export function amount(text, cents) {
 }
 const written = (n) => n && n % 1e6 === 0 ? n / 1e6 + 'M' : n >= 1e6 && n % 1e5 === 0 ? n / 1e6 + 'M' : n && n % 1e3 === 0 ? n / 1e3 + 'K' : String(n)
 
-/** One limit: a slider among what is really used, and a field for an exact number. rest is what every tool has. */
+/** One limit: a slider among what is really used, and a field for an exact number. rest is what every client has. */
 function dial(kind, own, use, rest, hits, one) {
   const what = kinds[kind], { stops } = what, end = stops.length
-  let now = own === -1 ? -1 : own || (kind === 'cloud' && own === 0) ? own : undefined // undefined: none of its own, -1: none, though every tool has one
+  let now = own === -1 ? -1 : own || (kind === 'cloud' && own === 0) ? own : undefined // undefined: none of its own, -1: none, though every client has one
   const holding = () => now === undefined ? rest : now === -1 ? undefined : now
   const err = h('p.err', { role: 'alert', id: kind + '-err' }), already = h('p.small.failing', { role: 'status' })
   const range = h('input', { type: 'range', min: 0, max: end, step: 1, 'aria-label': what.title + ', slider', id: kind + '-slide' })
-  const field = h('input', { id: kind, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': kind + '-err ' + kind + '-hint', placeholder: rest === undefined ? 'No limit' : `Every tool: ${shown(kind, rest)}` })
+  const field = h('input', { id: kind, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': kind + '-err ' + kind + '-hint', placeholder: rest === undefined ? 'No limit' : `Every client: ${shown(kind, rest)}` })
   const current = h('span.dial-current'), startOpen = now !== undefined
   const used = use && what.used(use), [best, bestSays] = use ? what.best(use) : [0]
   const mark = (cls, n) => n > 0 && h('i.' + cls, { style: { '--p': place(stops, n) } })
   const track = h('.track', mark('best', best), mark('today', used), range)
-  const same = h('button.link', { type: 'button', onclick: () => { now = undefined; draw() } }, `Use every tool’s ${rest === undefined ? '' : shown(kind, rest)}`)
+  const same = h('button.link', { type: 'button', onclick: () => { now = undefined; draw() } }, `Use every client’s ${rest === undefined ? '' : shown(kind, rest)}`)
   function draw(typing) {
     const n = holding()
-    current.textContent = n === undefined ? (now === -1 ? 'No limit' : rest === undefined ? 'No limit' : `Every tool: ${shown(kind, rest)}`) : what.say(n)
+    current.textContent = n === undefined ? (now === -1 ? 'No limit' : rest === undefined ? 'No limit' : `Every client: ${shown(kind, rest)}`) : what.say(n)
     range.value = n === undefined ? end : Math.round(place(stops, n) * end)
     range.setAttribute('aria-valuetext', n === undefined ? 'No limit' : what.say(n))
     track.style.setProperty('--at', n === undefined ? 1 : Math.min(1, place(stops, n)))
@@ -199,7 +199,7 @@ function dial(kind, own, use, rest, hits, one) {
 }
 
 const about = {
-  all: 'Every request counts towards these, whichever tool it comes from.', each: 'For each tool that has no limit of its own.',
+  all: 'Every request counts towards these, whichever client it comes from.', each: 'For each client that has no limit of its own.',
   machine: 'When one is reached, requests go to the next choice. With no other choice they wait their turn, or are told when to ask again if the day’s tokens or the dollars are used.',
 }
 
@@ -216,7 +216,7 @@ export function limit(r, focus) {
   const send = async (wish) => {
     try { await (isKey ? api('PUT', '/keys/' + r.id, { name: name.value, ...wish }) : api('PUT', '/limits', { id: r.id, name: r.name, ...wish })); dialog.close(); await page.load(); page.render(); toast('Saved', back) } catch (x) { err.textContent = x.message }
   }
-  sheet(() => pane({ title: r.name, sub: isKey ? `A tool’s key, ending in ${r.hint}` : about[place ? 'machine' : r.id], flush: true,
+  sheet(() => pane({ title: r.name, sub: isKey ? `A client’s key, ending in ${r.hint}` : about[place ? 'machine' : r.id], flush: true,
     save: () => {
       const wrong = dials.filter((d) => !d.read())
       if (wrong.length) return wrong[0].field.focus()
@@ -230,7 +230,7 @@ export function limit(r, focus) {
 
 const seg = (label, options, now, pick) => h('.seg', { role: 'group', 'aria-label': label }, options.map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(v === now), onclick: () => pick(v) }, t)))
 
-/** Which models a tool may ask for: any, or those picked. */
+/** Which models a client may ask for: any, or those picked. */
 function someModels(start) {
   const mine = [...start], el = h('.block'), other = h('input', { id: 'pick', list: 'known', 'aria-label': 'Another model, or names such as claude-*', placeholder: 'Another, or all that start alike: claude-*', autocomplete: 'off', spellcheck: 'false' })
   let some = mine.length > 0
@@ -247,7 +247,7 @@ function someModels(start) {
   return { el, add, value: () => some ? mine : [] }
 }
 
-/** A tool's last day. */
+/** A client's last day. */
 function ending(until) {
   const iso = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
   const start = until ? iso(new Date(new Date(until) - 1)) : '', el = h('.block'), input = h('input', { type: 'date', id: 'until', 'aria-label': 'Last day', value: start })

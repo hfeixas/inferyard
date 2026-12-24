@@ -131,7 +131,7 @@ if (demo) {
 const tour = document.querySelector('.tour')
 if (tour) {
   const descriptions = {
-    requests: 'Requests dashboard with the tool, model, machine and response time for each request',
+    requests: 'Requests dashboard with the client, model, machine and response time for each request',
     usage: 'Usage dashboard showing tokens read, written and cached over time',
     limits: 'Limits dashboard comparing today’s usage and monthly spend with their caps'
   }

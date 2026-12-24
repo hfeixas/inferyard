@@ -807,7 +807,7 @@ func (g *Gateway) client(r *http.Request) (Key, string) {
 	k, ok := g.store.Client(keyOf(r))
 	switch {
 	case !ok:
-		return Key{}, "This gateway doesn't know that key. Make one on its Tools page."
+		return Key{}, "This gateway doesn't know that key. Make one on its Clients page."
 	case k.over():
 		return Key{}, "This key stopped working on " + k.Until.Local().Format("2 January 2006 at 15:04") + ". It can be given more time on the gateway's Limits page."
 	}

@@ -121,7 +121,7 @@ page.door = (said = '') => {
   input.focus()
 }
 
-const freshKey = () => sure('Make a new admin key?', ['The old one stops working at once, and every other browser is signed out.', 'Tools and machines have keys of their own and aren’t affected.'], 'Make it', async () => {
+const freshKey = () => sure('Make a new admin key?', ['The old one stops working at once, and every other browser is signed out.', 'Clients and machines have keys of their own and aren’t affected.'], 'Make it', async () => {
   const { key } = await api('POST', '/admin')
   dialog.replaceChildren(h('form.stack', { method: 'dialog' }, h('h2', { id: 'says' }, 'Your new admin key'), h('p', 'Keep it somewhere safe. It is shown only now.'), code(key), h('.buttons', h('button.main', 'Done'))))
 }, 'Keep the old one')
@@ -158,7 +158,7 @@ function drawAccount(user) {
 }
 drawAccount(null)
 $('address').append(h('code', location.host), icon('copy'))
-$('address').setAttribute('aria-label', `Copy the address for your tools, ${location.origin}/v1`)
+$('address').setAttribute('aria-label', `Copy the address for your clients, ${location.origin}/v1`)
 $('address').onclick = () => copy(location.origin + '/v1')
 
 // Keeping up -------------------------------------------------------------------------------------------------------------

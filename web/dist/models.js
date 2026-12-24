@@ -1,4 +1,4 @@
-// Models: each name your tools ask for, what is running, and the way from one to the other.
+// Models: each name your clients ask for, what is running, and the way from one to the other.
 import { demo, age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, redraw, sheet, shut, state, status, still, stops, toast } from './ui.js'
 import { held, limit, limitForModel, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
@@ -18,7 +18,7 @@ const byName = () => state.aliases.toSorted((a, b) => a.name.localeCompare(b.nam
 export function models() {
   if (!state.machines.length) return welcome()
   const look = (e) => light(e.currentTarget)
-  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', 'Names your tools ask for, the models behind them, and what is running now.')), h('.buttons', h('button', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
+  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', 'Names your clients ask for, the models behind them, and what is running now.')), h('.buttons', h('button', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
     news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look }, names(), running()), problems())
 }
 
@@ -83,7 +83,7 @@ export function palette() {
     ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
     ...(typed ? byName().map((a) => ({ group: 'Trial', id: 'trial ' + a.name, text: a.trial ? `The trial for ${a.name}` : `Try another model for ${a.name}`, note: a.trial ? a.trial.model : 'on some of its conversations', act: () => trial(button(a), a.name) })) : []),
     ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
-    ...[['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Tools', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
+    ...[['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
 
 // What needs a look ------------------------------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ function news() {
 
 // The names --------------------------------------------------------------------------------------------------------------
 
-const names = () => h('section.names', { 'aria-label': 'Names' }, h('h2.lead', 'Names your tools ask for'),
+const names = () => h('section.names', { 'aria-label': 'Names' }, h('h2.lead', 'Names your clients ask for'),
   h('button.name.auto', { 'data-key': 'auto', 'data-alias': 'auto', onclick: autos }, h('span', h('b', 'auto'), 'Picks a model for each request'), h('span', goes())), byName().map(name))
 
 const who = (u, name) => u?.tools?.length > 0 && h('span.who', h('span', { title: `Asked for by ${u.tools.join(', ')} in the last day` }, u.tools[0], u.tools.length > 1 && ` +${u.tools.length - 1}`), u.failed > 0 && [' ', h('a.failing', { href: '#/requests?failed=1&name=' + encodeURIComponent(name) }, `${count(u.failed)} failed`)])
@@ -163,7 +163,7 @@ function cloud(s) {
   const again = async () => { try { await api('POST', '/clouds', { place: s.place }); toast('Checking which models are set up there') } catch (e) { toast(e.message) } }
   const pick = (from) => menu(from, 'Choose a cloud model', { placeholder: 'Find a model', items: () => [
     ...latest(chat).map((x) => ({ group: 'Chat', id: x.id, text: x.id, note: apart([names(x.id).length > 0 && `Used by ${listed(names(x.id))}`, ...age(x), cost(x.price)]), act: () => useFor(from, x.id) })),
-    ...latest(rest).map((x) => ({ group: 'Other work. Copies the name, for a tool to ask for', id: x.id, text: x.id, note: apart([sorts[x.kind], ...age(x)]), act: () => copy(x.id) }))] })
+    ...latest(rest).map((x) => ({ group: 'Other work. Copies the name, for a client to ask for', id: x.id, text: x.id, note: apart([sorts[x.kind], ...age(x)]), act: () => copy(x.id) }))] })
   return h('.model', { 'data-key': 'cloud ' + s.place, 'data-model': 'cloud ' + s.place }, h('h4', s.engine === 'azure' ? s.name : 'Cloud models'),
     h('.right', status(s.state), mine.length > 0 && h('button.plain', { onclick: (e) => pick(e.currentTarget) }, 'Choose a model…')),
     h('.facts', h('span', h('b', String(chat.length)), ' for chat'), rest.length > 0 && h('span', h('b', String(rest.length)), ' for other work'), h('span', 'may cost money'), used.length > 0 && h('span.used', `behind ${listed(used)}`)),
@@ -256,7 +256,7 @@ function autos() {
     const button = h('button', { type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': chooserEl?.querySelector('[role="combobox"]')?.getAttribute('aria-controls'), onclick: toggle, title: 'Choose a model' }, h('span', h('span.sr', `Choose a model for ${title}: `), now), icon('open'))
     return h('.pick', { 'data-key': 'pick ' + a.kind }, h('div', h('span', h('b', title), h('small.soft', what))), button, h('.to', note), chooserEl)
   }
-  sheet(() => pane({ title: 'auto', sub: 'Set a tool’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
+  sheet(() => pane({ title: 'auto', sub: 'Set a client’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
     body: [h('.picks', state.auto.map(pick)), h('p.small.soft', 'A request only goes to a model it fits, and to a cloud only if you choose one. Ask for auto:code and the like to say the kind yourself.'), h('p.err', { role: 'alert' }, said)],
     foot: h('button.main', { type: 'button', onclick: shut }, 'Done') }), { live: true })
 }
@@ -289,7 +289,7 @@ function edit(a, first) {
   const name = h('input', { id: 'name', value: now.name, placeholder: 'coding', autocomplete: 'off', spellcheck: 'false', required: true, 'aria-describedby': 'name-err', oninput: () => { said(''); if (/\s/.test(name.value)) { const at = name.selectionStart; name.value = name.value.replace(/\s/g, '-'); name.setSelectionRange(at, at) } } })
   const said = (text) => { wrong.textContent = text; text ? name.setAttribute('aria-invalid', 'true') : name.removeAttribute('aria-invalid'); if (text) name.focus() }
   const done = async (word, undo) => { dialog.close(); await page.load(); page.render(); toast(word, undo) }
-  sheet(() => pane({ title: a ? a.name : 'Add a name', sub: a ? 'Requests go to the first model here that can answer.' : 'Your tools ask for this name. You choose the model behind it, and can change it at any time.',
+  sheet(() => pane({ title: a ? a.name : 'Add a name', sub: a ? 'Requests go to the first model here that can answer.' : 'Your clients ask for this name. You choose the model behind it, and can change it at any time.',
     save: async () => {
       const wish = { name: a ? a.name : name.value.trim(), targets: now.targets, spill: spill.checked }
       if (!a && !wish.name) return said('Give it a name, such as coding.')

@@ -2,8 +2,8 @@
 
 One address for every model your machines are running.
 
-You start a model on one machine, stop it on another, and then every tool that used it has to be told. Inferyard ends
-that. A small agent on each machine finds the model servers already running there. Your tools connect to one gateway, ask
+You start a model on one machine, stop it on another, and then every client that used it has to be told. Inferyard ends
+that. A small agent on each machine finds the model servers already running there. Your clients connect to one gateway, ask
 for a name like `coding`, and get whichever model you have pointed that name at.
 
 <picture>
@@ -20,14 +20,14 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
 - **Takes clouds too.** Paste a key for OpenAI, Anthropic, OpenRouter, Google Gemini or [another cloud](#clouds), and its models
-  stand beside your own: as a fallback behind a name, or asked for directly. Every tool can use every one of them, whatever
+  stand beside your own: as a fallback behind a name, or asked for directly. Every client can use every one of them, whatever
   format each speaks.
 - **Knows which cloud models are yours.** A cloud lists everything it sells. Azure lists hundreds of models, and answers
   only for the ones you have set up. Inferyard finds out which those are, without paying for an answer, and offers only
-  them. A cloud is used only when you or a tool ask for one of its models.
+  them. A cloud is used only when you or a client ask for one of its models.
 - **Shows the way each request takes.** A line runs from each name to the model that answers it now, and a dotted one to its
   fallbacks. Dots move along it while requests run.
-- **Keeps your names steady.** Click the model behind `coding`, click another, and every tool uses it from the next request.
+- **Keeps your names steady.** Click the model behind `coding`, click another, and every client uses it from the next request.
   Or drag the end of its line to another model, or press Cmd K (Ctrl K) and type `coding qwen`. Its fallbacks stay as they
   were, and one click takes it back. When two machines run the same model under different names, it offers to put both
   behind yours.
@@ -42,20 +42,20 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
   pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
   You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
-- **Speaks each tool's format.** OpenAI's chat, Claude's Messages, Codex's Responses and Ollama's API all work with any chat
+- **Speaks each client's format.** OpenAI's chat, Claude's Messages, Codex's Responses and Ollama's API all work with any chat
   model, whether its server has OpenAI's chat, only Claude's format, or only Responses, as OpenAI's codex and pro models
   do. Streaming, tool calls and pictures are included. A model that seals its thoughts gets them back at the next turn.
 - **Reaches servers that only listen locally.** Agents dial out to the gateway, so a server on `127.0.0.1` stays there and
   no port is opened on its machine. A server's own API key stays on its machine as well.
-- **Made for coding agents.** A conversation goes back to the server that has it cached, even after the tool has shortened it
-  if the tool names it (`X-Session-Affinity`, as opencode sends, or `prompt_cache_key`, as Codex does). A request can sit in a queue or
+- **Made for coding agents.** A conversation goes back to the server that has it cached, even after the client has shortened it
+  if the client names it (`X-Session-Affinity`, as opencode sends, or `prompt_cache_key`, as Codex does). A request can sit in a queue or
   read a long prompt for as long as it needs, because the gateway keeps the connection alive. Claude Code
   begins its prompt with a line for Anthropic's billing that differs between conversations, which makes other models read
   the whole prompt again. Inferyard leaves that line out for them: on a Mac Studio a new conversation began after 1.8
   seconds instead of 6.
 - **Has limits wherever you want one.** Tokens a day, tokens at clouds, requests at once and requests a minute, for
-  everything together, each tool, each machine and each model. Set them beside what is really used.
-- **Knows what clouds cost.** See what each tool, model and conversation spent, and set a limit in dollars for a day or a
+  everything together, each client, each machine and each model. Set them beside what is really used.
+- **Knows what clouds cost.** See what each client, model and conversation spent, and set a limit in dollars for a day or a
   month. It is kept before the money is spent, not reported after.
 - **Counts, and doesn't listen.** Tokens, cache use and speed are kept for each request. What was said is not.
 - **Notices when a model stops answering.** One that fails, or takes a request and then says nothing for far longer than
@@ -82,7 +82,7 @@ It installs `inferyard` to `~/.local/bin` (or `/usr/local/bin` when run with `su
 and prints the line to add that directory to your `PATH` if needed. Or, with Go:
 `go install github.com/hfeixas/inferyard@latest`.
 
-On the machine your tools will connect to:
+On the machine your clients will connect to:
 
 ```sh
 inferyard install gateway --listen 0.0.0.0:4141
@@ -95,8 +95,8 @@ gateway's own if it does, save the join key in a file and start the agent:
 inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join
 ```
 
-Then open the gateway's page. On its own machine, `inferyard open` does that and signs you in. **Connect** makes a key for each tool and shows the settings for Claude Code, opencode,
-Codex, Python and curl. It tells you when the tool's first request gets through, or what is wrong if it doesn't.
+Then open the gateway's page. On its own machine, `inferyard open` does that and signs you in. **Connect** makes a key for each client and shows the settings for Claude Code, opencode,
+Codex, Python and curl. It tells you when the client's first request gets through, or what is wrong if it doesn't.
 
 `install` runs the program in the background, with launchd on a Mac and systemd on Linux. Leave the word out to run it in
 the terminal, or `install --print` to see the service file first. `inferyard scan` shows what is running on a machine and
@@ -116,7 +116,7 @@ DeepSeek, xAI, Moonshot, Groq, Cerebras, Together or Fireworks, or the address o
 Claude's. The gateway asks it directly, so no proxy has to run anywhere.
 
 - The key is checked before it is saved, with questions that cost nothing. A wrong one is refused with the reason.
-- Nothing else is sent there until a tool asks for one of its models, or a name leads to one.
+- Nothing else is sent there until a client asks for one of its models, or a name leads to one.
 - The list of models is read again every half hour. When a cloud stops accepting its key, or the account has no money left,
   the page says so and requests go to the next choice.
 - `openai/MODEL` asks for a model at that cloud and nowhere else, also when OpenRouter has one that is called the same.
@@ -177,7 +177,7 @@ shows. Beyond reading, the agent sends short test requests to see that a model a
 | Key | What it allows |
 |---|---|
 | Admin | Everything on the web page: names, keys, machines, and which servers are offered |
-| A tool's key | Asking for any offered model, and reading what is running and everyone's usage counts. With limits, only what they leave, and reading its own use |
+| A client's key | Asking for any offered model, and reading what is running and everyone's usage counts. With limits, only what they leave, and reading its own use |
 | Join | Adding a machine, and nothing else. Requests can then be sent to that machine, prompts included, so treat it like a password |
 | A machine's | Made by the machine itself when it joins. It speaks for that machine only |
 
@@ -185,7 +185,7 @@ shows. Beyond reading, the agent sends short test requests to see that a model a
 fingerprint, so an agent knows its gateway from the first contact, and says nothing to anything else that answers at that
 address. If a proxy with a certificate stands in front of the gateway, give the agent the proxy's https address.
 
-**Your tools and browsers** can use http or https, on the same port. With http, their keys and prompts can be read on the
+**Your clients and browsers** can use http or https, on the same port. With http, their keys and prompts can be read on the
 network between, so keep to one you trust, or give the gateway a certificate:
 
 ```sh
@@ -195,7 +195,7 @@ inferyard install gateway --listen 0.0.0.0:4141 --cert yard.crt --cert-key yard.
 Other machines must then use https. The files are read again when they change, so a renewed certificate needs no restart.
 
 **To cut a machine off**, remove it on the Machines page. That ends its key and the join key, and every other machine stays.
-**If a tool's key gets out**, remove it on the Tools page. **If the admin key does**, or a browser you signed in is lost,
+**If a client's key gets out**, remove it on the Clients page. **If the admin key does**, or a browser you signed in is lost,
 the menu at the top right signs out every other browser and makes a new admin key.
 
 The gateway stores only a hash of each of these keys. A cloud's key it has to send, so that is kept as it is, in
@@ -230,29 +230,29 @@ TLS-terminating reverse proxy, have it keep the original `Host` header and set `
 
 ## Limits
 
-The Limits page shows what everything uses today: all of it together, each tool, each machine and each model. Click any
+The Limits page shows what everything uses today: all of it together, each client, each machine and each model. Click any
 figure to limit it. A limit holds from the next request, and none is set until you set one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/limits-dark.png">
-  <img src="docs/limits-light.png" alt="The Limits page: what everything together, each tool and each machine has used today, beside its limit">
+  <img src="docs/limits-light.png" alt="The Limits page: what everything together, each client and each machine has used today, beside its limit">
 </picture>
 
 | Limit | For | Counts |
 |---|---|---|
 | Tokens a day | Anything | Read and written, until midnight in the gateway's time zone. Those read from a cache are free |
-| Tokens a day at clouds | Everything, tools | The same, but cached ones count too, because clouds charge for them. `0` means never a cloud |
-| Dollars a day, dollars a month | Everything, tools, cloud models | What clouds ask, by [the prices you set](#what-clouds-cost). A month is a calendar month |
+| Tokens a day at clouds | Everything, clients | The same, but cached ones count too, because clouds charge for them. `0` means never a cloud |
+| Dollars a day, dollars a month | Everything, clients, cloud models | What clouds ask, by [the prices you set](#what-clouds-cost). A month is a calendar month |
 | Requests at once | Anything | Those running now |
 | Requests a minute | Anything | Those begun in the last 60 seconds |
-| Models it may ask for | Tools | `claude-*` allows every name that starts so |
-| Last day | Tools | The key stops working after it |
+| Models it may ask for | Clients | `claude-*` allows every name that starts so |
+| Last day | Clients | The key stops working after it |
 
-**Every tool** sets a limit for each tool that has none of its own. A tool can have a higher one, a lower one, or none.
+**Every client** sets a limit for each client that has none of its own. A client can have a higher one, a lower one, or none.
 
 What happens when one is reached depends on whose it is:
 
-- **A tool's, or everything's:** the request waits up to a second for a place, then gets `429`, or `403` for a model or a
+- **A client's, or everything's:** the request waits up to a second for a place, then gets `429`, or `403` for a model or a
   cloud it may never use. The answer says which limit it was and when to ask again, with `Retry-After`.
 - **A machine's or a model's:** the request goes to the next choice for its name. When there is none, it waits its turn for
   a place, first come first served, with the connection kept alive. If the day's tokens or its dollars are used up it gets `429`.
@@ -294,12 +294,12 @@ prices, not your cloud's bill.
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Text to speech, and speech to text. Sound is passed on as it is made |
 | `POST /v1/images/generations`, `/v1/images/edits` | Pictures |
 | `GET /v1/models` | The names and models there are |
-| `POST /api/chat`, `/api/generate`, `/api/embed`, `GET /api/tags` and the rest | Ollama's own API, for tools that speak nothing else. Any model can answer, on any engine |
+| `POST /api/chat`, `/api/generate`, `/api/embed`, `GET /api/tags` and the rest | Ollama's own API, for clients that speak nothing else. Any model can answer, on any engine |
 
 Names, fallbacks, limits and the request log work the same for all of them. A name such as `whisper-1` can point at your own
-model, so a tool with that name built in needs no change.
+model, so a client with that name built in needs no change.
 
-A tool made for Ollama often has no field for a key. Give it `http://GATEWAY/key/KEY` as Ollama's address: the key goes in
+A client made for Ollama often has no field for a key. Give it `http://GATEWAY/key/KEY` as Ollama's address: the key goes in
 front of the path, and opens only the addresses above. Pulling and deleting models is refused.
 
 ## Asking for a model
@@ -307,7 +307,7 @@ front of the path, and opens only the addresses above. Pulling and deleting mode
 | Ask for | You get |
 |---|---|
 | `coding` | The name you made, and the first model in its list that can answer |
-| `claude-*`, made as a name | Any model that starts that way, so a tool with fixed model names works too |
+| `claude-*`, made as a name | Any model that starts that way, so a client with fixed model names works too |
 | `DeepSeek-V4.1-Flash` | That model, on the least busy machine that has it |
 | `spark-01/DeepSeek-V4.1-Flash` | That model on that machine |
 | `openai/gpt-6.1-sol` | That model at that cloud |
@@ -318,11 +318,11 @@ the request is refused and says so.
 
 If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
 
-A tool sends the same settings whatever model is behind a name, and some models refuse one: a temperature, or `top_k`. Such a
-setting is left out for that model and the request asked again, so that switching a model breaks no tool. The gateway remembers
+A client sends the same settings whatever model is behind a name, and some models refuse one: a temperature, or `top_k`. Such a
+setting is left out for that model and the request asked again, so that switching a model breaks no client. The gateway remembers
 it for a day, and says so in `X-Inferyard-Without` and beside the request on the page. `max_tokens` and `max_completion_tokens` are
 exchanged where a model knows only one of them. Messages, tools, stop words and the form of the answer are never touched: if
-a model refuses those, the tool is told.
+a model refuses those, the client is told.
 
 ### Trying models side by side
 
@@ -332,7 +332,7 @@ a model refuses those, the tool is told.
 </picture>
 
 The Try page asks for whoever is signed in, so it needs no key. The request log has its requests under "Try page", without
-what was said, and the limits for everything together and for each tool hold for it too. Before a cloud is asked, the page says
+what was said, and the limits for everything together and for each client hold for it too. Before a cloud is asked, the page says
 the most that it can cost.
 
 ### Giving a new model some of the work
@@ -374,13 +374,13 @@ Slack, Discord, Google Chat, Mattermost and ntfy.sh show it as a message. Any ot
 `kind` is `name` or `model`, a model also has its `machine`, and `state` is `ready`, `fallback` or `down`. For a `limit` or a
 `key` it is `near` or `full`, and so it is for an `ending`, a model that its cloud will stop within a month or a week.
 
-**Prometheus** reads `/metrics` with any tool's key that has no limits. The panel behind the bell makes one and gives you the
+**Prometheus** reads `/metrics` with any client's key that has no limits. The panel behind the bell makes one and gives you the
 lines for `prometheus.yml`.
 
 | Metric | What it says |
 |---|---|
 | `inferyard_name_up`, `inferyard_name_on_fallback`, `inferyard_name_running` | How each name is doing, and how many of its requests are running |
-| `inferyard_model_up`, `inferyard_machine_up` | Whether each model that is offered can answer, and each machine is connected. A model that has stopped leaves the list, so watch the names your tools use. Models at clouds are left out |
+| `inferyard_model_up`, `inferyard_machine_up` | Whether each model that is offered can answer, and each machine is connected. A model that has stopped leaves the list, so watch the names your clients use. Models at clouds are left out |
 | `inferyard_server_slots`, `inferyard_server_running`, `inferyard_server_waiting` | How busy each server says it is |
 | `inferyard_requests_total` | Requests by tool, model, machine and how they ended: `answered`, `failed`, `limited`, or `left` by the tool |
 | `inferyard_tokens_total` | Tokens `read`, `cached` and `written`, by tool, model and machine |
@@ -391,15 +391,15 @@ lines for `prometheus.yml`.
 
 The totals begin again when the gateway restarts, which Prometheus expects.
 
-**Conversations.** One task of a coding tool is dozens of requests. The Requests page can show them as one row, which
-opens to every turn, with how long each waited and wrote. Tools that name their session are taken at their word: Claude
+**Conversations.** One task of a coding client is dozens of requests. The Requests page can show them as one row, which
+opens to every turn, with how long each waited and wrote. Clients that name their session are taken at their word: Claude
 Code, opencode and Codex do. Others are told apart by how the conversation opens, of which only a hash is kept.
 
 **Where a cache was lost.** A server keeps the prompt it has read, so the next turn reads only what is new. When that fails,
 a coding agent is suddenly slow, and at a cloud it costs money. **Read again** on the Requests page finds those turns, and
 each says how much was read again and why:
 
-- **The tool changed something it had sent before**, such as its instructions, its list of tools or an old message. A clock
+- **The client changed something it had sent before**, such as its instructions, its list of tools or an old message. A clock
   at the start of the instructions does it on every turn.
 - **Another model or machine answered**, after a switch or because the first one was full or failing.
 - **The server no longer had it.** A larger prompt cache there would help, or fewer conversations at once.
@@ -412,7 +412,7 @@ was said. Its sums are the page's.
 
 ## For other programs
 
-Any tool's key can read these, so another program can plan its work around what is running:
+Any client's key can read these, so another program can plan its work around what is running:
 
 | Address | What it gives |
 |---|---|
@@ -431,7 +431,7 @@ ask for `auto:code`, `auto:reasoning`, `auto:vision`, `auto:quick` or `auto:chat
 
 With the admin key, `GET /api/limits` gives everything that can have limits and what it uses, and `PUT /api/limits` sets
 them: `{"id": "machine spark-01", "tokens": 25000000, "atOnce": 4}`. The id is `all`, `each`, `machine NAME` or
-`model NAME`, as the first address gives it. What you leave out has no limit. Tools have theirs at `PUT /api/keys/ID`.
+`model NAME`, as the first address gives it. What you leave out has no limit. Clients have theirs at `PUT /api/keys/ID`.
 
 ## Not yet
 

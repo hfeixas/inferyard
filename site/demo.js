@@ -24,7 +24,7 @@ function inventory(title, description, cards) {
 }
 
 function tools() {
-  return inventory('Tools', 'Send a sample request as one of these tools, or set its limits.', state.board.keys.map(t =>
+  return inventory('Clients', 'Send a sample request as one of these clients, or set its limits.', state.board.keys.map(t =>
     h('section.panel', h('h2', t.name), h('p', count(t.use.tokens) + ' tokens today'), held(t),
       h('.buttons', h('button', { onclick: () => send(t.id), disabled: sending }, 'Send request'), limitButton(t),
         h('a', { href: '#/requests?tool=' + encodeURIComponent(t.name) }, 'Requests')))))

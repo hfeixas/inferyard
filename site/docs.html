@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Getting started · Inferyard Docs</title>
   <link rel="canonical" href="https://inferyard.dev/docs.html">
-  <meta name="description" content="Connect a local model to Inferyard, give it a name, and point your tools at the gateway. Includes the list of supported engines, APIs, and providers.">
+  <meta name="description" content="Connect a local model to Inferyard, give it a name, and point your clients at the gateway. Includes the list of supported engines, APIs, and providers.">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="assets/icon.svg">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/public-sans.woff2">
@@ -42,14 +42,14 @@
       <a href="#start">Getting started</a>
       <a href="#gateway">Start the gateway</a>
       <a href="#agent">Connect the agent</a>
-      <a href="#tools">Set up your tool</a>
+      <a href="#tools">Set up your client</a>
       <a href="#routing">Route requests</a>
       <a href="#compatibility">Integrations</a>
     </nav>
     <article>
       <section id="start">
         <h1>Getting started</h1>
-        <p>Connect a model running on your Mac or Linux machine. The gateway gives your tools one address. The agent finds your models and tells the gateway when they’re ready.</p>
+        <p>Connect a model running on your Mac or Linux machine. The gateway gives your clients one address. The agent finds your models and tells the gateway when they’re ready.</p>
         <p>Install Inferyard with one command. It picks the right build for your machine, verifies its SHA-256 checksum, and installs <code>inferyard</code> to <code>~/.local/bin</code> (or <code>/usr/local/bin</code> when piped to <code>sudo sh</code>).</p>
         <pre><code>curl -fsSL https://inferyard.dev/install.sh | sh</code></pre>
         <p>You’ll also need a running model server, such as Ollama, to connect next. If <code>~/.local/bin</code> isn’t in your <code>PATH</code>, the installer prints the line to add. Prefer building from source? With Go 1.26 or later, run <code>go build -o inferyard .</code> from a checkout.</p>
@@ -70,11 +70,11 @@
         <p>If you don’t see the model, run <code>inferyard scan</code> in a new terminal to see what the agent can find. For a server that needs a key, restart the agent with <code>--server-key PORT=FILE</code>, using the server’s port and the path to its key file.</p>
       </section>
       <section id="tools">
-        <h2>Set up your tool</h2>
+        <h2>Set up your client</h2>
         <ol>
           <li>On <strong>Models</strong>, select <strong>Add a name</strong>. Enter <code>coding</code>, select your model, and save.</li>
-          <li>On <strong>Tools</strong>, select <strong>Connect a tool</strong>. Choose your client and the name <code>coding</code>.</li>
-          <li>Create a key for the tool and copy the settings into your client. This is the only time Inferyard shows the full key.</li>
+          <li>On <strong>Clients</strong>, select <strong>Connect a client</strong>. Choose your client and the name <code>coding</code>.</li>
+          <li>Create a key for the client and copy the settings into your client. This is the only time Inferyard shows the full key.</li>
           <li>Send a request from the client. The connection panel shows which model answered it or what went wrong.</li>
         </ol>
         <p>To end this session, press Ctrl+C in each terminal. To run Inferyard in the background, use <code>inferyard install gateway</code> and <code>inferyard install agent</code> with the same agent options.</p>
@@ -92,7 +92,7 @@
           <li>Aphrodite</li><li>Azure AI Foundry</li><li>Docker Model Runner</li><li>exo</li><li>GPT4All</li><li>inferd</li><li>Infinity</li><li>Jan</li><li>KoboldCpp</li><li>Kokoro</li><li>Lemonade</li><li>llama.cpp</li><li>llama-swap</li><li>LM Studio</li><li>LMDeploy</li><li>LocalAI</li><li>MAX</li><li>MLX</li><li>mlx-serve</li><li>mlx-vlm</li><li>Ollama</li><li>oMLX</li><li>SGLang</li><li>Speaches</li><li>Splash</li><li>TabbyAPI</li><li>TEI</li><li>TensorFold</li><li>TensorRT-LLM</li><li>TGI</li><li>Triton</li><li>vLLM</li><li>vllm-mlx</li><li>Xinference</li>
         </ul>
         <h3>Clients and APIs</h3>
-        <p>The dashboard provides settings for Claude Code, Codex, opencode, Python, curl, and Ollama clients. Connect other tools through OpenAI Chat Completions, Responses, Anthropic Messages, or Ollama’s native API.</p>
+        <p>The dashboard provides settings for Claude Code, Codex, opencode, Python, curl, and Ollama clients. Connect other clients through OpenAI Chat Completions, Responses, Anthropic Messages, or Ollama’s native API.</p>
         <h3>Cloud providers</h3>
         <p>Add OpenAI, Anthropic, OpenRouter, Azure AI Foundry, Google Gemini, Mistral, DeepSeek, xAI, Moonshot, Groq, Cerebras, Together, or Fireworks. You can also supply a custom endpoint that accepts OpenAI or Claude requests.</p>
       </section>

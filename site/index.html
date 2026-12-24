@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Inferyard — One address for every model</title>
   <link rel="canonical" href="https://inferyard.dev/">
-  <meta name="description" content="A self-hosted AI gateway that finds models across your machines. Route requests, switch models and set fallbacks without reconfiguring your tools.">
+  <meta name="description" content="A self-hosted AI gateway that finds models across your machines. Route requests, switch models and set fallbacks without reconfiguring your clients.">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="assets/icon.svg">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/public-sans.woff2">
@@ -46,7 +46,7 @@
       <div class="wrap hero-inner">
         <div class="intro">
           <h1>One address for<br><span>every model.</span></h1>
-          <p>Inferyard is a self-hosted AI gateway that finds models across your machines. Switch models, route requests, and set fallbacks without reconfiguring your tools.</p>
+          <p>Inferyard is a self-hosted AI gateway that finds models across your machines. Switch models, route requests, and set fallbacks without reconfiguring your clients.</p>
           <div class="actions">
             <a href="demo.html" class="ts-button primary">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
             <a href="docs.html" class="ts-button secondary"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
@@ -77,7 +77,7 @@
       <div class="section-heading">
         <h2>Switch models.<br>Keep your setup.</h2>
         <div>
-          <p>Your tool asks for <code>coding</code>. Pick the model that answers, then take its machine offline to see the fallback take over.</p>
+          <p>Your client asks for <code>coding</code>. Pick the model that answers, then take its machine offline to see the fallback take over.</p>
           <a class="inline-link" id="open-route" href="demo.html">Open this route in the demo <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
       </div>
@@ -133,16 +133,16 @@
             </div>
             <div>
               <h3><button type="button" data-page="usage" aria-pressed="false">Track usage</button></h3>
-              <p>Break down tokens, cache hits, and cloud costs by tool, model, or conversation. Export the request history as a CSV file.</p>
+              <p>Break down tokens, cache hits, and cloud costs by client, model, or conversation. Export the request history as a CSV file.</p>
             </div>
             <div>
               <h3><button type="button" data-page="limits" aria-pressed="false">Set limits</button></h3>
-              <p>Set daily token caps and monthly cloud budgets. Give each tool its own allowance or set one limit for the entire gateway.</p>
+              <p>Set daily token caps and monthly cloud budgets. Give each client its own allowance or set one limit for the entire gateway.</p>
             </div>
           </div>
           <figure>
             <a id="enlarge" href="assets/preview/requests.png" aria-label="Enlarge dashboard preview">
-              <img id="preview" src="assets/preview/requests.png" alt="Requests dashboard with the tool, model, machine and response time for each request" width="1440" height="900" loading="lazy">
+              <img id="preview" src="assets/preview/requests.png" alt="Requests dashboard with the client, model, machine and response time for each request" width="1440" height="900" loading="lazy">
               <svg class="icon" aria-hidden="true"><use href="#expand"/></svg>
             </a>
             <figcaption>Sample dashboard <a id="open-view" href="demo.html#/requests">Explore requests <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a></figcaption>
@@ -160,13 +160,13 @@
 
     <section class="wrap section info" id="integrations">
       <div>
-        <h2>Keep the tools<br>you use today.</h2>
-        <p>Run an agent on each machine. It finds model servers already running there and checks that they can answer before offering them to your tools.</p>
+        <h2>Keep the clients<br>you use today.</h2>
+        <p>Run an agent on each machine. It finds model servers already running there and checks that they can answer before offering them to your clients.</p>
         <a class="inline-link" href="docs.html#compatibility">See all integrations <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <dl class="stack">
         <div>
-          <dt><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Tools</dt>
+          <dt><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Clients</dt>
           <dd>Use Claude Code, Codex, opencode, or any client that speaks OpenAI Chat, Responses, Anthropic Messages, or Ollama.</dd>
         </div>
         <div>
@@ -183,7 +183,7 @@
     <section class="wrap example" id="example">
       <div>
         <h2>Send a request</h2>
-        <p>Once you’ve <a href="docs.html#tools">connected a tool</a>, set <code>INFERYARD_KEY</code> to its key. This example asks your local gateway for the model named <code>coding</code>.</p>
+        <p>Once you’ve <a href="docs.html#tools">connected a client</a>, set <code>INFERYARD_KEY</code> to its key. This example asks your local gateway for the model named <code>coding</code>.</p>
       </div>
       <div class="sample">
         <div class="languages" role="group" aria-label="Request example">

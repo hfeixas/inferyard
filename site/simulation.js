@@ -248,7 +248,7 @@ export function createSimulation(start = {}) {
     else if (route === '/share') all.find(({ s }) => s.place === body.place).s.shared = body.on
     else if (route === '/limits' || route.startsWith('/keys/')) {
       const id = body.id || route.slice(6)
-      if (route.startsWith('/keys/') && !body.name.trim()) throw new Error('Give the tool a name.')
+      if (route.startsWith('/keys/') && !body.name.trim()) throw new Error('Give the client a name.')
       rules.set(id, { ...body })
     } else if (route === '/trial') {
       const a = aliases.find(a => a.name === q.get('name'))

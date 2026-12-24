@@ -61,7 +61,7 @@ export function requests() {
     h('.filters', searchBox, seg('One row for each', whole ? 'talk' : '', [['', 'Requests'], ['talk', 'Conversations']], (v) => set({ by: v, sort: '' })),
       seg('Show', show, [['', 'All'], ['failed', 'Failed'], ['again', 'Read again', 'Requests that read tokens again that a server had in its cache']], (v) => set({ failed: v === 'failed' && 1, again: v === 'again' && 1 })),
       h('details.more-filters', { open: moreCount > 0 }, h('summary', moreCount ? `More filters (${moreCount})` : 'More filters'), h('.more-filters-body',
-        h('label', 'Name', choice('name', 'Every name', r?.names)), h('label', 'Tool', choice('tool', 'Every tool', r?.tools)), h('label', 'Model', choice('model', 'Every model', r?.models)))),
+        h('label', 'Name', choice('name', 'Every name', r?.names)), h('label', 'Client', choice('tool', 'Every client', r?.tools)), h('label', 'Model', choice('model', 'Every model', r?.models)))),
       q.get('trial') && h('button', { title: 'Show the others too', onclick: () => set({ trial: '' }) }, `On trial for ${q.get('trial')}`, icon('close')),
       h('button.fresh', { style: { visibility: r?.more > 0 ? 'visible' : 'hidden' }, onclick: () => { scrollTo(0, 0); readRequests() } }, icon('up'), `${plural(Math.max(1, r?.more || 0), 'new one', 'new ones')}`),
       r && h('p.small.soft', { role: 'status' }, shown === 'failed' ? `${count(r.total)} ${whole ? 'with a failure' : 'failed'}` : shown === 'again' ? `${count(r.total)} read again what had been in a cache` : [plural(r.total, whole ? 'conversation' : 'request'), r.failed > 0 && [', ', h('button.link', { onclick: () => set({ failed: 1 }) }, `${count(r.failed)} ${whole ? 'with a failure' : 'failed'}`)]])),
