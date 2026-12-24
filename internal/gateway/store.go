@@ -46,6 +46,47 @@ type Key struct {
 	Limits
 }
 
+// AutoOrder is the models or machines chosen for each kind of work, in the order they should be tried.
+// Older state stored one model per kind; UnmarshalJSON accepts both forms.
+type AutoOrder map[string][]string
+
+func (a *AutoOrder) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := AutoOrder{}
+	for kind, v := range raw {
+		var many []string
+		if err := json.Unmarshal(v, &many); err != nil {
+			var one string
+			if err := json.Unmarshal(v, &one); err != nil {
+				return err
+			}
+			many = []string{one}
+		}
+		if many = cleanTargets(many); len(many) > 0 && slices.Contains(Kinds, kind) {
+			out[kind] = many
+		}
+	}
+	*a = out
+	return nil
+}
+
+// cleanTargets keeps the order while dropping blank and repeated choices.
+func cleanTargets(targets []string) []string {
+	out, seen := make([]string, 0, len(targets)), map[string]bool{}
+	for _, target := range targets {
+		target = strings.TrimSpace(target)
+		if target == "" || seen[strings.ToLower(target)] {
+			continue
+		}
+		seen[strings.ToLower(target)] = true
+		out = append(out, target)
+	}
+	return out
+}
+
 type state struct {
 	Admin string `json:"admin"` // hash of the admin's key
 	Join  string `json:"join"`  // hash of the key machines join with
@@ -55,7 +96,7 @@ type state struct {
 	Aliases  []Alias         `json:"aliases"`
 	Shared   map[string]bool `json:"shared"` // machine:port, where it differs from the default
 	// Auto is what the user chose for a kind of work, where the gateway shouldn't choose itself.
-	Auto map[string]string `json:"auto,omitempty"`
+	Auto AutoOrder `json:"auto,omitempty"`
 	// Limits are those of everything together, of each key without its own, and of machines and models, by scope.
 	Limits map[string]Rule `json:"limits,omitempty"`
 	// Prices are what models cost at clouds, by their names in small letters.
@@ -440,27 +481,32 @@ func (st *Store) SetAlias(a Alias) error {
 	return st.save()
 }
 
-// Auto is what the user chose for each kind of work.
-func (st *Store) Auto() map[string]string {
+// Auto is what the user chose for each kind of work, in order.
+func (st *Store) Auto() map[string][]string {
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	return maps.Clone(st.s.Auto)
+	out := make(map[string][]string, len(st.s.Auto))
+	for kind, targets := range st.s.Auto {
+		out[kind] = slices.Clone(targets)
+	}
+	return out
 }
 
-// SetAuto chooses the model for a kind of work; an empty target leaves it to the gateway.
-func (st *Store) SetAuto(kind, target string) error {
+// SetAuto chooses the machines or models for a kind of work, in order; none leaves it to the gateway.
+func (st *Store) SetAuto(kind string, targets ...string) error {
 	if !slices.Contains(Kinds, kind) {
 		return errors.New("there is no such kind of work")
 	}
+	targets = cleanTargets(targets)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if target = strings.TrimSpace(target); target == "" {
+	if len(targets) == 0 {
 		delete(st.s.Auto, kind)
 	} else {
 		if st.s.Auto == nil {
-			st.s.Auto = map[string]string{}
+			st.s.Auto = AutoOrder{}
 		}
-		st.s.Auto[kind] = target
+		st.s.Auto[kind] = slices.Clone(targets)
 	}
 	return st.save()
 }

@@ -269,31 +269,42 @@ func short(n int) string {
 	return strconv.Itoa(n)
 }
 
-// pick orders the models for a request, the best first. chosen is what the user said this kind of work should go to;
-// it comes first, and may be a model at a cloud. Auto never sends anything to a cloud by itself.
-func (f *fleet) pick(all []backend, n need, chosen string) []backend {
-	first := func(b backend) bool {
-		return chosen != "" && (strings.EqualFold(b.model.ID, chosen) || strings.EqualFold(b.name+"/"+b.model.ID, chosen))
+// pick orders the models for a request, the best first. chosen is what the user said this kind of work should go to,
+// in order; each may be a model, a machine, or a machine's model, and may be at a cloud. Auto never sends anything to a
+// cloud by itself.
+func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
+	// rank is where a backend sits in the user's choices; smaller is tried sooner, -1 is automatic.
+	rank := func(b backend) int {
+		for i, target := range chosen {
+			target = strings.TrimSpace(target)
+			if target == "" {
+				continue
+			}
+			if strings.EqualFold(b.model.ID, target) || strings.EqualFold(b.name+"/"+b.model.ID, target) || strings.EqualFold(b.name, target) {
+				return i
+			}
+		}
+		return -1
 	}
 	type ranked struct {
-		b      backend
-		chosen bool
-		fits   bool // made for this work, by its name
-		size   float64
-		write  float64
-		tools  bool
+		b     backend
+		rank  int
+		fits  bool // made for this work, by its name
+		size  float64
+		write float64
+		tools bool
 	}
 	var out []ranked
 	best := 0.0
 	for _, b := range all {
-		mine := first(b)
+		r := ranked{b: b, rank: rank(b), size: sizeOf(b.model.ID), write: f.speeds(b.place, b.model.ID).Write, tools: !n.tools || f.tools(b.place, b.model.ID)}
+		mine := r.rank >= 0
 		if b.model.Kind != "chat" || (b.server.Cloud && !mine) {
 			continue
 		}
 		if why := n.cant(b); why != "" && !(mine && n.images && !sees(b)) { // the user may know better what it can see
 			continue
 		}
-		r := ranked{b: b, chosen: mine, size: sizeOf(b.model.ID), write: f.speeds(b.place, b.model.ID).Write, tools: !n.tools || f.tools(b.place, b.model.ID)}
 		if w := forWork[n.kind]; w != nil {
 			r.fits = w.MatchString(b.model.ID)
 		}
@@ -303,8 +314,14 @@ func (f *fleet) pick(all []backend, n need, chosen string) []backend {
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		switch {
-		case a.chosen != b.chosen:
-			return a.chosen
+		case a.rank != b.rank:
+			if a.rank < 0 {
+				return false
+			}
+			if b.rank < 0 {
+				return true
+			}
+			return a.rank < b.rank
 		case a.b.model.Loaded != b.b.model.Loaded:
 			return a.b.model.Loaded
 		}

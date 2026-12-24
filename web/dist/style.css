@@ -605,6 +605,8 @@ dialog.ask{border:1px solid var(--rule);border-radius:6px;padding:24px;width:min
 .pick>button[aria-expanded=true] .icon{rotate:180deg}
 .pick .to{grid-column:1/-1;font-size:13px;font-weight:400;color:var(--soft);overflow-wrap:anywhere}
 .pick .to b{color:var(--ink);font-size:inherit}
+.pick .targets,.pick .add-target{grid-column:1/-1}
+.pick .add-target{justify-self:start}
 .pick .chooser{grid-column:1/-1;margin-top:2px;max-height:min(320px,44vh);border:1px solid var(--edge);border-radius:5px;background:var(--panel);overflow:hidden}
 .pick .chooser .options{max-height:220px}
 .close{gap:12px}

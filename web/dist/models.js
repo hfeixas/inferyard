@@ -216,48 +216,112 @@ const work = {
   vision: ['Images', 'Has a picture in it'], quick: ['Small jobs', 'Titles, labels, yes or no, a line to translate'], chat: ['Everything else', 'Questions, advice, writing'],
 }
 
-/** The panel for auto: where each kind of work goes, and a choice for each. */
+const autoTargets = (a) => a?.targets || (a?.target ? [a.target] : [])
+const autoMachines = () => {
+  const out = new Map()
+  const add = (name, id, account) => {
+    const key = name.toLowerCase(), was = out.get(key) || { name, account: false, models: new Set() }
+    if (id) was.models.add(id)
+    was.account ||= account
+    out.set(key, was)
+  }
+  for (const { m, x } of live()) if (x.kind === 'chat') add(m.name, x.id, !!m.account)
+  for (const c of state.clouds) if (c.kind === 'chat') add(c.machine, c.id, true)
+  return [...out.values()]
+}
+const autoNote = (target) => {
+  const machine = state.machines.find((m) => same(m.name, target))
+  if (machine) return h('small', machine.account ? 'Cloud account' : 'Machine: ' + listed([...new Set([...live()].filter((l) => l.m.id === machine.id && l.x.kind === 'chat').map((l) => l.x.id))]))
+  const here = answers(target)
+  if (here.length) return h('small', 'on ' + listed([...new Set(here.map((l) => l.m.name))]))
+  const cloud = inCloud(target)
+  if (cloud) return h('small', cloud.machine ? 'cloud on ' + cloud.machine : 'cloud, may cost money')
+  return h('small', 'not running')
+}
+
+/** The panel for auto: where each kind of work goes, in the order you choose. */
 function autos() {
-  let said = '', openKind = ''
+  let said = '', openKind = '', openAdd = ''
+  const focus = (key) => requestAnimationFrame(() => dialog.querySelector(`[data-key="${CSS.escape(key)}"] [role="combobox"]`)?.focus())
   const focusPick = (kind) => requestAnimationFrame(() => dialog.querySelector(`[data-key="pick ${CSS.escape(kind)}"] button`)?.focus())
-  const choose = async (kind, target, title) => {
+  const commit = async (kind, next, message, was, focusBack) => {
     said = ''
-    const prev = state.auto.find((a) => a.kind === kind)?.target || ''
     try {
-      await api('PUT', '/auto', { kind, target })
-      await page.load(); page.render()
-      autos(); focusPick(kind)
-      if (target !== prev) toast(target ? `${title} now goes to ${target}` : `${title} is picked automatically`, async () => { await api('PUT', '/auto', { kind, target: prev }); await page.load(); page.render() })
+      await api('PUT', '/auto', { kind, targets: next })
+      await page.load(); page.render(); autos()
+      if (focusBack) focusPick(kind)
+      if (message) toast(message, async () => { await api('PUT', '/auto', { kind, targets: was }); await page.load(); page.render() })
     } catch (x) { said = x.message; redraw(); toast(x.message) }
   }
-  const pick = (a) => {
-    const [title, what] = work[a.kind], isOpen = openKind === a.kind, openID = 'auto-picker ' + a.kind, current = a.target || 'pick'
+  const choose = async (kind, target, title) => {
+    const was = autoTargets(state.auto.find((a) => a.kind === kind))
+    const next = target ? [target, ...was.filter((t) => !same(t, target))] : []
+    await commit(kind, next, target ? `${title} now goes to ${target}` : `${title} is picked automatically`, was, true)
+  }
+  const add = async (kind, target, title) => {
+    const was = autoTargets(state.auto.find((a) => a.kind === kind))
+    if (was.some((t) => same(t, target))) return
+    await commit(kind, [...was, target], `${title} adds ${target} to its order`, was, true)
+  }
+  const move = async (kind, i, by, title) => {
+    const was = autoTargets(state.auto.find((a) => a.kind === kind)), next = [...was]
+    next.splice(i + by, 0, ...next.splice(i, 1))
+    await commit(kind, next, `${title} order changed`, was, true)
+  }
+  const remove = async (kind, i, title) => {
+    const was = autoTargets(state.auto.find((a) => a.kind === kind))
+    await commit(kind, was.filter((_, n) => n !== i), `${title} removes ${was[i]}`, was, true)
+  }
+  const targetItems = (current, act, { automatic = false, skip = [] } = {}) => {
     const every = [...new Set([...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id))].sort((x, y) => x.localeCompare(y)), away = clouded()
-    const mark = (id) => same(current, id) && h('span.state.ready', icon('check'), 'Current')
-    let chooserEl = null
+    const mark = (id) => same(current, id) && h('span.state.ready', icon('check'), 'Current'), taken = (t) => skip.some((x) => same(x, t)), out = []
+    if (automatic) out.push({ group: 'Automatic', id: 'pick', text: 'Pick for me', note: 'Let auto choose a suitable model', act: () => act(''), end: mark('pick') })
+    for (const x of autoMachines().filter((x) => !x.account)) if (!taken(x.name)) out.push({ group: 'Machines', id: 'machine ' + x.name, text: x.name, find: [...x.models].join(' '), note: 'Machine: ' + listed([...x.models]), act: () => act(x.name), end: mark(x.name) })
+    for (const id of every) if (!taken(id)) out.push({ group: 'On your machines', id: 'model ' + id, text: id, note: listed([...new Set([...live()].filter((l) => l.x.id === id && !l.s.cloud).map((l) => l.m.name))]), act: () => act(id), end: mark(id) })
+    for (const x of autoMachines().filter((x) => x.account)) if (!taken(x.name)) out.push({ group: COSTS, id: 'machine ' + x.name, text: x.name, find: [...x.models].join(' '), note: 'Cloud account, may cost money', act: () => act(x.name), end: mark(x.name) })
+    for (const id of away) if (!taken(id)) out.push({ group: COSTS, id: 'cloud ' + id, text: id, note: 'Cloud model', act: () => act(id), end: mark(id) })
+    return out
+  }
+  const pick = (a) => {
+    const [title, what] = work[a.kind], targets = autoTargets(a), isOpen = openKind === a.kind, isAdd = openAdd === a.kind
+    const current = targets[0] || 'pick', openID = 'auto-picker ' + a.kind, addID = 'auto-add ' + a.kind
+    let chooserEl = null, addEl = null
     if (isOpen) {
-      const c = chooser({ label: `Where ${title} goes`, placeholder: 'Find a model', most: 80, items: () => [
-        { group: 'Automatic', id: 'pick', text: 'Pick for me', note: 'Let auto choose a suitable model', act: () => choose(a.kind, '', title), end: mark('pick') },
-        ...every.map((id) => ({ group: 'On your machines', id, text: id, note: [...new Set([...live()].filter((l) => l.x.id === id && !l.s.cloud).map((l) => l.m.name))].join(', '), act: () => choose(a.kind, id, title), end: mark(id) })),
-        ...away.map((id) => ({ group: COSTS, id, text: id, note: 'Cloud model', act: () => choose(a.kind, id, title), end: mark(id) })),
-        ...(a.target && !every.includes(a.target) && !away.includes(a.target) ? [{ group: 'Current choice', id: a.target, text: a.target, note: a.model ? 'Could not take it just now' : 'Not running now', act: () => choose(a.kind, a.target, title), end: mark(a.target) }] : [])] })
+      const c = chooser({ label: `Where ${title} goes`, placeholder: 'Find a model or machine', most: 80, items: () => targetItems(current, (target) => choose(a.kind, target, title), { automatic: true }) })
       c.el.dataset.key = openID
       c.input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openKind = ''; redraw(); focusPick(a.kind) } })
       chooserEl = c.el
     }
+    if (isAdd) {
+      const c = chooser({ label: `Add a fallback for ${title}`, placeholder: 'Find a model or machine', most: 80, items: () => targetItems(current, (target) => add(a.kind, target, title), { skip: targets }) })
+      c.el.dataset.key = addID
+      c.input.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); openAdd = ''; redraw(); focusPick(a.kind) } })
+      addEl = c.el
+    }
     const toggle = () => {
-      openKind = isOpen ? '' : a.kind
+      openKind = isOpen ? '' : a.kind; openAdd = ''
       redraw()
-      if (!isOpen) requestAnimationFrame(() => dialog.querySelector(`[data-key="${CSS.escape(openID)}"] [role="combobox"]`)?.focus())
+      if (!isOpen) focus(openID)
       else focusPick(a.kind)
     }
-    const now = a.model ? `${a.model}${a.machine ? ' on ' + a.machine : ''}` : a.target ? `${a.target} (not available now)` : 'Pick for me'
-    const note = a.model ? (a.target ? `Your choice: ${a.target}` : 'Picked automatically') : a.kind === 'vision' ? 'No model running now can read images' : a.target ? `Your choice, ${a.target}, can’t take it now` : 'No model is running'
+    const toggleAdd = () => {
+      openAdd = isAdd ? '' : a.kind; openKind = ''
+      redraw()
+      if (!isAdd) focus(addID)
+      else focusPick(a.kind)
+    }
+    const now = a.model ? `${a.model}${a.machine ? ' on ' + a.machine : ''}` : targets.length ? `${targets[0]} (not available now)` : 'Pick for me'
+    const note = a.model ? (targets.length > 1 ? `Order: ${targets.join(' → ')}` : targets.length ? `Your choice: ${targets[0]}` : 'Picked automatically') : a.kind === 'vision' ? 'No model running now can read images' : targets.length ? `Your choice, ${targets[0]}, can’t take it now` : 'No model is running'
     const button = h('button', { type: 'button', 'aria-expanded': String(isOpen), 'aria-controls': chooserEl?.querySelector('[role="combobox"]')?.getAttribute('aria-controls'), onclick: toggle, title: 'Choose a model' }, h('span', h('span.sr', `Choose a model for ${title}: `), now), icon('open'))
-    return h('.pick', { 'data-key': 'pick ' + a.kind }, h('div', h('span', h('b', title), h('small.soft', what))), button, h('.to', note), chooserEl)
+    const ordered = targets.length > 1 && h('ol.targets.auto-order', { 'data-key': 'auto-order ' + a.kind }, targets.map((t, i) => h('li', h('b', i + 1), h('span', t, autoNote(t)),
+      h('button.plain.only', { type: 'button', disabled: i === 0, 'aria-label': `Move ${t} up in ${title}`, onclick: () => move(a.kind, i, -1, title) }, icon('up')),
+      h('button.plain.only', { type: 'button', disabled: i === targets.length - 1, 'aria-label': `Move ${t} down in ${title}`, onclick: () => move(a.kind, i, 1, title) }, icon('down')),
+      h('button.plain.only', { type: 'button', 'aria-label': `Remove ${t} from ${title}`, onclick: () => remove(a.kind, i, title) }, icon('close')))))
+    const addButton = targets.length > 0 && h('button.link.add-target', { type: 'button', 'aria-expanded': String(isAdd), onclick: toggleAdd, title: `Add a fallback for ${title}` }, icon('plus'), 'Add a fallback')
+    return h('.pick', { 'data-key': 'pick ' + a.kind }, h('div', h('span', h('b', title), h('small.soft', what))), button, h('.to', note), ordered, addButton, chooserEl, addEl)
   }
   sheet(() => pane({ title: 'auto', sub: 'Set a client’s model to auto, and each request goes to a model that suits it. A conversation stays with the model it started on.',
-    body: [h('.picks', state.auto.map(pick)), h('p.small.soft', 'A request only goes to a model it fits, and to a cloud only if you choose one. Ask for auto:code and the like to say the kind yourself.'), h('p.err', { role: 'alert' }, said)],
+    body: [h('.picks', state.auto.map(pick)), h('p.small.soft', 'The order is tried first for requests it can take: machines, models or machine/model, and clouds only if you choose one. After it, auto still picks a suitable model. Ask for auto:code and the like to say the kind yourself.'), h('p.err', { role: 'alert' }, said)],
     foot: h('button.main', { type: 'button', onclick: shut }, 'Done') }), { live: true })
 }
 

@@ -41,7 +41,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
   model that has just started is offered at the top. Every failed request can be found, with its reason.
 - **Picks a model for you, if you like.** Ask for `auto`, and code goes to a model for code, small jobs to the quickest,
   pictures to one that can see, and a long prompt only to a model it fits. Fixed rules decide, in under a millisecond.
-  You can choose the model for each kind of work, and each choice says why it was made. A cloud is never picked for you.
+  You can choose an ordered list of machines, models, or cloud models for each kind of work, and each choice says why it
+  was made. A cloud is never picked for you unless it is in that list.
 - **Speaks each client's format.** OpenAI's chat, Claude's Messages, Codex's Responses and Ollama's API all work with any chat
   model, whether its server has OpenAI's chat, only Claude's format, or only Responses, as OpenAI's codex and pro models
   do. Streaming, tool calls and pictures are included. A model that seals its thoughts gets them back at the next turn.
@@ -319,6 +320,10 @@ same model under another name or quantisation counts as the same, as far as its 
 the request is refused and says so.
 
 If a server fails before it has begun to answer, the next one is tried. Once an answer has begun it is never restarted.
+
+`auto` chooses a kind for each request (code, reasoning, vision, quick or chat) and tries the ordered list you set for that
+kind first: a machine name, a model ID, or a cloud model. Requests it can take go down that list in order; after the list,
+auto still picks a suitable local model. A cloud is only tried when you put it in the list.
 
 A client sends the same settings whatever model is behind a name, and some models refuse one: a temperature, or `top_k`. Such a
 setting is left out for that model and the request asked again, so that switching a model breaks no client. The gateway remembers

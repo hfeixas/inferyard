@@ -3,6 +3,9 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +146,100 @@ func TestWhichModelIsPicked(t *testing.T) {
 		if got := names(f.pick(c.all, c.n, c.chosen)); got != c.want {
 			t.Errorf("%s: %s", c.what, got)
 		}
+	}
+}
+
+func placed(machine, id string, cloud bool) backend {
+	b := fits(id, 1_000_000, false)
+	b.machine, b.name, b.place = machine, machine, place(machine, 1)
+	if cloud {
+		b.server.Cloud = true
+	}
+	return b
+}
+
+func placedNames(all []backend) string {
+	var out []string
+	for _, b := range all {
+		out = append(out, b.name+"/"+b.model.ID)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestAutoFollowsTheChosenOrder(t *testing.T) {
+	f := newFleet(&Store{})
+	mac, spark, cloud, other := placed("Mac", "same", false), placed("spark", "same", false), placed("foundry", "same", true), placed("other", "other", false)
+	all := []backend{cloud, other, spark, mac}
+	for _, c := range []struct {
+		what   string
+		chosen []string
+		want   string
+	}{
+		{"machines in the chosen order", []string{"Mac", "spark", "foundry"}, "Mac/same spark/same foundry/same other/other"},
+		{"a model on a machine first", []string{"spark/same", "Mac"}, "spark/same Mac/same other/other"},
+		{"a chosen cloud after the local machines", []string{"Mac", "foundry"}, "Mac/same foundry/same other/other spark/same"},
+	} {
+		if got := placedNames(f.pick(all, need{kind: "code"}, c.chosen...)); got != c.want {
+			t.Errorf("%s: %s, want %s", c.what, got, c.want)
+		}
+	}
+	if got := placedNames(f.pick(all, need{kind: "code"})); strings.Contains(got, "foundry/") {
+		t.Errorf("a cloud was picked without being chosen: %s", got)
+	}
+}
+
+func TestAutoOrderIsSavedAndReturned(t *testing.T) {
+	y := newYard(t)
+	if res, body := y.send("PUT", "/api/auto", `{"kind":"code","targets":["Mac","spark","foundry"]}`, y.admin()...); res.StatusCode != http.StatusNoContent {
+		t.Fatal(res.StatusCode, body)
+	}
+	_, body := y.send("GET", "/api/fleet", "", y.admin()...)
+	var fleet struct{ Auto []AutoView }
+	if err := json.Unmarshal([]byte(body), &fleet); err != nil {
+		t.Fatal(err)
+	}
+	code := fleet.Auto[0]
+	if code.Kind != "code" || code.Target != "Mac" || !slices.Equal(code.Targets, []string{"Mac", "spark", "foundry"}) {
+		t.Fatalf("auto order: %+v", code)
+	}
+	// An older page sends a single target.
+	if res, body := y.send("PUT", "/api/auto", `{"kind":"code","target":"one"}`, y.admin()...); res.StatusCode != http.StatusNoContent {
+		t.Fatal(res.StatusCode, body)
+	}
+	if got := y.g.store.Auto()["code"]; !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("legacy target: %v", got)
+	}
+}
+
+func TestOldAutoChoiceLoadsInOrder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gateway.json"), []byte(`{"admin":"x","join":"y","aliases":[],"auto":{"code":"one","quick":["two","three"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Auto()["code"]; !slices.Equal(got, []string{"one"}) {
+		t.Fatalf("old single choice: %v", got)
+	}
+	if got := st.Auto()["quick"]; !slices.Equal(got, []string{"two", "three"}) {
+		t.Fatalf("new ordered choice: %v", got)
+	}
+}
+
+func TestAutoRoutesInChosenMachineOrder(t *testing.T) {
+	y := newYard(t)
+	say := func(w http.ResponseWriter, r *http.Request) { sse(w, hello, stop, "[DONE]") }
+	y.engine("mac", []string{"same"}, 4, say)
+	y.engine("spark", []string{"same"}, 4, say)
+	y.engine("cloud", []string{"same"}, 4, say)
+	if err := y.g.store.SetAuto("code", "spark", "mac", "cloud"); err != nil {
+		t.Fatal(err)
+	}
+	res, body := y.post("/v1/chat/completions", `{"model":"auto","stream":true,"messages":[{"role":"user","content":"fix the function in main.go"}]}`)
+	if res.StatusCode != 200 || res.Header.Get("X-Inferyard-Machine") != "spark" {
+		t.Fatalf("auto order: %d, machine %q, %s", res.StatusCode, res.Header.Get("X-Inferyard-Machine"), body)
 	}
 }
 

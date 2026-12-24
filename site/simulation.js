@@ -107,7 +107,7 @@ export function createSimulation(start = {}) {
   if (start.primary === 'studio') aliases[0].targets.reverse()
   for (const m of machines) if (m.name === start.offline) m.online = false
   const rules = new Map([['all', { tokens: 5000000, atOnce: 8, perMinute: 60 }], ['each', { atOnce: 4 }], ['codex', { tokens: 2000000 }]])
-  const auto = { code: deep, reasoning: qwen, vision: gemma, quick: small, chat: qwen }, overrides = new Map()
+  const auto = { code: [deep], reasoning: [qwen], vision: [gemma], quick: [small], chat: [qwen] }, overrides = new Map()
   const log = sampleHistory(all, tools), pending = new Set()
   const recent = hours => {
     const start = iso(Date.now() - hours * hour)
@@ -145,9 +145,13 @@ export function createSimulation(start = {}) {
     const path = []
     for (const [choice, target] of targets.entries()) {
       const kind = target.split(':')[1] || 'code'
-      const ids = /^auto(:|$)/i.test(target) ? [overrides.get(kind) || auto[kind], ...all.map(p => p.x.id)] : [target]
+      const chosen = auto[kind] || [], picked = overrides.has(kind) ? overrides.get(kind) : chosen
+      const ids = /^auto(:|$)/i.test(target) ? [...picked.flatMap(t => {
+        const m = machines.find(m => m.name.toLowerCase() === t.toLowerCase())
+        return m ? m.servers.flatMap(s => s.models.map(x => x.id)) : [t]
+      }), ...all.map(p => p.x.id)] : [target]
       for (const id of unique(ids)) {
-        const match = all.find(({ m, x }) => [x.id, m.name + '/' + x.id].some(s => s.toLowerCase() === id.toLowerCase()))
+        const match = all.find(({ m, x }) => [x.id, m.name + '/' + x.id, m.name].some(s => s.toLowerCase() === id.toLowerCase()))
         if (!match) { path.push({ model: id, what: 'was unavailable' }); continue }
         const { m, s, x } = match
         const blocked = full(board.all) || full(board.machines.find(r => r.name === m.name)) || full(board.models.find(r => r.name === x.id))
@@ -187,8 +191,8 @@ export function createSimulation(start = {}) {
       }
     })
     const picks = Object.keys(auto).map(kind => {
-      const { m, x } = resolve(['auto:' + kind], board)
-      return { kind, model: x?.id, machine: m?.name, target: overrides.get(kind) }
+      const { m, x } = resolve(['auto:' + kind], board), targets = overrides.has(kind) ? overrides.get(kind) : auto[kind] || []
+      return { kind, model: x?.id, machine: m?.name, targets, target: targets[0] }
     })
     const autoNow = Object.fromEntries([...pending].filter(r => r.asked === 'auto').map(r => [r.place + ' ' + r.model, 1]))
     return { aliases: names, machines, board, auto: picks, autoNow, problems: day.filter(r => r.error).slice(0, 4) }
@@ -244,7 +248,7 @@ export function createSimulation(start = {}) {
     } else if (route.startsWith('/aliases/') && method === 'DELETE') {
       const i = aliases.findIndex(a => a.name === decodeURIComponent(route.slice(9)))
       if (i >= 0) aliases.splice(i, 1)
-    } else if (route === '/auto') overrides.set(body.kind, body.target)
+    } else if (route === '/auto') overrides.set(body.kind, body.targets || (body.target ? [body.target] : []))
     else if (route === '/share') all.find(({ s }) => s.place === body.place).s.shared = body.on
     else if (route === '/limits' || route.startsWith('/keys/')) {
       const id = body.id || route.slice(6)

@@ -224,12 +224,19 @@ func (g *Gateway) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/trial", g.admin(g.setTrial))
 	mux.HandleFunc("DELETE /api/trial", g.admin(g.setTrial))
 	mux.HandleFunc("PUT /api/auto", g.admin(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ Kind, Target string }
+		var in struct {
+			Kind    string
+			Target  string   // one model, as older pages send
+			Targets []string // models or machines, in the order to try them
+		}
 		if json.NewDecoder(r.Body).Decode(&in) != nil {
-			http.Error(w, "say which kind of work, and which model", 400)
+			http.Error(w, "say which kind of work, and which models", 400)
 			return
 		}
-		done(w, g.store.SetAuto(in.Kind, in.Target))
+		if len(in.Targets) == 0 && strings.TrimSpace(in.Target) != "" {
+			in.Targets = []string{in.Target}
+		}
+		done(w, g.store.SetAuto(in.Kind, in.Targets...))
 		g.events.say("fleet", nil)
 	}))
 	mux.HandleFunc("DELETE /api/aliases/{name...}", g.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -453,18 +460,22 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 
 // AutoView is where one kind of work goes now.
 type AutoView struct {
-	Kind    string `json:"kind"`
-	Target  string `json:"target,omitempty"` // what the user chose
-	Model   string `json:"model,omitempty"`
-	Machine string `json:"machine,omitempty"`
-	Context int    `json:"context,omitempty"`
+	Kind    string   `json:"kind"`
+	Target  string   `json:"target,omitempty"`  // the first choice, for older pages
+	Targets []string `json:"targets,omitempty"` // what the user chose, in order
+	Model   string   `json:"model,omitempty"`
+	Machine string   `json:"machine,omitempty"`
+	Context int      `json:"context,omitempty"`
 }
 
 func (g *Gateway) autos() []AutoView {
 	all, chosen, out := g.fleet.backends(), g.store.Auto(), []AutoView{}
 	for _, kind := range Kinds {
-		v := AutoView{Kind: kind, Target: chosen[kind]}
-		order := g.fleet.pick(all, need{kind: kind, images: kind == "vision", tools: kind == "code"}, v.Target)
+		v := AutoView{Kind: kind, Targets: slices.Clone(chosen[kind])}
+		if len(v.Targets) > 0 {
+			v.Target = v.Targets[0]
+		}
+		order := g.fleet.pick(all, need{kind: kind, images: kind == "vision", tools: kind == "code"}, v.Targets...)
 		if i := slices.IndexFunc(order, func(b backend) bool { return g.health.resting(b.key()) == "" }); i >= 0 {
 			v.Model, v.Machine, v.Context = order[i].model.ID, order[i].name, order[i].model.Context
 		}

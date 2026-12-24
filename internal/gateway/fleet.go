@@ -247,7 +247,7 @@ func (f *fleet) answering(all []backend, name string, needs func() need) (list [
 	if kind != "" {
 		n.kind = kind
 	}
-	return f.pick(all, n, f.store.Auto()[n.kind]), true
+	return f.pick(all, n, f.store.Auto()[n.kind]...), true
 }
 
 // route lists where a request for name may go, best first, and the name's alias when it is one. needs reads what the
