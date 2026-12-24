@@ -4,11 +4,11 @@ import { held, limitButton, rowOf } from './limits.js'
 import { how, share } from './models.js'
 import { cloudButton, clouds } from './clouds.js'
 
-const download = 'mkdir -p ~/.local/bin && curl -fsSL https://github.com/hfeixas/inferyard/releases/latest/download/inferyard-$(uname -sm | tr " " -).tar.gz | tar -xz -C ~/.local/bin inferyard'
+const download = 'curl -fsSL https://inferyard.dev/install.sh | INFERYARD_BIN="$HOME/.local/bin" sh'
 
 function joining() {
   return h('ol.steps',
-    h('li', h('h3', 'Get Inferyard on the machine that runs models'), code(download), h('p.small.soft', 'It is one file, and the command is the same on Linux and a Mac.')),
+    h('li', h('h3', 'Get Inferyard on the machine that runs models'), code(download), h('p.small.soft', 'It verifies the release checksum and works the same on Linux and a Mac.')),
     h('li', h('h3', 'Make a join key'), state.join ? h('p.small.soft', 'It is filled in below. It is shown only now, and it replaced the last one.') : [h('div', h('button', { type: 'button', onclick: newJoin }, 'Make a new join key')), h('p.small.soft', 'It replaces the last one. Machines that have joined aren’t affected.')]),
     h('li', h('h3', 'Save it there, then install the agent'), code(`echo '${state.join || 'YOUR_JOIN_KEY'}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\n~/.local/bin/inferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
       h('p.small.soft', 'It runs in the background, starts with the machine, and shows up here within a few seconds.'),
