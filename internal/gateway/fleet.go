@@ -191,8 +191,9 @@ type backend struct {
 	busy      int
 	limit     *refusal // of its own or its machine's, reached now
 	transport http.RoundTripper
-	trial     bool // it is asked because it is on trial for the name
-	auto      bool // this choice was made by Auto, not a direct model request
+	trial     bool   // it is asked because it is on trial for the name
+	auto      bool   // this choice was made by Auto, not a direct model request
+	autoKind  string // the priorities used, including any explicit auto:kind override
 }
 
 func (b backend) cloud() bool { return b.server.Cloud }
@@ -208,6 +209,9 @@ func (b backend) has(api string) bool {
 func (b backend) full() bool {
 	return b.limit != nil || b.server.Load != nil && b.server.Load.Slots > 0 && b.busy >= b.server.Load.Slots
 }
+
+// atCapacity is a deliberate concurrency threshold, not an engine's estimate of its physical slots.
+func (b backend) atCapacity() bool { return b.limit != nil && b.limit.kind == "at once" }
 
 // queued says that requests wait there for a place.
 func (b backend) queued() bool {
@@ -225,7 +229,12 @@ func (b backend) pressure() float64 {
 
 // backends lists every model that can be asked now.
 func (f *fleet) backends() []backend {
-	rules, settings := f.store.Limits(), f.store.overrides()
+	return f.available(f.store.Limits())
+}
+
+// available leaves limits out when rules is nil, so a preview can apply its own to the same fleet.
+func (f *fleet) available(rules map[string]Rule) []backend {
+	settings := f.store.overrides()
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	var out []backend
@@ -258,6 +267,10 @@ func (f *fleet) backends() []backend {
 
 // answering lists what answers to a name or to auto, best first. auto is said to be so, as its order is not to be changed.
 func (f *fleet) answering(all []backend, name string, needs func() need) (list []backend, auto bool) {
+	return f.choices(all, name, needs, f.store.Auto)
+}
+
+func (f *fleet) choices(all []backend, name string, needs func() need, priorities func() map[string][]string) (list []backend, auto bool) {
 	kind, auto := autoKind(name)
 	if !auto {
 		return serving(all, name), false
@@ -266,7 +279,7 @@ func (f *fleet) answering(all []backend, name string, needs func() need) (list [
 	if kind != "" {
 		n.kind = kind
 	}
-	return f.pick(all, n, f.store.Auto()[n.kind]...), true
+	return f.pick(all, n, priorities()[n.kind]...), true
 }
 
 // route lists where a request for name may go, best first, and the name's alias when it is one. needs reads what the
@@ -274,15 +287,23 @@ func (f *fleet) answering(all []backend, name string, needs func() need) (list [
 // all of one or nothing.
 func (f *fleet) route(name string, conversation, whole uint64, needs func() need) (order []backend, alias string) {
 	all := f.backends()
+	f.mu.RLock()
+	home := f.stuck[conversation]
+	f.mu.RUnlock()
+	return f.ordered(all, name, home.key, whole, needs, f.store.Aliases(), f.store.Auto)
+}
+
+// ordered is shared by live requests and unsaved policies. Only auto needs to read the priorities.
+func (f *fleet) ordered(all []backend, name, home string, whole uint64, needs func() need, aliases []Alias, priorities func() map[string][]string) (order []backend, alias string) {
 	picked := map[int]bool{} // the tiers auto put in order
-	list, auto := f.answering(all, name, needs)
+	list, auto := f.choices(all, name, needs, priorities)
 	tiers := [][]backend{list}
 	picked[0] = auto
 	var trial *Trial
-	if a, ok := aliasFor(f.store.Aliases(), name); ok && (a.Name == name || len(tiers[0]) == 0) {
+	if a, ok := aliasFor(aliases, name); ok && (a.Name == name || len(tiers[0]) == 0) {
 		alias, tiers, trial = a.Name, nil, a.Trial
 		for i, t := range a.Targets {
-			list, picked[i] = f.answering(all, t, needs)
+			list, picked[i] = f.choices(all, t, needs, priorities)
 			tiers = append(tiers, list)
 		}
 		if a.Spill {
@@ -304,18 +325,15 @@ func (f *fleet) route(name string, conversation, whole uint64, needs func() need
 			}
 		}
 	}
-	f.mu.RLock()
-	home := f.stuck[conversation]
-	f.mu.RUnlock()
 	for i, t := range tiers {
 		if picked[i] {
-			order = append(order, atHome(t, home.key)...)
+			order = append(order, atHome(t, home)...)
 			continue
 		}
-		order = append(order, nearest(t, home.key)...)
+		order = append(order, nearest(t, home)...)
 	}
 	if trial != nil {
-		order = trial.first(nearest(serving(all, trial.Model), home.key), order, home.key, whole, needs)
+		order = trial.first(nearest(serving(all, trial.Model), home), order, home, whole, needs)
 	}
 	// One that is resting is asked only when nothing else is left.
 	sort.SliceStable(order, func(i, j int) bool {
@@ -358,10 +376,10 @@ func (f *fleet) passed(alias string, to backend) []Step {
 			return steps
 		}
 		if len(there) == 0 {
-			steps = append(steps, Step{Model: t, What: "wasn't running"})
+			steps = append(steps, Step{Skipped: true, Model: t, What: "wasn't running"})
 		}
 		for _, b := range there {
-			s := Step{Model: b.model.ID, Machine: b.name}
+			s := skipped(b)
 			if why := f.health.resting(b.key()); why != "" {
 				s.What = "was being left alone. " + why
 			} else if b.limit != nil {
@@ -380,7 +398,7 @@ func (f *fleet) passed(alias string, to backend) []Step {
 // atHome puts the model a conversation is already with first, unless it is full and one as good isn't.
 func atHome(t []backend, home string) []backend {
 	i := slices.IndexFunc(t, func(b backend) bool { return b.key() == home })
-	if i < 1 || (t[i].full() && !t[0].full() && sizeOf(t[0].model.ID) >= sizeOf(t[i].model.ID)) {
+	if i < 1 || (t[i].atCapacity() && !t[0].atCapacity()) || (t[i].full() && !t[0].full() && sizeOf(t[0].model.ID) >= sizeOf(t[i].model.ID)) {
 		return t
 	}
 	return append([]backend{t[i]}, slices.Delete(slices.Clone(t), i, i+1)...)

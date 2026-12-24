@@ -32,6 +32,13 @@ export function h(tag, props, ...kids) {
 }
 
 const shapes = {
+  route: 'M2 4h4c4 0 2 8 6 8h2M2 12h3m5-8h4M12 2l2 2-2 2m0 4 2 2-2 2',
+  terminal: 'M2 3h12v10H2zM4.5 6l2 2-2 2M9 10h2.5',
+  server: 'M2 2.5h12v4H2zM2 9.5h12v4H2zM5 4.5h.1M5 11.5h.1',
+  cloud: 'M5 12.5H4a3 3 0 0 1-.2-6 4.4 4.4 0 0 1 8.6.5 2.75 2.75 0 0 1-.2 5.5H5z',
+  minus: 'M3 8h10', fit: 'M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4M6 8h4',
+  previous: 'M3 3v10M12 3 5 8l7 5z', next: 'M13 3v10M4 3l7 5-7 5z',
+  pulse: 'M1 8h3l2.5-6 3 12L12 8h3',
   pause: 'M5 3v10M11 3v10', play: 'M4 2.5L13 8l-9 5.5z',
   copy: 'M6 6V3.5A1.5 1.5 0 0 1 7.5 2h5A1.5 1.5 0 0 1 14 3.5v5a1.5 1.5 0 0 1-1.5 1.5H10M3.5 6h5A1.5 1.5 0 0 1 10 7.5v5A1.5 1.5 0 0 1 8.5 14h-5A1.5 1.5 0 0 1 2 12.5v-5A1.5 1.5 0 0 1 3.5 6z',
   limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
@@ -158,24 +165,31 @@ export const meter = (used, most) => h('span.meter' + (used >= most ? '.spent' :
 // Side panels and questions ----------------------------------------------------------------------------------------------
 
 let drawn = null, guard = null
+function prepareDialog(kind) {
+  dialog.removeAttribute('style') // a previous menu may have been positioned under its button
+  dialog.className = kind
+}
 /** Closes the panel, unless it holds something that would be lost: then it says so first. */
 export const shut = () => { if (!guard?.()) dialog.close() }
 /** Opens a panel at the side. A live one is drawn again whenever the page is. */
 export function sheet(draw, { live = false, wide = false, keep = null } = {}) {
   guard = keep
-  dialog.className = 'sheet' + (wide ? ' wide' : '')
+  prepareDialog('sheet' + (wide ? ' wide' : ''))
   dialog.replaceChildren(draw())
   drawn = live ? () => settle(dialog.firstChild, draw()) : null
   if (!dialog.open) dialog.showModal()
 }
 export const redraw = () => { if (drawn && dialog.open) drawn() }
-dialog.addEventListener('close', () => { drawn = guard = null; dialog.removeAttribute('style') })
+// Discrete display transitions keep a closing drawer painted, not interactive.
+dialog.addEventListener('beforetoggle', (e) => { dialog.inert = e.newState === 'closed' })
+// The close event is queued. The same dialog can already be showing the next panel.
+dialog.addEventListener('close', () => { if (!dialog.open) drawn = guard = null })
 dialog.addEventListener('cancel', (e) => { if (guard?.()) e.preventDefault() })
 
 /** Opens a small list under a button, or in the middle of the page. */
 export function drop(from, content, draw) {
   guard = null
-  dialog.className = 'menu'
+  prepareDialog('menu')
   dialog.replaceChildren(content)
   drawn = draw
   const at = from?.getBoundingClientRect(), below = at && innerHeight - at.bottom - 20, up = at && below < 300 && at.top > below
@@ -191,13 +205,13 @@ dialog.addEventListener('click', (e) => { if (e.target === dialog) shut() }) // 
 
 /** A panel's parts: what it is, what is in it, and its buttons. With save it is a form. */
 export const pane = ({ title, sub, body, foot, save, flush }) => h((save ? 'form' : 'div') + '.pane', save ? { novalidate: true, onsubmit: (e) => { e.preventDefault(); save() } } : {},
-  h('header', h('div', h('h2', { id: 'says' }, title), sub && h('p', sub)), h('button.plain.only', { type: 'button', 'aria-label': 'Close', onclick: shut }, icon('close'))),
-  h('.body' + (flush ? '.flush' : ''), body), foot && h('footer', foot))
+  h('header', { role: 'presentation' }, h('div', h('h2', { id: 'says' }, title), sub && h('p', sub)), h('button.plain.only', { type: 'button', 'aria-label': 'Close', onclick: shut }, icon('close'))),
+  h('.body' + (flush ? '.flush' : ''), body), foot && h('footer', { role: 'presentation' }, foot))
 
 /** Asks before something that can't be taken back. */
 export function sure(title, text, yes, act, no) {
   drawn = guard = null
-  dialog.className = 'ask'
+  prepareDialog('ask')
   const keep = h('button', { type: 'button', onclick: () => dialog.close() }, no)
   dialog.replaceChildren(h('form.stack', { method: 'dialog', onsubmit: (e) => e.preventDefault() }, h('h2', { id: 'says' }, title), [text].flat().map((t, i) => h('p' + (i ? '.soft' : ''), t)),
     h('.buttons', keep, h('button.main.danger', { type: 'button', onclick: act }, yes))))

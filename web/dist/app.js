@@ -5,15 +5,16 @@ import { limits } from './limits.js'
 import { machines } from './machines.js'
 import { lines } from './map.js'
 import { models, palette } from './models.js'
-import { newer, readProblems, requests } from './requests.js'
+import { clearComparison, newer, readProblems, requests } from './requests.js'
+import { livePage, closeLive, liveEvent, syncLive } from './live.js'
 import { heard } from './talks.js'
 import { readTraffic, remember } from './traffic.js'
 import { tools } from './tools.js'
 import { compare, tried } from './try.js'
 import { readUsage, usage } from './usage.js'
 
-const main = $('main'), pages = { '': models, try: compare, requests, usage, limits, tools, machines }
-const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replace(/^connect$/, 'tools'); return r in pages ? r : '' }
+const main = $('main'), pages = { live: livePage, '': models, try: compare, requests, usage, limits, tools, machines }
+const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replace(/^connect$/, 'tools'); return location.hash && Object.hasOwn(pages, r) ? r : 'live' }
 
 let authMethods
 const auth = () => (authMethods ||= fetch('/api/auth').then((r) => (r.ok ? r.json() : {})).catch(() => ({})))
@@ -40,12 +41,19 @@ page.render = () => {
   fresh.dataset.key = 'page-' + route()
   const title = fresh.querySelector('h1')
   if (title) title.tabIndex = -1 // always: a heading that has the focus loses it when this is taken away
-  main.firstChild ? settle(main.firstChild, fresh) : main.append(fresh)
-  lines()
+  if (main.firstChild !== fresh) {
+    if (route() === 'live' || !main.firstChild) main.replaceChildren(fresh)
+    else settle(main.firstChild, fresh)
+  }
+  if (!route()) lines()
   redraw()
   drawStatus()
   const top = arrived && main.querySelector('h1')
-  if (top) { arrived = false; top.focus() } // so that a screen reader says where we are
+  if (top) {
+    arrived = false
+    top.focus({ preventScroll: true }) // announce the page without moving its controls
+    document.querySelector('#top nav a[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
 }
 
 /** A compact strip for things that need attention, on every page. The Models heading already says what is down there. */
@@ -100,7 +108,9 @@ page.door = (said = '') => {
   $('status').hidden = true
   if (dialog.open) dialog.close()
   source?.close(); source = null
-  state.recent = displayed = null
+  closeLive(); clearComparison()
+  state.machines = state.recent = displayed = null
+  shown = ++asked // a fleet read already in flight must not reopen the signed-out page
   const err = h('p.err', { role: 'alert', id: 'door-err' }, said), go = h('button.main', { type: 'submit' }, 'Sign in')
   const input = h('input', { id: 'admin', type: 'password', autocomplete: 'current-password', required: true, autofocus: true, 'aria-describedby': said ? 'door-err' : false })
   const wrong = (text) => { err.textContent = text; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', 'door-err'); input.focus() }
@@ -179,12 +189,14 @@ function renewed(version) {
   dialog.open ? dialog.addEventListener('close', () => location.reload(), { once: true }) : location.reload()
 }
 function reading() {
+  closeLive()
   $('top').hidden = true
   $('status').hidden = true
   main.replaceChildren(h('p.soft.loading', { role: 'status' }, 'Reading the gateway…'))
 }
 function failed(e) {
   if (document.querySelector('.door')) return
+  closeLive()
   $('top').hidden = true
   $('status').hidden = true
   main.replaceChildren(h('form.panel.failure', { role: 'alert', onsubmit: (event) => { event.preventDefault(); reading(); start() } },
@@ -199,18 +211,20 @@ function start() {
     source?.close()
     source = new EventSource('/api/events')
     source.addEventListener('hello', (e) => {
-      $('live').textContent = 'Live'; $('live').dataset.state = 'live'
+      $('live').textContent = 'Connected'; $('live').dataset.state = 'live'
       renewed(JSON.parse(e.data).page)
       page.load().catch(() => {})
       readTraffic(source)
+      syncLive()
     })
     source.addEventListener('fleet', () => page.load().catch(() => {}))
+    source.addEventListener('routing', (e) => { if (route() === 'live') liveEvent(JSON.parse(e.data)) })
     source.addEventListener('request', (e) => {
       const r = JSON.parse(e.data)
-      remember(r); heard(r); tried(r)
+      liveEvent(r); remember(r); heard(r); tried(r)
       if (state.made && r.key === state.made.id) { state.heard = r; page.render() }
       clearTimeout(soon); soon = setTimeout(() => { page.load().catch(() => {}); if (route() === 'usage') readUsage(); if (route() === 'requests') newer(); if (r.error) readProblems() }, 300) })
-    source.onerror = () => { $('live').textContent = 'Reconnecting…'; $('live').dataset.state = 'retry' }
+    source.onerror = () => { $('live').textContent = 'Reconnecting…'; $('live').dataset.state = 'retry'; syncLive(false) }
   }).catch((e) => { if (!document.querySelector('.door')) failed(e) })
 }
 setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) page.load().catch(() => {}) }, 2000)
@@ -218,6 +232,7 @@ addEventListener('resize', lines)
 addEventListener('hashchange', () => {
   if (location.hash.startsWith('#/open/')) return location.reload()
   if (dialog.open) dialog.close()
+  closeLive()
   state.join = state.secret = state.made = ''; state.heard = null
   if (route() === 'usage') state.usage = null
   if (route() === 'requests') state.requests = null
@@ -233,11 +248,11 @@ const query = new URLSearchParams(location.search)
 const authError = query.get('auth_error')
 if (authError) {
   query.delete('auth_error')
-  history.replaceState(null, '', location.pathname + (query.toString() ? '?' + query.toString() : '') + '#/')
+  history.replaceState(null, '', location.pathname + (query.toString() ? '?' + query.toString() : '') + '#/live')
 }
 const link = location.hash.match(/^#\/open\/([\w-]+)$/)?.[1]
 if (link) { // from "inferyard open". The code is taken out of the address before anything else.
-  history.replaceState(null, '', '#/')
+  history.replaceState(null, '', '#/live')
   reading()
   api('POST', '/session', { code: link }).then(start, (e) => page.door(e.message))
 } else if (authError) { page.door(authErrors[authError] || authErrors.failed) } else { reading(); start() }

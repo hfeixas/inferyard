@@ -50,9 +50,10 @@ async function check(page, where) {
   say(!found.length, 'accessible: ' + where, found.join('\n    '))
 }
 
-const pages = { Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Clients: '#/tools', Machines: '#/machines' }
+const pages = { Live: '#/live', Models: '#/', Try: '#/try', Requests: '#/requests', 'Failed requests': '#/requests?failed=1&hours=720', Conversations: '#/requests?by=talk', Usage: '#/usage', Limits: '#/limits', Clients: '#/tools', Machines: '#/machines' }
 const dialogs = [['#/machines', 'button[aria-label^="Remove"]', 'removing a machine'], ['#/machines', 'button:has-text("Add a machine")', 'adding a machine'], ['#/', '#who', 'signing out'], ['#/', '#bell', 'alerts'],
   ['#/tools', 'button:has-text("Connect a client")', 'connecting a client'], ['#/limits', '[aria-label="Limits for Night script"]', 'a client’s limits'], ['#/limits', '[aria-label="Limits for spark-01"]', 'a machine’s limits'], ['#/limits', 'button:has-text("Set prices")', 'prices'],
+  ['#/live', 'button:has-text("Edit routing")', 'simulating a route'],
   ['#/', '.name.auto', 'auto'], ['#/', 'button:has-text("Add a name")', 'adding a name'], ['#/', '[aria-label="Edit coding"]', 'a name'], ['#/', '[data-key="name coding"] .swap', 'switching a model'],
   ['#/', '#jump', 'finding anything'], ['#/', '.model .right button', 'using a model for a name'], ['#/', 'button:has-text("Choose a model…")', 'choosing a cloud model'], ['#/', '.model h4 .link', 'one model'], ['#/try', 'button:has-text("Add a model")', 'picking a model to try'], ['#/requests?by=talk', 'tbody .link', 'a conversation'], ['#/requests', '.blocks .link', 'one request']]
 
@@ -99,13 +100,13 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     say(!tight.length, `the bar at the top has room at ${width} pixels`, tight.join(', '))
   }
 })(), (async () => { // many models on one server's disk
-  const page = await open(1280, 'light'); await page.goto(base); await page.waitForSelector('.fold')
+  const page = await open(1280, 'light'); await page.goto(base + '/#/'); await page.waitForSelector('.fold')
   say(/6 more on disk in Ollama/.test(await page.locator('.fold').innerText()) && !await page.locator('.model', { hasText: 'phi5:14b' }).count(), 'models on disk are folded away', await page.locator('.fold').innerText())
   await page.locator('.fold button').click(); await page.waitForTimeout(5000)
   say(await page.locator('.model', { hasText: 'phi5:14b' }).isVisible(), 'and stay open while the page changes')
   say(/Writes down speech/.test(await page.locator('.model', { hasText: 'whisper' }).innerText()), 'each says what it is for')
-})(), (async () => { // what the first page is for, with the mouse
-  const page = await open(1440, 'light'); await page.goto(base); await page.waitForSelector('svg.lines g')
+})(), (async () => { // changing models, with the mouse
+  const page = await open(1440, 'light'); await page.goto(base + '/#/'); await page.waitForSelector('svg.lines g')
   const row = (n) => page.locator(`[data-key="name ${n}"]`), says = async (n, what) => page.waitForFunction(([n, w]) => new RegExp(w).test(document.querySelector(`[data-key="name ${n}"]`)?.innerText), [n, what], { timeout: 5000 }).then(() => true, () => false)
   // Where a name's lines end: the models it leads to, the one that answers now first. It is drawn last, and others are as thick while they are used.
   const lines = (n) => page.evaluate((n) => [...document.querySelectorAll('svg.lines g')].filter((g) => g.dataset.from === n).reverse().sort((a, b) => b.querySelector('path').getAttribute('stroke-width') - a.querySelector('path').getAttribute('stroke-width')).map((g) => g.dataset.to.replace(/^\S+ /, '')), n)
@@ -191,7 +192,17 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const save = page.getByRole('button', { name: 'Save' }), at = await save.boundingBox(); await save.click(); const now = await save.boundingBox()
   say(/already/.test(await page.locator('#name-err').innerText()) && await page.evaluate(() => document.activeElement.id === 'name') && at.y === now.y && at.x === now.x, 'a name that is taken is said beside the field, and nothing moves', JSON.stringify([at, now])); await page.keyboard.press('Escape')
   // A key is shown once, so it can't be lost by a stray click.
-  await page.goto(base + '/#/tools'); await page.getByRole('button', { name: 'Connect a client' }).click(); await page.locator('#keyname').fill('mouse test'); await page.locator('#keymost').fill('2M'); await page.getByRole('button', { name: 'Make the key', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_'))
+  await page.goto(base + '/#/tools')
+  const connect = page.getByRole('button', { name: 'Connect a client' })
+  await connect.click()
+  // Reopen in the same frame. The previous close must not drop the new panel's updates or unsaved-key warning.
+  await connect.evaluate((button) => new Promise((resolve) => {
+    const panel = document.querySelector('dialog')
+    panel.addEventListener('close', () => resolve(), { once: true })
+    panel.querySelector('header button').click()
+    button.click()
+  }))
+  await page.locator('#keyname').fill('mouse test'); await page.locator('#keymost').fill('2M'); await page.getByRole('button', { name: 'Make the key', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.code pre')?.textContent.includes('iy_'))
   say(/2M tokens a day/.test(await page.locator('dialog').innerText()), 'a new key can have a limit from the start'); await page.keyboard.press('Escape')
   say(await page.locator('dialog').isVisible() && /won’t be shown again/.test(await page.locator('dialog footer').innerText()), 'a key nobody copied isn’t lost by closing the panel'); await page.getByRole('button', { name: 'Close anyway' }).click(); await page.waitForSelector('dialog', { state: 'hidden' })
   // Requests: sorted by a heading, and still while being read.
@@ -255,8 +266,9 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
   const to = async (what) => { for (let i = 0; i < 60; i++) { const f = await focused(); if (what.test(f)) return f; await press('Tab') } throw new Error(`Tab never reached ${what}`) }
   await page.goto(base); await page.waitForSelector('.door input')
   await page.waitForFunction(() => document.activeElement.tagName === 'INPUT').catch(() => press('Tab'))
-  await page.keyboard.type(admin); await press('Enter'); await page.waitForSelector('main .home h1') // the form to sign in has a heading too
-  say(true, 'keyboard: signed in')
+  await page.keyboard.type(admin); await press('Enter'); await page.waitForSelector('main .dispatch h1')
+  say(true, 'keyboard: signed in to Live')
+  await to(/^Models$/); await press('Enter'); await page.waitForSelector('main .home h1')
   await page.reload(); await page.waitForSelector('main .home h1'); await to(/^Skip to the page/); await press('Enter')
   say(await page.evaluate(() => document.activeElement.id === 'main'), 'keyboard: the menu can be skipped')
   await to(/^Add a name/); await press('Enter'); await page.waitForSelector('dialog[open]')
@@ -463,8 +475,8 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     await page.goto(base + '/'); await page.waitForSelector('.panel.failure')
     const said = await page.locator('.panel.failure').innerText()
     say(/Couldn’t reach the gateway/.test(said) && await page.getByRole('button', { name: 'Try again' }).isVisible(), 'a gateway that can’t be reached says so and offers a retry', said)
-    down = false; await page.getByRole('button', { name: 'Try again' }).click(); await page.waitForSelector('main .home h1')
-    say((await page.locator('main h1').innerText()) === 'Models', 'and a retry recovers')
+    down = false; await page.getByRole('button', { name: 'Try again' }).click(); await page.waitForSelector('main .dispatch h1')
+    say((await page.locator('main h1').innerText()) === 'Live traffic', 'and a retry recovers')
     await page.context().close()
   }
   { // a used-up name and model lead straight to the limit that stops them, and Try says so before asking

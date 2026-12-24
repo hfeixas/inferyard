@@ -61,6 +61,8 @@ func (g *Gateway) Serve(ctx context.Context, l net.Listener, own *Files) error {
 			return err
 		}
 	}
+	g.telemetry = newTraceExporter(g.log)
+	defer g.telemetry.close(2 * time.Second) // after requests under way have had their chance to finish
 	handler := g.Handler()
 	g.gather()
 	go g.gatherOn(ctx)

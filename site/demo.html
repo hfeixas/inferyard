@@ -11,14 +11,18 @@
 <link rel="preload" href="ui/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="theme-color" content="#eceef0">
 <link rel="stylesheet" href="ui/style.css">
+<link rel="stylesheet" href="ui/live.css">
+<link rel="stylesheet" href="ui/policy.css">
+<link rel="stylesheet" href="ui/trace.css">
 <link rel="stylesheet" href="demo.css">
 </head>
 <body>
 <a class="skip" href="#main" id="skip">Skip to the page</a>
 <header id="top">
-  <a class="brand" href="#/" aria-label="Inferyard"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M3 15h9m8 0h9M5 15c7 0 7-10 14-10h8M13 15c4 0 4-10 8-10"/><circle cx="3" cy="15" r="1.8"/><circle cx="26" cy="5" r="1.8"/><circle cx="29" cy="15" r="1.8"/></svg><span class="brand-name">Inferyard</span></a>
+  <a class="brand" href="#/live" aria-label="Inferyard"><svg viewBox="0 0 32 20" aria-hidden="true"><path d="M3 15h9m8 0h9M5 15c7 0 7-10 14-10h8M13 15c4 0 4-10 8-10"/><circle cx="3" cy="15" r="1.8"/><circle cx="26" cy="5" r="1.8"/><circle cx="29" cy="15" r="1.8"/></svg><span class="brand-name">Inferyard</span></a>
   <button class="plain jump" id="jump" type="button"></button>
   <nav aria-label="Pages">
+    <a href="#/live"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2.5-6 3 12L12 8h3"/></svg>Live</a>
     <a href="#/"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13h11M4.5 13c4 0 2-10 6-10h2.5"/><circle cx="3" cy="13" r="1"/><circle cx="13" cy="3" r="1"/></svg>Models</a>
     <a href="#/try"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7H7l-3 2.5v-2.5H2.5z"/></svg>Try</a>
     <a href="#/requests"><svg class="nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h7.5M5 8h7.5M5 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>Requests</a>
@@ -41,6 +45,7 @@
     <div id="result" hidden role="status"></div>
   </div>
   <div id="controls" hidden>
+    <button id="stream" type="button" hidden></button>
     <button id="power" type="button"></button>
     <div class="test-request">
       <select id="client" aria-label="Request from"></select>

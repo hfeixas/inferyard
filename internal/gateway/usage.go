@@ -49,8 +49,16 @@ type Record struct {
 	EffortRequested string `json:"effortRequested,omitempty"`
 	EffortSent      string `json:"effortSent,omitempty"`
 	EffortNote      string `json:"effortNote,omitempty"`
-	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
-	Path []Step `json:"path,omitempty"`
+	ReasoningTokens int    `json:"reasoningTokens,omitempty"` // only what the server reported
+	Reasoning       bool   `json:"reasoning,omitempty"`       // observed, not inferred from a setting
+	ToolCalls       int    `json:"toolCalls,omitempty"`
+	MCPCalls        int    `json:"mcpCalls,omitempty"` // of ToolCalls
+	// Path explains the choices. Hops are the attempts, in the order they started, including ones made in parallel.
+	TraceID string `json:"traceId,omitempty"`
+	Route   string `json:"route,omitempty"`   // as resolved at the time, before a name could be changed
+	Context int    `json:"context,omitempty"` // the final model's capacity
+	Path    []Step `json:"path,omitempty"`
+	Hops    []Hop  `json:"hops,omitempty"`
 	// Without are settings it came with that the model doesn't take, by their names.
 	Without []string `json:"without,omitempty"`
 	// Trial says that a model on trial for the name was asked: trialNew when it answered, trialLost when another had to.
@@ -79,6 +87,39 @@ type Step struct {
 	Machine string `json:"machine,omitempty"`
 	What    string `json:"what"`
 	Ms      int    `json:"ms,omitempty"` // how long that took
+	// A skipped deployment never got an attempt. Capture its load at the
+	// initial choice, not when the fallback eventually finishes.
+	Skipped bool   `json:"skipped,omitempty"`
+	Place   string `json:"place,omitempty"`
+	Cloud   bool   `json:"cloud,omitempty"`
+	Slots   int    `json:"slots,omitempty"`
+	Busy    int    `json:"busy,omitempty"`
+}
+
+// Hop is one attempt, including any wait for a place there. Both offsets are from Record.At.
+type Hop struct {
+	Machine string `json:"machine"`
+	Place   string `json:"place"`
+	Model   string `json:"model"`
+	Cloud   bool   `json:"cloud,omitempty"`
+	StartMs int    `json:"startMs"`
+	EndMs   int    `json:"endMs"`
+	Slots   int    `json:"slots"`
+	Busy    int    `json:"busy"`
+	Status  int    `json:"status,omitempty"` // upstream HTTP status, if any
+	What    string `json:"what,omitempty"`   // outcome; empty while under way
+}
+
+// A finished attempt can take less than a millisecond. Only open attempts omit the end.
+func (h Hop) MarshalJSON() ([]byte, error) {
+	type wire Hop
+	if h.What != "" {
+		return json.Marshal(wire(h))
+	}
+	return json.Marshal(struct {
+		wire
+		EndMs *int `json:"endMs,omitempty"`
+	}{wire: wire(h)})
 }
 
 const kept = 20000
@@ -152,11 +193,17 @@ func openLedger(dir string, seen func(Record)) (*ledger, error) {
 	return l, err
 }
 
-func (l *ledger) add(r Record) {
+func (l *ledger) add(r Record) { l.finish(r, nil) }
+
+// finish moves a request from active to history in a single step, even for readers racing its completion.
+func (l *ledger) finish(r Record, active *activeRoutes) {
 	line, _ := json.Marshal(r)
 	l.tallies.add(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if active != nil {
+		delete(*active, r.TraceID)
+	}
 	l.keep(r)
 	if l.retired {
 		l.leave(line)

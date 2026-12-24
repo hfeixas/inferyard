@@ -25,8 +25,8 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Knows which cloud models are yours.** A cloud lists everything it sells. Azure lists hundreds of models, and answers
   only for the ones you have set up. Inferyard finds out which those are, without paying for an answer, and offers only
   them. A cloud is used only when you or a client ask for one of its models.
-- **Shows the way each request takes.** A line runs from each name to the model that answers it now, and a dotted one to its
-  fallbacks. Dots move along it while requests run.
+- **Shows where each request went.** Live opens on the traffic between clients, routes and servers. Pick a client or server,
+  replay a busy spell or open two requests side by side. On Models you can still see and change where each name goes next.
 - **Keeps your names steady.** Click the model behind `coding`, click another, and every client uses it from the next request.
   Or drag the end of its line to another model, or press Cmd K (Ctrl K) and type `coding qwen`. Its fallbacks stay as they
   were, and one click takes it back. When two machines run the same model under different names, it offers to put both
@@ -385,6 +385,38 @@ It is there for scripts as well: `PUT /api/trial?name=coding` with `{"model": ".
 the two sides, and `DELETE` ends it. These take the admin key.
 
 ## Watching it
+
+**Live** shows requests in flight and traffic from the last five minutes. Thicker lines mean more traffic. Pick a node
+to follow its requests, drag it or move it with the arrow keys, and use Reset layout to put everything back. The plot on
+a server shows its recent generation speeds, when it reported enough tokens and timing to measure them.
+
+Pause, drag the timeline or step between decisions to replay up to 30 minutes of the retained request log. Replay uses the
+servers and slot counts recorded at each decision, not today's configuration. Older entries without attempt timings only
+show their destination once they finish. Go live catches up. The live feed and history are for signed-in administrators.
+
+**Edit routing** on Live or Models changes the order of a name's fallbacks or Auto's preferences. A model slot limit is
+shared across all machines running that model. A machine slot limit applies across its models. Both count gateway requests
+on every route. For example, set one slot for your Mac and simulate one extra request there to see where the next one
+would go. Auto moves on at a limit you set, but waits for a preferred server that's merely reporting all slots busy.
+For a name, turn on spill to move on instead of waiting. The preview tries a fresh chat without calling a model,
+applying a client's limits, following an existing conversation or assigning a trial. Only Save policy changes settings.
+
+**Traces.** Open a request to expand each attempt, including retries and parallel attempts. Pin two completed requests to
+compare their timings, cache use, context and speed. Reasoning tokens and tool calls depend on what the server reports.
+MCP calls are counted within tool calls when identified as MCP or named with the `mcp__` prefix. This does not show what
+a tool did in the client. No prompts, replies, reasoning text or tool arguments are collected for these measurements.
+
+**OpenTelemetry** is off by default. To export new requests to a local OTLP/HTTP JSON collector, start the gateway with:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 inferyard gateway
+```
+
+This appends `/v1/traces`. Use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` instead for an exact URL. Use HTTPS except on loopback.
+For authentication set `OTEL_EXPORTER_OTLP_TRACES_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`) to comma-separated `name=value`
+pairs with percent-encoded values. `OTEL_SERVICE_NAME` defaults to `inferyard`. The trace ID on the request matches the
+collector. It receives timings, counts and status flags for the request and its attempts, not client, model or machine
+names, tool names, error text or message contents. Export is best effort: a stalled collector can lose traces, not delay inference.
 
 **Alerts.** The bell at the top right takes one address. It hears when a name can't be answered or is on its fallback, and
 when it is back; if you like, the same of every model. It also hears when four fifths of a day's or a month's limit are used,

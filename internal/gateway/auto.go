@@ -304,6 +304,7 @@ func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
 			continue
 		}
 		b.auto = true
+		b.autoKind = n.kind
 		r := ranked{b: b, rank: rank, size: sizeOf(b.model.ID), tools: !n.tools || b.model.ToolSupport != nil}
 		if n.kind == "quick" {
 			r.write = f.speeds(b.place, b.model.ID).Write
@@ -317,6 +318,8 @@ func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		switch {
+		case a.b.atCapacity() != b.b.atCapacity():
+			return !a.b.atCapacity()
 		case a.rank != b.rank:
 			if a.rank < 0 {
 				return false

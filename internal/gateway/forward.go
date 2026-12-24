@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/detect"
@@ -97,7 +98,8 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			g.refuse(w, api, 400, "The request names no model.")
 			return
 		}
-		rec := Record{At: time.Now().UTC(), Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
+		started := time.Now() // keep the monotonic clock for every offset, including time waiting for a place
+		rec := Record{At: started.UTC(), TraceID: newTraceID(), Route: name, Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
 		needs := sync.OnceValue(func() need { return needFor(api, top, len(body)) })
 		if jobs[api].kind == "chat" {
 			rec.Talk = g.talks.of(client, r.Header, top)
@@ -105,45 +107,68 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		} else {
 			rec.Job = api
 		}
+		completed := false
+		defer func() {
+			if !completed { // a handler aborted before it could account for its answer
+				g.forgetRoute(rec.TraceID)
+			}
+		}()
+		finish := func(keep bool) {
+			rec.Ms = int(time.Since(started).Milliseconds())
+			g.completed(rec, keep)
+			completed = true
+		}
 		nobody := func(status int, short, message string) { // counted too, so a tool with a wrong name in its settings can be seen
 			g.refuse(w, api, status, message)
 			rec.Status, rec.Error = status, short
-			g.ledger.add(rec)
-			g.events.say("request", rec)
+			finish(true)
 		}
 		turned := func(stop *refusal) { // away by a limit
 			rec.Status, rec.Error, rec.Limit, rec.By = stop.status, stop.short, stop.kind, stop.on
-			if g.gate.tell(client.ID, stop) {
-				g.ledger.add(rec)
-				g.events.say("request", rec)
-			} else { // the log hears of it once in a while, the counters each time
-				g.ledger.tallies.add(rec)
-			}
+			finish(g.gate.tell(client.ID, stop))
 		}
 		limited := func(stop *refusal) {
 			stop.headers(w.Header())
 			g.refuseAs(w, api, stop.status, stop.code(), stop.message)
 			turned(stop)
 		}
+		g.routing(rec)
 		g.fleet.await(r.Context(), name)
+		if r.Context().Err() != nil {
+			rec.Status, rec.Error = 499, "The client went away."
+			finish(true)
+			return
+		}
 		if !client.may(name, g.fleet.backends()) {
 			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return
 		}
 		pass := g.gate.queue(g.store.asker(client), needs)
+		if pass.waiting() {
+			rec.Queued = true
+			g.routing(rec)
+		}
 		if stop := pass.wait(g.gate.wait, r.Context().Done()); stop != nil {
-			limited(stop)
+			if r.Context().Err() != nil {
+				rec.Status, rec.Error = 499, "The client went away."
+				finish(true)
+			} else {
+				limited(stop)
+			}
 			return
 		}
 		defer func() { pass.leave(rec) }()
 		talk, whole := conversation(client, name, r.Header, top)
 		order, alias := g.fleet.route(name, talk, whole, needs)
+		if alias != "" {
+			rec.Route = alias
+		}
 		if g.goesByAuto(name, alias) {
 			n := needs()
 			if kind, _ := autoKind(name); kind != "" {
 				n.kind, n.why = kind, "that is what was asked for"
 			}
-			rec.Why = n.kind + ": " + n.why
+			rec.Why = n.kind + ": " + routeReason(n.why)
 			if len(order) == 0 {
 				why, status := n.noneFor(g.fleet.backends()), 400
 				if len(g.fleet.backends()) == 0 {
@@ -204,6 +229,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 				return no != nil
 			})
 			if len(order) == 0 {
+				rec.Path = without
 				limited(stop)
 				return
 			}
@@ -219,7 +245,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		if !jobs[api].form {
 			body = translate.OwnIDs(body)
 		}
-		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, unbilled: sync.OnceValue(func() []byte { return translate.Unbilled(body) }), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
+		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, unbilled: sync.OnceValue(func() []byte { return translate.Unbilled(body) }), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: started, queued: rec.Queued}
 		if rec.EffortRequested != "" {
 			x.effort = needs().effort
 		}
@@ -230,6 +256,8 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		}
 		if order[0].trial {
 			rec.Trial, rec.Why = trialNew, ""
+		} else if order[0].auto && !order[0].atCapacity() {
+			rec.Path = g.autoPassed(rec.Path, order)
 		}
 		defer x.at("")
 		said := g.again.reads(&rec, body)
@@ -240,15 +268,13 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 		if rec.Trial != "" && !x.server.trial {
 			rec.Trial = trialLost
 		}
-		rec.Ms = int(time.Since(x.started).Milliseconds())
 		if x.stop != nil {
 			turned(x.stop)
 			return
 		}
 		x.tally()
 		rec.Again = said(x.m.tells)
-		g.ledger.add(rec)
-		g.events.say("request", rec)
+		finish(true)
 		if x.broken {
 			panic(http.ErrAbortHandler) // the one way to tell the client that what it has isn't all
 		}
@@ -360,6 +386,7 @@ type exchange struct {
 	broken    bool   // it has half an answer that can't say so itself
 
 	pass    *hold       // its place among what its key has running
+	queued  bool        // waited to be admitted before the first routing decision
 	needs   func() need // what it asks of a model
 	stop    *refusal    // the limit that kept it from every server
 	counted bool        // someone has limits, so tokens no server counted must be guessed
@@ -411,13 +438,15 @@ func (x *exchange) charge(b backend, u amounts) {
 // left is for a client that went away before there was an answer.
 func (x *exchange) left(open []*attempt) {
 	last := len(open) - 1
+	x.about(open[last])
 	x.rec.Status, x.rec.Error, x.unsent = 499, "The client went away.", open[last].waits
-	x.drop(open[:last])
+	x.drop(open[:last], "cancelled")
 }
 
 // drop stops servers whose answers aren't wanted any more.
-func (x *exchange) drop(open []*attempt) {
+func (x *exchange) drop(open []*attempt, what string) {
 	for _, o := range open {
+		x.endHop(o, time.Now(), o.status(), what)
 		if o.quit(); o.b.cloud() && !o.waits {
 			x.beside = append(x.beside, o.b)
 		}
@@ -635,15 +664,17 @@ type attempt struct {
 	effortNote    string
 	effortRefused bool
 	nth           int
+	hop           int // in the request's attempt history, owned by run
 	began         time.Time
 	patience      time.Duration
 	odd           bool // silent for longer than its prompt should take
 	stop          func()
 	hold          *hold
 	waits         bool     // for its turn there, before it is sent
+	queued        bool     // waited for a place, even if one is free now
 	limit         *refusal // that it, or its machine, has reached for today
 
-	status int
+	code   atomic.Int32 // headers can arrive while another attempt wins
 	header http.Header
 	body   []byte        // a whole answer, or an error's text
 	stream io.Reader     // an answer that comes in pieces, once the first is here
@@ -651,15 +682,24 @@ type attempt struct {
 	err    error
 }
 
+func (a *attempt) status() int { return int(a.code.Load()) }
+
 // native says that the server speaks the client's own API, so that nothing needs translating.
 func (a *attempt) native() bool { return a.speaks == a.api }
 
 // quit ends an attempt whose answer isn't wanted, or never came, and gives back its place.
 func (a *attempt) quit() { a.stop(); a.hold.drop() }
 
-// open asks a server and hands the attempt to arrived once it has begun to answer, or failed to. When limits make it wait
-// for its turn there, sent is told once it has gone.
-func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*attempt, error) {
+// An attempt reports changes in order, so that an immediate answer can't overtake leaving a queue or a retry.
+type attemptUpdate struct {
+	a     *attempt
+	sent  time.Time // leaving the queue or asking again; zero on arrival
+	end   time.Time // arrival of the last answer, including a refusal being retried
+	retry int       // HTTP status of that refusal
+}
+
+// open asks a server. Until its arrival only the worker reads the response, except for the atomic HTTP status.
+func (x *exchange) open(b backend, nth int, updates chan<- attemptUpdate) (*attempt, error) {
 	a := &attempt{b: b, nth: nth, api: x.api, speaks: x.speaks(b), began: time.Now(), patience: x.g.patienceFor(b, len(x.body))}
 	body, err := x.with(a)
 	if err != nil {
@@ -690,25 +730,38 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 	a.stop = sync.OnceFunc(func() { cancel(); x.g.fleet.fly(b.place, -1) })
 	a.hold = x.g.gate.queue(server(x.g.store.Limits(), b), x.needs)
 	x.pass.also = append(x.pass.also, a.hold)
-	waits := a.hold.waiting()
-	a.waits = waits
+	a.waits = a.hold.waiting()
+	a.queued = a.waits || b.full()
+	x.startHop(a, a.began)
+	x.about(a)
+	x.g.routing(*x.rec)
 	go func() {
+		report := func(u attemptUpdate) bool {
+			u.a = a
+			select {
+			case updates <- u:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
 		stop := a.hold.wait(-1, ctx.Done())
 		if stop == nil && b.cloud() {
 			stop = a.hold.afford(x.name, b, x.g.priceFor(x.api, b), x.needs)
 		}
 		if stop != nil {
 			a.limit = stop
-			arrived <- a
+			report(attemptUpdate{end: time.Now()})
 			return
 		}
-		if waits {
-			sent <- a
+		if a.waits && !report(attemptUpdate{sent: time.Now()}) {
+			return
 		}
 		a.receive(b.transport.RoundTrip(req))
+		end := time.Now()
 		var learnt []string
 		for range 5 { // what it refuses for a reason that can be helped is asked again
-			if a.recalled && !a.afresh && a.status == 400 && bytes.Contains(a.body, []byte("encrypted")) { // sealed with a key it no longer has
+			if a.recalled && !a.afresh && a.status() == 400 && bytes.Contains(a.body, []byte("encrypted")) { // sealed with a key it no longer has
 				a.afresh = true
 				made, err := x.with(a)
 				if err != nil {
@@ -716,7 +769,7 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 				}
 				body, a.left = x.g.fussy.trim(fussy, made, keepEffort)
 			} else {
-				field, always := refuses(a.status, a.body)
+				field, always := refuses(a.status(), a.body)
 				if keepEffort && effortField(field) {
 					a.effortRefused = true
 					break
@@ -735,13 +788,19 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 			}
 			again, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
 			again.Header = req.Header
+			status := int(a.code.Swap(0))
+			if !report(attemptUpdate{sent: time.Now(), end: end, retry: status}) {
+				return
+			}
+			a.body, a.header = nil, nil
 			a.receive(b.transport.RoundTrip(again))
+			end = time.Now()
 		}
-		if a.status == 200 && len(learnt) > 0 {
+		if a.status() == 200 && len(learnt) > 0 {
 			x.g.fussy.learn(fussy, learnt)
 		}
 		a.afterTrim(body)
-		arrived <- a
+		report(attemptUpdate{end: end})
 	}()
 	return a, nil
 }
@@ -753,8 +812,9 @@ func (a *attempt) receive(res *http.Response, err error) {
 		a.err = err
 		return
 	}
-	a.status, a.header = res.StatusCode, res.Header
-	if a.status != 200 {
+	a.code.Store(int32(res.StatusCode))
+	a.header = res.Header
+	if res.StatusCode != 200 {
 		defer res.Body.Close()
 		a.body, _ = io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		return
@@ -787,23 +847,24 @@ func (a *attempt) receive(res *http.Response, err error) {
 
 // verdict is what an answer says of the server: whether another may be asked instead, and what to hold against this one.
 func (a *attempt) verdict() (again bool, fault string, sure bool) {
+	status := a.status()
 	switch {
 	case a.limit != nil || a.effortRefused:
 		return true, "", false
 	case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
 		return true, "It stopped answering.", true
-	case a.status == 200:
+	case status == 200:
 		return false, "", false
-	case a.status == 402:
+	case status == 402:
 		return true, "Its account is out of credit.", true
-	case a.status == 403 && a.b.cloud() && !detect.RefusesKey(a.status, a.body):
+	case status == 403 && a.b.cloud() && !detect.RefusesKey(status, a.body):
 		return true, "", false // it won't do this one: not this model, or not this text
-	case a.status == 401 || a.status == 403:
+	case status == 401 || status == 403:
 		return true, "It no longer takes the key it was given.", true
-	case a.status == 404:
+	case status == 404:
 		return true, "", false // it has let go of the model since it was last asked
-	case a.status >= 500:
-		return true, fmt.Sprintf("It answered with an error %d times in a row, the last one %d.", faultsToRest, a.status), false
+	case status >= 500:
+		return true, fmt.Sprintf("It answered with an error %d times in a row, the last one %d.", faultsToRest, status), false
 	}
 	return false, "", false
 }
@@ -811,17 +872,20 @@ func (a *attempt) verdict() (again bool, fault string, sure bool) {
 // run asks the servers in order until one answers, and returns which one did, if all went well. A server
 // that is silent for oddly long is not given up on: the next is asked beside it, and the first to answer is used.
 func (x *exchange) run(order []backend) string {
-	arrived, sent := make(chan *attempt, len(order)), make(chan *attempt, len(order))
+	updates := make(chan attemptUpdate)
 	var open []*attempt
 	defer func() {
 		for _, a := range open {
+			if x.rec.Hops[a.hop].What == "" {
+				x.endHop(a, time.Now(), a.status(), "cancelled")
+			}
 			a.stop()
 		}
 	}()
 	next := 0
 	ask := func() bool { // the next server; false when the exchange is over instead
 		b := order[next]
-		a, err := x.open(b, next, sent, arrived)
+		a, err := x.open(b, next, updates)
 		if err != nil {
 			said := "The request could not be read."
 			if errors.Is(err, translate.ErrKept) || errors.Is(err, translate.ErrOne) {
@@ -832,7 +896,6 @@ func (x *exchange) run(order []backend) string {
 		}
 		next++
 		open = append(open, a)
-		x.about(a)
 		return true
 	}
 	if !ask() {
@@ -848,10 +911,6 @@ func (x *exchange) run(order []backend) string {
 			return ""
 		case <-quiet.C:
 			x.stillHere()
-		case a := <-sent:
-			x.step(a, "could take no more at once by its limits, so it waited its turn")
-			a.waits, a.began = false, time.Now()
-			x.about(a)
 		case <-look.C:
 			a := open[len(open)-1]
 			if a.waits {
@@ -867,11 +926,25 @@ func (x *exchange) run(order []backend) string {
 					return ""
 				}
 			}
-		case a := <-arrived:
+		case u := <-updates:
+			a := u.a
+			if !u.sent.IsZero() {
+				if u.retry != 0 {
+					x.endHop(a, u.end, u.retry, "retried")
+					x.startHop(a, u.sent)
+				} else {
+					x.step(a, "could take no more at once by its limits, so it waited its turn")
+					a.waits, a.began = false, u.sent
+				}
+				x.about(a)
+				x.g.routing(*x.rec)
+				continue
+			}
 			if x.r.Context().Err() != nil {
 				x.left(open)
 				return ""
 			}
+			status := a.status()
 			x.about(a)
 			x.rec.EffortSent, x.rec.EffortNote = a.sentEffort, a.effortNote
 			if a.limit != nil {
@@ -882,7 +955,7 @@ func (x *exchange) run(order []backend) string {
 				x.g.health.hear(a.b.place)
 			}
 			switch {
-			case a.status == 429 || a.status == 503:
+			case status == 429 || status == 503:
 				again = true
 				x.g.health.pause(a.b.key(), "It said it is too busy.", asked(a.header))
 				x.g.fleet.changed()
@@ -890,23 +963,46 @@ func (x *exchange) run(order []backend) string {
 				x.g.rest(a.b, fault, sure)
 			}
 			if !again {
-				x.drop(slices.DeleteFunc(open, func(o *attempt) bool { return o == a }))
-				open = []*attempt{a}
-				return x.answer(a)
+				if len(open) > 1 {
+					x.drop(slices.DeleteFunc(open, func(o *attempt) bool { return o == a }), "superseded")
+					open = []*attempt{a}
+					x.g.routing(*x.rec)
+				}
+				key := x.answer(a)
+				what := "failed"
+				switch {
+				case key != "":
+					what = "answered"
+				case x.rec.Status == 499:
+					what = "cancelled"
+				case status == 200:
+					what = "interrupted"
+				}
+				if a.raw != nil || a.stream != nil {
+					u.end = time.Now()
+				}
+				x.endHop(a, u.end, status, what)
+				return key
 			}
+			what := "failed"
 			switch {
 			case a.limit != nil:
+				what = "limited"
 				x.step(a, "was passed over. "+a.limit.short)
-			case a.status == 429 || a.status == 503:
+			case status == 429 || status == 503:
+				what = "busy"
 				x.step(a, "said it is too busy")
 			case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
 				x.step(a, "stopped answering")
 			default:
-				x.step(a, fmt.Sprintf("answered with an error, %d", a.status))
+				x.step(a, fmt.Sprintf("answered with an error, %d", status))
 			}
+			x.endHop(a, u.end, status, what)
 			a.quit()
 			open = slices.DeleteFunc(open, func(o *attempt) bool { return o == a })
 			if len(open) > 0 {
+				x.about(open[len(open)-1])
+				x.g.routing(*x.rec)
 				continue
 			}
 			if next < len(order) {
@@ -926,12 +1022,12 @@ func (x *exchange) run(order []backend) string {
 				x.fail(502, []byte("The server for "+a.b.model.ID+" on "+a.b.name+" isn't answering."))
 			case a.err != nil:
 				x.fail(503, []byte(a.b.name+" stopped answering, and nothing else serves "+x.name+"."))
-			case fault != "" && (a.status == 401 || a.status == 403): // the client's own key is fine
+			case fault != "" && (status == 401 || status == 403): // the client's own key is fine
 				x.fail(502, []byte("The key that "+a.b.name+" was given for "+a.b.model.ID+" is no longer accepted."))
-			case a.status == 404 && jobs[x.api].media:
+			case status == 404 && jobs[x.api].media:
 				x.fail(404, []byte(x.g.notFor(x.api, x.name, a.b)))
 			default:
-				x.fail(a.status, a.body)
+				x.fail(status, a.body)
 			}
 			return ""
 		}
@@ -945,7 +1041,9 @@ func (x *exchange) step(a *attempt, what string) {
 
 // about records which server the request is with.
 func (x *exchange) about(a *attempt) {
-	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Queued = a.b.model.ID, a.b.name, a.b.place, a.b.full()
+	x.rec.Model, x.rec.Machine, x.rec.Place, x.rec.Context = a.b.model.ID, a.b.name, a.b.place, a.b.model.Context
+	x.rec.Queued = x.queued || a.queued
+	x.rec.EffortSent, x.rec.EffortNote = "", ""
 	x.server, x.atCloud = a.b, a.b.cloud()
 	x.counted = x.counted || x.atCloud
 	x.at(a.b.key())
@@ -963,8 +1061,8 @@ func (x *exchange) at(key string) {
 
 // answer passes an answer on, and returns the model and place it came from, if all of it came.
 func (x *exchange) answer(a *attempt) string {
-	if a.status != 200 {
-		x.fail(a.status, a.body)
+	if status := a.status(); status != 200 {
+		x.fail(status, a.body)
 		return ""
 	}
 	x.rec.Status, x.rec.Without = 200, a.left
@@ -1013,6 +1111,10 @@ func (x *exchange) whole(a *attempt) {
 		return
 	}
 	x.rec.Tools = calls.Match(data)
+	if kind == "chat" {
+		var signals responseSignals
+		signals.observe(data, x.rec)
+	}
 	if !a.native() {
 		switch a.speaks {
 		case "messages":
@@ -1105,6 +1207,8 @@ func (x *exchange) pour(a *attempt) {
 			made = translate.Through(from, made)
 		}
 	}
+	var signals responseSignals
+	chat := jobs[x.api].kind == "chat"
 	finished, skipBlank := false, false
 	defer func() { x.rec.In, x.rec.Cached, x.rec.Out = m.in, m.cached, m.out }()
 	for {
@@ -1123,12 +1227,19 @@ func (x *exchange) pour(a *attempt) {
 			if data, is := bytes.CutPrefix(bytes.TrimRight(p.line, "\r\n"), []byte("data:")); is {
 				data = bytes.TrimSpace(data)
 				m.read(data)
+				first, thinking, tools := x.rec.FirstMs, x.rec.Reasoning, x.rec.ToolCalls
+				if chat && len(data) > 0 && data[0] == '{' {
+					signals.observe(data, x.rec)
+				}
 				if (x.rec.FirstMs == 0 || x.counted) && says.Match(data) {
 					if x.pieces++; x.rec.FirstMs == 0 {
 						x.rec.FirstMs = max(1, int(time.Since(x.started).Milliseconds()))
 					}
 				}
 				x.rec.Tools = x.rec.Tools || calls.Match(data)
+				if first != x.rec.FirstMs || thinking != x.rec.Reasoning || tools != x.rec.ToolCalls {
+					x.g.routing(*x.rec)
+				}
 				finished = finished || string(data) == "[DONE]" || bytes.Contains(data, []byte(`"message_stop"`)) || ended.Match(data)
 				if made != nil {
 					x.w.Write(translate.UniqueIDs(made.Data(data), x.mark))

@@ -9,6 +9,7 @@ import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
 import { traffic } from './traffic.js'
+import { policy } from './policy.js'
 import { onTrial, restore, trial } from './trial.js'
 
 const runs = (t) => isAuto(t) ? anyAuto() : answers(t).length > 0
@@ -29,7 +30,7 @@ export function models() {
   const loaded = new Set()
   for (const { x, s } of live()) if (!s.cloud && x.loaded) loaded.add(x.id)
   const totals = [fleet.length && `${online} of ${plural(fleet.length, 'machine')} online`, plural(loaded.size, 'model loaded', 'models loaded'), state.clouds.length && plural(state.clouds.length, 'cloud model')].filter(Boolean)
-  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', totals.join(' · '))), h('.buttons', h('button.find-model', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
+  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', totals.join(' · '))), h('.buttons', h('button.find-model', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button', { onclick: () => policy() }, icon('route'), 'Edit routing'), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
     news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look, onkeydown: look }, traffic(), names(), running()), problems())
 }
 
@@ -94,7 +95,7 @@ export function palette() {
     ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
     ...(typed ? byName().map((a) => ({ group: 'Trial', id: 'trial ' + a.name, text: a.trial ? `The trial for ${a.name}` : `Try another model for ${a.name}`, note: a.trial ? a.trial.model : 'on some of its conversations', act: () => trial(button(a), a.name) })) : []),
     ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
-    ...[['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
+    ...[['Live traffic', '#/live'], ['Models', '#/'], ['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
 
 // What needs a look ------------------------------------------------------------------------------------------------------

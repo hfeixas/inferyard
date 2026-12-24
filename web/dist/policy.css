@@ -1,0 +1,77 @@
+/* A continuous routing line, with the simulation next to the draft it tests. */
+dialog.sheet.wide:has(.policy){width:min(1020px,100vw)}
+.policy>.body{padding:0;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(300px,1fr);gap:0;align-content:stretch;overscroll-behavior:contain}
+.policy-work,.policy-test{padding:22px 26px 30px;display:flex;flex-direction:column;gap:14px;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain;scroll-padding:12px}
+.policy-work>* , .policy-test>*{flex:none}
+.policy-test{border-left:1px solid var(--rule);background:var(--raise)}
+.policy-test h3{font-size:18px}
+.policy-test h3+p{margin-top:-8px}
+.policy-test button{align-self:start}
+.policy-work .check small,.policy-title small{display:block}
+.policy-work .check{cursor:pointer}
+.policy-trial,.policy-cost{color:var(--warn)}
+.policy-chain{list-style:none;padding:0;margin:0}
+.policy-chain:empty{display:none}
+.policy-chain li{position:relative;padding-bottom:34px}
+.policy-chain li:last-child{padding-bottom:0}
+.policy-chain li:before,.policy-end:before{content:'';position:absolute;left:28px;top:0;bottom:0;border-left:2px solid var(--use)}
+.policy-chain li:last-child:before{bottom:-14px}
+.policy-node{position:relative;display:grid;grid-template-columns:54px 1fr auto;align-items:center;gap:8px 0;padding:12px 8px 12px 0;border:1px solid var(--edge);background:var(--panel);border-radius:6px;box-shadow:var(--shade)}
+.policy-node.chosen{border-color:var(--use);background:color-mix(in srgb,var(--use) 5%,var(--panel))}
+.policy-node.chosen .policy-grip span{color:var(--on-use);background:var(--use);border-color:var(--use)}
+.policy-grip{display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;align-self:stretch;grid-row:1/3;color:var(--soft);user-select:none}
+.policy-grip span{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font:500 13px var(--mono);border:1px solid var(--edge);background:var(--panel)}
+.policy-node[draggable=true] .policy-grip{cursor:grab;touch-action:none;-webkit-touch-callout:none}
+.policy-node[draggable=true] .policy-grip:after{content:'';width:12px;height:18px;background:radial-gradient(circle,currentColor 1.25px,transparent 1.5px) 0 0/6px 6px}
+.policy-node[draggable=true] .policy-title{cursor:grab}
+.policy-node.dragging{opacity:.5}
+.policy-node:is(.drop-before,.drop-after):before{content:'';position:absolute;inset:-6px 0 auto;height:3px;background:var(--use);border-radius:2px}
+.policy-node.drop-after:before{top:auto;bottom:-6px}
+.policy-actions{display:flex;align-items:center}
+.policy-title b{font-size:15px;line-height:1.3}
+.policy-thresholds{display:flex;gap:8px 18px;flex-wrap:wrap;grid-column:2/-1}
+.policy-slots{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500}
+.policy-slots input{font:13px var(--mono);padding:4px 7px;min-height:34px;width:105px}
+.policy-slots input:invalid{border-color:var(--bad)}
+.policy-chain button.policy-connect{position:relative;display:flex;margin:3px 0 -31px 15px;width:28px;min-height:28px;border-color:var(--use);border-radius:50%;color:var(--use)}
+.policy-chain li:has(.policy-picker) button.policy-connect{margin-bottom:5px}
+.policy-picker{position:relative;background:var(--panel);padding:4px 0 8px}
+.policy-picker .buttons b{flex:1}
+.policy-picker .chooser{height:min(300px,44dvh)}
+.policy-picker .options{overscroll-behavior:contain}
+#policy-add{align-self:flex-start;color:var(--use);padding-left:20px;border-color:var(--use)}
+.policy-end{position:relative;display:flex;align-items:center;gap:12px;padding-left:20px;color:var(--soft);font-size:13px}
+.policy-end:before{top:-14px;bottom:100%}
+#policy-result{overflow-wrap:anywhere;border-top:1px solid var(--rule);padding-top:16px;margin-top:4px}
+#policy-result:empty{display:none}
+#policy-result strong{font-size:16px;font-weight:600;display:block;color:var(--use);line-height:1.35;margin-bottom:6px}
+#policy-result ol{list-style:none;margin:16px 0 0;padding:0}
+#policy-result li{padding:10px 0;border-top:1px solid var(--rule);font-size:13px}
+.policy button{touch-action:manipulation;user-select:none}
+.policy button:active:not(:disabled){transform:scale(.97)}
+@media(hover:hover) and (pointer:fine){
+ .policy-node[draggable=true]:has(.policy-grip:hover,.policy-title:hover){border-color:var(--use)}
+ .policy-chain button.policy-connect:hover{background:var(--use);color:var(--on-use)}
+}
+@media(max-width:800px){
+ .policy>.body{display:block;overflow-y:auto}
+ .policy-work,.policy-test{padding:18px;overflow:visible}
+ .policy-test{border-top:1px solid var(--rule);border-left:none}
+ .policy>footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px))}
+}
+@media(max-width:510px){
+ .policy-node{grid-template-columns:54px 1fr;grid-template-rows:auto auto auto}
+ .policy-grip{grid-row:1/4}
+ .policy-actions{grid-column:2;grid-row:3;gap:6px}
+ .policy-actions button:last-child{margin-left:auto}
+ .policy>footer button{padding-inline:9px}
+ .policy-work,.policy-test{padding:16px 14px}
+}
+@media(pointer:coarse){
+ .policy :is(input:not([type=checkbox]),select){font-size:16px;min-height:44px}
+ .policy button,.policy button.only{min-height:44px}
+ .policy button.only{width:44px}
+ .policy-chain li:not(:last-child){padding-bottom:50px}
+ .policy-chain button.policy-connect{width:44px;min-height:44px;margin:3px 0 -47px 7px}
+}
+@media(prefers-reduced-motion:reduce){.policy button:active:not(:disabled){transform:none}}

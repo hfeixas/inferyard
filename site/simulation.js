@@ -17,11 +17,16 @@ function machine(name, memoryGB, engine, port, models) {
   }
 }
 
+function finishHop(r, s, busy) {
+  if (r.machine) r.hops = [{ machine: r.machine, place: r.place, model: r.model, startMs: 0, endMs: r.ms,
+    status: r.status, what: r.error ? 'failed' : 'answered', slots: s.load.slots, busy }]
+}
+
 function sampleHistory(all, tools) {
   const now = Date.now(), rows = []
   // Bursts of related requests, with heavier traffic during the last hour.
   for (let i = 0; i < 480; i++) {
-    const age = i < 32 ? i / 32 : i < 200 ? 1 + 23 * ((i - 32) / 168) ** 1.4 : 24 + 696 * ((i - 200) / 280) ** 2
+    const age = i < 32 ? (i / 32) ** 1.6 : i < 200 ? 1 + 23 * ((i - 32) / 168) ** 1.4 : 24 + 696 * ((i - 200) / 280) ** 2
     const { m, s, x } = all[[0, 2, 0, 1, 2, 3, 0][i % 7]]
     const { name, id } = tools[i % tools.length]
     for (let j = 0; j <= i % 6; j++) {
@@ -30,10 +35,25 @@ function sampleHistory(all, tools) {
       const row = {
         at: iso(now - 12000 - age * hour - j * 11500), talk: 'sample-' + i, client: name, key: id,
         asked: x.id === deep ? 'coding' : x.id === small ? 'fast' : 'review', model: x.id, machine: m.name, place: s.place,
-        in: input, cached: Math.floor(input * (j ? .8 : .45)), out, firstMs, ms: firstMs + Math.round(out * 1000 / x.speed.write), status: 200,
+        in: input, cached: Math.floor(input * (j ? .8 : .45)), out, firstMs,
+        ms: firstMs + Math.round(out * 1000 / (x.speed.write * (.9 + ((i * 17 + j * 13) % 21) / 100))), status: 200,
       }
       if (i % 73 === 16 && !j) Object.assign(row, { status: 503, error: 'The server stopped responding', ms: 30000, firstMs: 0, in: 0, cached: 0, out: 0 })
       if (i % 9 === 4 && j === 0) row.again = { tokens: 280, what: 'a prefix', why: 'gone', after: 120 }
+      if (x.id === gemma) row.path = [{ machine: 'studio', place: 'studio:8080', model: qwen, what: 'was full', skipped: true, busy: 4, slots: 4 }]
+      row.route = row.asked
+      row.context = x.context
+      row.traceId = `sample-${i}-${j}`
+      if (row.out && (i + j) % 3 === 0) {
+        row.reasoning = true
+        row.reasoningTokens = Math.floor(row.out * (0.2 + (i % 5) / 10))
+      }
+      if (row.out && (i + j) % 4 === 0) {
+        row.tools = true
+        row.toolCalls = 1 + (i + j) % 3
+        if (i % 2) row.mcpCalls = 1
+      }
+      finishHop(row, s, (i + j) % s.load.slots)
       rows.push(row)
     }
   }
@@ -112,7 +132,7 @@ export function createSimulation(start = {}) {
   for (const m of machines) if (m.name === start.offline) m.online = false
   const rules = new Map([['all', { tokens: 5000000, atOnce: 8, perMinute: 60 }], ['each', { atOnce: 4 }], ['codex', { tokens: 2000000 }]])
   const auto = { code: [deep], reasoning: [qwen], vision: [gemma], quick: [small], chat: [qwen] }, overrides = new Map()
-  const log = sampleHistory(all, tools), pending = new Set()
+  const log = sampleHistory(all, tools), pending = new Set(), waiting = new Set()
   const recent = hours => {
     const start = iso(Date.now() - hours * hour)
     return log.filter(r => r.at >= start)
@@ -145,26 +165,81 @@ export function createSimulation(start = {}) {
     })
   }
 
-  function resolve(targets, board) {
-    const path = []
-    for (const [choice, target] of targets.entries()) {
-      const kind = target.split(':')[1] || 'code'
-      const chosen = auto[kind] || [], picked = overrides.has(kind) ? overrides.get(kind) : chosen
-      const ids = /^auto(:|$)/i.test(target) ? [...picked.flatMap(t => {
-        const m = machines.find(m => m.name.toLowerCase() === t.toLowerCase())
-        return m ? m.servers.flatMap(s => s.models.map(x => x.id)) : [t]
-      }), ...all.map(p => p.x.id)] : [target]
-      for (const id of unique(ids)) {
-        const match = all.find(({ m, x }) => [x.id, m.name + '/' + x.id, m.name].some(s => s.toLowerCase() === id.toLowerCase()))
-        if (!match) { path.push({ model: id, what: 'was unavailable' }); continue }
-        const { m, s, x } = match
-        const blocked = full(board.all) || full(board.machines.find(r => r.name === m.name)) || full(board.models.find(r => r.name === x.id))
-        const what = !m.online ? 'was offline' : !s.shared ? 'was disabled' : blocked ? 'reached a limit' : ''
-        if (!what) return { ...match, choice, path }
-        path.push({ machine: m.name, model: x.id, what })
-      }
+  // Preview and simulated sends use the same queue, spill and priority decisions.
+  function resolve(targets, board, { spill = false, priority, busy = '', extra = 0 } = {}) {
+    const path = [], choices = [], original = []
+    const load = busy && all.find(({ s, x }) => s.place + ' ' + x.id === busy)
+    if (busy && !load) throw new Error('That model is no longer available.')
+    if (load && extra) {
+      for (const row of [board.all, board.machines.find(r => r.name === load.m.name), board.models.find(r => r.name === load.x.id)]) row.use.now += extra
     }
-    return { path, choice: -1 }
+    const capped = r => r.atOnce > 0 && r.use.now >= r.atOnce
+    const exhausted = r => (r.tokens > 0 && r.use.tokens >= r.tokens) || (r.perMinute > 0 && r.use.minute >= r.perMinute)
+    const add = (item, choice, automatic) => {
+      const { m, s, x } = item
+      const limits = [board.machines.find(r => r.name === m.name), board.models.find(r => r.name === x.id)]
+      const count = board.machines.find(r => r.name === m.name).use.now
+      const used = load?.s === s && !extra ? Math.max(count, s.load.slots) : count
+      const why = !m.online ? 'was offline' : !s.shared ? 'was disabled' : exhausted(board.all) || limits.some(exhausted) ? 'reached a limit' : ''
+      const limit = limits.some(capped)
+      const wait = capped(board.all) ? 'Gateway slot limit reached.' : limit ? 'Slot limit reached.' : used >= s.load.slots ? 'All server slots are in use.' : ''
+      choices.push({ ...item, choice, used, why, wait, defer: automatic && limit })
+    }
+    for (const [i, target] of targets.entries()) {
+      if (!/^auto(:|$)/i.test(target)) {
+        const item = all.find(({ m, x }) => [x.id, m.name + '/' + x.id].some(s => s.toLowerCase() === target.toLowerCase()))
+        if (item) add(item, i, false)
+        else choices.push({ target, choice: i, why: 'was unavailable' })
+        original.push(choices.at(-1))
+        continue
+      }
+      const kind = target.split(':')[1] || 'code'
+      const picked = priority ?? overrides.get(kind) ?? auto[kind] ?? []
+      const seen = new Set(), start = choices.length
+      for (const [j, id] of picked.entries()) {
+        const match = all.filter(({ m, x }) => [x.id, m.name + '/' + x.id, m.name].some(s => s.toLowerCase() === id.toLowerCase()))
+        if (!match.length) choices.push({ target: id, choice: priority ? j : i, why: 'was unavailable' })
+        for (const item of match) if (!seen.has(item)) { seen.add(item); add(item, priority ? j : i, true) }
+      }
+      for (const item of all) if (!seen.has(item)) add(item, priority ? -1 : i, true)
+      const ordered = choices.splice(start)
+      choices.push(...ordered.filter(c => !c.defer), ...ordered.filter(c => c.defer))
+      original.push(...ordered)
+    }
+    const winner = (spill && choices.find(c => !c.why && !c.wait)) || choices.find(c => !c.why)
+    for (const c of original) {
+      if (c === winner) break
+      path.push({ machine: c.m?.name, place: c.s?.place, model: c.x?.id || c.target, what: c.why || c.wait, skipped: true, slots: c.s?.load.slots, busy: c.used })
+    }
+    return winner ? { ...winner, path } : { path, choice: -1 }
+  }
+
+  function policy(method, body) {
+    const { name, targets, spill, slots = [], previous, busy, extra } = body
+    const kind = name.startsWith('auto:') && name.slice(5), alias = aliases.find(a => a.name === name)
+    const current = kind ? overrides.get(kind) ?? auto[kind] : alias?.targets
+    if (!current || (!kind && !targets.length)) throw new Error('Choose a route and at least one model for a name.')
+    const board = limits()
+    for (const change of slots) {
+      const row = [...board.models, ...board.machines].find(r => r.id === change.id)
+      if (!row || !Number.isSafeInteger(change.atOnce) || change.atOnce < 0) throw new Error('Set a non-negative slot limit.')
+      if (method === 'PUT' && (row.atOnce || 0) !== change.was) throw new Error('A slot limit changed. Reopen this policy.')
+      row.atOnce = change.atOnce
+    }
+    if (method === 'PUT') {
+      if (JSON.stringify(current) !== JSON.stringify(previous.targets) || !!alias?.spill !== !!previous.spill) throw new Error('The route changed. Reopen this policy.')
+      if (alias?.trial && current[0] !== targets[0]) throw new Error('End the trial before changing the first model.')
+      if (kind) overrides.set(kind, [...targets])
+      else {
+        if (current[0] !== targets[0]) alias.before = current[0]
+        Object.assign(alias, { targets: [...targets], spill })
+      }
+      for (const { id, atOnce } of slots) rules.set(id, { ...rules.get(id), atOnce })
+      return
+    }
+    const { m, s, x, path, choice, used, wait } = resolve(kind ? [name] : targets, board, { spill, priority: kind ? targets : undefined, busy, extra })
+    return { model: x?.id, machine: m?.name, place: s?.place, path, choice, busy: used || 0, slots: s?.load.slots || 0, waiting: !!wait,
+      what: !x ? 'No model can take this chat.' : wait ? 'Would wait. ' + wait : 'Would take the request now.' }
   }
 
   function snapshot() {
@@ -183,7 +258,7 @@ export function createSimulation(start = {}) {
       }
     }
     const names = aliases.map(a => {
-      const { m, s, x, choice, path } = resolve(a.targets, board)
+      const { m, s, x, choice, path } = resolve(a.targets, board, a)
       const requests = day.filter(r => r.asked === a.name)
       const now = {}
       for (const r of pending) if (r.asked === a.name) now[r.place + ' ' + r.model] = 1
@@ -207,17 +282,24 @@ export function createSimulation(start = {}) {
     return log.filter(r => r.trial && r.asked === alias.name && ended(r) >= since)
   }
   async function send(asked, key, play) {
-    const board = limits(), tool = board.keys.find(t => t.id === key)
     const alias = aliases.find(a => a.name === asked)
     const trial = alias?.trial
     const test = trial && trialRows(alias).length % (100 / trial.share) === 0
     const targets = alias?.targets || [asked]
-    const { m, s, x, path } = resolve(test ? [trial.model, ...targets] : targets, board)
-    const denied = tool && (full(tool, board.each) || (tool.until && Date.parse(tool.until) < Date.now()) ||
-      (tool.models?.length && !tool.models.includes(asked)))
+    let winner, denied, tool
+    do {
+      const board = limits()
+      tool = board.keys.find(t => t.id === key)
+      denied = tool && (full(tool, board.each) || (tool.until && Date.parse(tool.until) < Date.now()) ||
+        (tool.models?.length && !tool.models.includes(asked)))
+      winner = resolve(test ? [trial.model, ...targets] : targets, board, { spill: alias?.spill })
+      if (denied || !winner.wait) break
+      await new Promise(resume => waiting.add(resume))
+    } while (true)
+    const { m, s, x, path } = winner
     const n = ++sequence
     const r = {
-      asked, key, client: tool?.name || 'Try', talk: 'demo-' + n, path, status: 200, machine: m?.name, place: s?.place,
+      asked, route: asked, key, client: tool?.name || 'Try', talk: 'demo-' + n, traceId: 'demo-' + n, path, status: 0, machine: m?.name, place: s?.place,
       model: x?.id, in: 0, out: 0, cached: 0, firstMs: 0, ms: 0,
       trial: trial ? (test && !path.length ? 'new' : 'usual') : undefined,
     }
@@ -228,11 +310,21 @@ export function createSimulation(start = {}) {
     } else {
       r.in = 940 + (n * 1171) % 7800
       r.cached = Math.floor(r.in * .68)
-      r.out = 95 + (n * 97) % 530
+      r.context = x.context
       r.firstMs = 80 + (n * 53) % 260
+      r.at = iso(Date.now())
+      r.hops = [{ machine: m.name, place: s.place, model: x.id, startMs: 0, busy: winner.used, slots: s.load.slots }]
       pending.add(r)
-      try { await play?.(r, x) } finally { pending.delete(r) }
+      let output
+      try { output = await play?.(r, x) } finally {
+        pending.delete(r)
+        for (const resume of waiting) resume()
+        waiting.clear()
+      }
+      r.status = 200
+      r.out = output?.tokens || 95 + (n * 97) % 530
       r.ms = r.firstMs + Math.round(r.out * 1000 / x.speed.write)
+      finishHop(r, s, winner.used)
     }
     // Playback is compressed. End the simulated work now, not several seconds in the future.
     r.at = iso(Date.now() - r.ms)
@@ -243,6 +335,8 @@ export function createSimulation(start = {}) {
   async function api(method, path, body) {
     const [route, query] = path.split('?'), q = new URLSearchParams(query)
     const hours = Math.min(720, Math.max(1, Number(q.get('hours')) || 24))
+    if (route === '/live') return { now: iso(Date.now()), active: [...pending].map(r => ({ ...r })), requests: q.has('active') ? [] : recent(.5) }
+    if ((route === '/preview' && method === 'POST') || (route === '/policy' && method === 'PUT')) return policy(method, body)
     if (route === '/requests' || route === '/conversations') {
       const today = new Date().setHours(0, 0, 0, 0), yesterday = new Date(today).setDate(new Date(today).getDate() - 1)
       const rows = q.has('conversation') ? log : q.get('day') === 'yesterday' ? log.filter(r => Date.parse(r.at) >= yesterday && Date.parse(r.at) < today) : recent(hours)
@@ -290,7 +384,6 @@ export function createSimulation(start = {}) {
       text = answer(prompt, x.id === deep || x.id === gemma)
       r.in = Math.ceil(prompt.length / 4)
       r.cached = 0
-      r.out = Math.ceil(text.length / 4)
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
         for (let i = 0; i < text.length; i += 9) {
           await new Promise(done => setTimeout(done, i ? 4200 / x.speed.write : r.firstMs))
@@ -299,6 +392,7 @@ export function createSimulation(start = {}) {
         }
       }
       signal.throwIfAborted()
+      return { tokens: Math.ceil(text.length / 4) }
     })
     if (r.error) throw new Error(r.error)
     return { r, text, first: r.firstMs, ms: r.ms, in: r.in, out: r.out }

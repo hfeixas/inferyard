@@ -646,8 +646,12 @@ dialog.sheet{margin:0 0 0 auto;width:min(560px,100vw);height:100dvh;max-width:no
 dialog.sheet.wide{width:min(720px,100vw)}
 dialog.ask{border:1px solid var(--rule);border-radius:6px;padding:24px;width:min(460px,calc(100vw - 32px));box-shadow:0 24px 80px light-dark(#10141933,#000000a0)}
 @media(prefers-reduced-motion:no-preference){
- dialog.sheet[open]{animation:in .22s var(--ease-drawer)}
- @keyframes in{from{transform:translateX(32px);opacity:0}}
+ dialog.sheet{transform:translateX(24px);opacity:0;transition:opacity .14s,transform .16s var(--ease-out),display .16s allow-discrete,overlay .16s allow-discrete}
+ dialog.sheet[open]{transform:none;opacity:1;transition:opacity .16s,transform .22s var(--ease-drawer)}
+ dialog.sheet:not([open]),dialog.sheet:not([open])::backdrop{pointer-events:none}
+ dialog.sheet::backdrop{opacity:0;transition:opacity .16s,display .16s allow-discrete,overlay .16s allow-discrete}
+ dialog.sheet[open]::backdrop{opacity:1}
+ @starting-style{dialog.sheet[open]{transform:translateX(32px);opacity:0}dialog.sheet[open]::backdrop{opacity:0}}
 }
 .pane{display:flex;flex-direction:column;height:100%}
 .pane>header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:20px 14px 18px 26px;border-bottom:1px solid var(--rule)}

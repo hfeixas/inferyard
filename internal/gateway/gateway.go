@@ -38,6 +38,8 @@ type Gateway struct {
 	again     *again
 	paths     paths
 	events    *events
+	running   activeRoutes
+	telemetry *traceExporter
 	doors     *doors
 	watcher   *watcher
 	catalogue *catalogue
@@ -163,7 +165,12 @@ func (g *Gateway) Handler() http.Handler {
 	for _, how := range []string{"GET", "PUT", "POST"} {
 		mux.HandleFunc(how+" /api/tell", g.admin(g.tell))
 	}
-	mux.HandleFunc("GET /api/events", g.reads(g.events.serve))
+	mux.HandleFunc("GET /api/live", g.admin(g.live))
+	mux.HandleFunc("POST /api/preview", g.admin(g.preview))
+	mux.HandleFunc("PUT /api/policy", g.admin(g.setPolicy))
+	mux.HandleFunc("GET /api/events", g.reads(func(w http.ResponseWriter, r *http.Request) {
+		g.events.serve(w, r, g.isAdmin(r))
+	}))
 	mux.HandleFunc("GET /api/auth", g.authMethods)
 	mux.HandleFunc("GET /api/session", g.sessionInfo)
 	mux.HandleFunc("GET /api/auth/entra/login", g.entraLogin)
@@ -671,29 +678,37 @@ type message struct {
 
 type events struct {
 	mu   sync.Mutex
-	to   map[chan message]bool
-	over chan struct{} // closed when the gateway stops, or open pages would hold it up
+	to   map[chan message]bool // true for an admin who can also watch in-flight routing
+	over chan struct{}         // closed when the gateway stops, or open pages would hold it up
 	once sync.Once
 }
 
 func (e *events) end() { e.once.Do(func() { close(e.over) }) }
 
 func (e *events) say(kind string, v any) {
-	data, _ := json.Marshal(v)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for c := range e.to {
+	var data []byte
+	for c, admin := range e.to {
+		if kind == "routing" && !admin {
+			continue
+		}
+		if data == nil {
+			data, _ = json.Marshal(v)
+		}
 		select {
 		case c <- message{kind, data}:
-		default: // a reader too slow to follow asks again when it catches up
+		default: // Reconnect and resync rather than silently missing the end of a request.
+			delete(e.to, c)
+			close(c)
 		}
 	}
 }
 
-func (e *events) serve(w http.ResponseWriter, r *http.Request) {
+func (e *events) serve(w http.ResponseWriter, r *http.Request, admin bool) {
 	c := make(chan message, 32)
 	e.mu.Lock()
-	e.to[c] = true
+	e.to[c] = admin
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
@@ -715,7 +730,10 @@ func (e *events) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-beat.C:
 			fmt.Fprint(w, ": here\n\n")
-		case m := <-c:
+		case m, ok := <-c:
+			if !ok {
+				return
+			}
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.kind, m.data)
 		}
 		if out.Flush() != nil {

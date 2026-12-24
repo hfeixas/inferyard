@@ -1,0 +1,86 @@
+/* Keep selection next to the request, even on the two-column phone layout. */
+.trace-when,.trace-pins,.trace-pins p,.trace-id,.trace-server{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.trace-pins{padding:6px 16px;min-height:50px;flex-wrap:wrap}
+.trace-pins p{flex:1 1 260px;max-width:none;gap:4px 16px;flex-wrap:wrap}
+.trace-pins b{color:var(--use);margin-right:3px}
+.trace-when .trace-pin{flex:none;width:44px;min-height:28px;padding:2px 0;font:550 12.5px var(--sans);color:var(--soft);box-shadow:none}
+.trace-pin[aria-pressed=true]{border-color:var(--use);background:var(--use);color:var(--on-use)}
+.request-list tr:has(.trace-pin[aria-pressed=true]) td{background:color-mix(in srgb,var(--use) 6%,var(--panel))}
+.request-list .trace-when .link{white-space:normal}
+.trace-actions span{flex:1 1 190px;overflow-wrap:anywhere}
+.trace-pin,.trace-hop summary{touch-action:manipulation;user-select:none;-webkit-user-select:none}
+
+/* All rails, including overlapping attempts, run from the same zero to the same end. */
+.trace-axis{display:flex;justify-content:space-between;font:12px var(--mono);color:var(--soft);margin-bottom:-6px}
+.trace-line,.trace-hop-info,.trace-context{display:grid;gap:8px;overflow-wrap:anywhere}
+.trace-hop summary{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;align-items:center;gap:6px 10px;padding:9px 0;list-style:none;font-size:13px;font-weight:550}
+.trace-hop summary::-webkit-details-marker{display:none}
+.trace-hop summary .icon{color:var(--soft)}
+.trace-hop[open] summary .icon{transform:rotate(180deg);color:var(--use)}
+.trace-server{flex-wrap:wrap;gap:1px 8px}
+.trace-server .soft{font-weight:400}
+.trace-attempts h3{font-size:13px;margin-top:6px}
+.trace-outcome{display:grid;justify-items:end}
+.trace-outcome .soft:last-child{font:12px/1.5 var(--mono)}
+.trace-rail{display:block;grid-column:1/-1;position:relative;height:7px;border-radius:2px;background:var(--raise);overflow:hidden}
+.trace-rail i{position:absolute;top:0;height:100%;min-width:2px;border-radius:2px;background:currentColor}
+.trace-hop-info{padding:10px 12px 12px;font-size:13px;background:var(--raise);border-radius:4px}
+.trace-hop-info .facts2{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px 12px}
+.trace-volume{display:grid;gap:16px;overflow-wrap:anywhere}
+.trace-volume:empty{display:none}
+.trace-volume .volume dd{font-size:15px}
+.trace-id{border-top:1px solid var(--rule);padding-top:12px;font-size:13px}
+.trace-id span{flex:none}
+.trace-id code{user-select:all}
+.trace-id button{margin-left:auto}
+
+/* Both columns stay visible together. Numeric differences use the units in the row heading. */
+.trace-compare{display:grid;gap:18px;overflow-wrap:anywhere}
+.trace-sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding-bottom:14px;border-bottom:1px solid var(--rule)}
+.trace-sides h3{font-size:16px}
+.trace-sides .link{margin-top:4px;color:var(--use);font-size:13px}
+.trace-compare .trace-line+.trace-line{border-top:1px solid var(--rule);padding-top:14px}
+.trace-values{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13.5px}
+.trace-values th,.trace-values td{padding:8px 9px;text-align:right;vertical-align:top;border-bottom:1px solid var(--rule)}
+.trace-values th{font-weight:550}
+.trace-values th:first-child{width:34%;text-align:left}
+.trace-values thead th{background:var(--raise);font-weight:600}
+.trace-values tbody:first-of-type td{font:500 13px/1.55 var(--mono)}
+.trace-values tbody:first-of-type tr:first-child td,.trace-values tbody:first-of-type tr:first-child th{font-weight:600}
+.trace-values tbody+tbody tr:first-child>*{border-top:2px solid var(--edge)}
+.trace-values td:last-child{background:var(--raise)}
+
+@media(prefers-reduced-motion:no-preference){
+ .trace-hop summary .icon{transition:transform .16s var(--ease-out)}
+ @supports (interpolate-size:allow-keywords) and selector(details::details-content){
+  .trace-hop::details-content{interpolate-size:allow-keywords;overflow:clip;block-size:0;opacity:0;transition:block-size .18s var(--ease-out),opacity .14s,content-visibility .18s allow-discrete}
+  .trace-hop[open]::details-content{block-size:auto;opacity:1}
+ }
+}
+@media(hover:hover) and (pointer:fine){
+ .trace-hop summary:hover .trace-server b,.trace-pin[aria-pressed=false]:hover{color:var(--use)}
+ .trace-pin[aria-pressed=false]:hover{border-color:var(--use)}
+ .trace-values tbody tr:hover>*{background:color-mix(in srgb,var(--use) 6%,var(--panel))}
+}
+@media(pointer:coarse){
+ .trace-when .trace-pin{min-height:44px}
+}
+@media(max-width:700px){
+ .trace-pins{padding:8px 14px}
+ .trace-pins button{padding-inline:9px}
+ .request-list,.request-list tbody{display:block;width:100%}
+ .request-list td{overflow-wrap:anywhere}
+ .request-list tr:has(.trace-pin[aria-pressed=true]){background:color-mix(in srgb,var(--use) 6%,var(--panel))}
+ .request-list tr:has(.trace-pin[aria-pressed=true]) td{background:transparent}
+}
+@media(max-width:520px){
+ .trace-values,.trace-values thead,.trace-values tbody{display:block}
+ .trace-values tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .trace-values th,.trace-values td{padding:5px 6px}
+ .trace-values th:first-child{grid-column:1/-1;width:auto;padding-bottom:0;border-bottom:0}
+ .trace-values thead th:first-child{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;padding:0}
+ .trace-values tbody+tbody tr:first-child td{border-top:0}
+ .trace-values tbody:first-of-type td{font-size:12.5px}
+ .trace-values td:last-child{background:transparent}
+ .trace-volume .volume dd{font-size:14px}
+}

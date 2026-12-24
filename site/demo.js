@@ -1,6 +1,7 @@
 import { $, page, state, h, icon, status, takeBack, dialog, redraw, settle, askable, count, span } from './ui/ui.js'
 import { models, palette, mac } from './ui/models.js'
 import { lines } from './ui/map.js'
+import { closeLive, livePage } from './ui/live.js'
 import { compare } from './ui/try.js'
 import { limits, limitButton, held } from './ui/limits.js'
 import { requests, readRequests } from './ui/requests.js'
@@ -10,14 +11,50 @@ import { createSimulation } from './simulation.js'
 const start = location.hash.startsWith('#/?') ? Object.fromEntries(new URLSearchParams(location.hash.slice(3))) : {}
 if (location.hash.startsWith('#/?')) history.replaceState(null, '', '#/')
 const sim = page.simulation = createSimulation(start)
-const pages = { '': models, try: compare, requests, usage, limits, tools, machines }
+const pages = { live: livePage, '': models, try: compare, requests, usage, limits, tools, machines }
 const main = $('main')
 const route = () => {
   const key = location.hash.slice(2).split('?')[0]
-  return Object.hasOwn(pages, key) ? key : ''
+  return location.hash && Object.hasOwn(pages, key) ? key : 'live'
 }
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 let sending = false, away = start.offline || '', arrived = false
+let samples, sequence = 0, automatic = !reduced.matches
+
+// Only Live generates traffic, and only through the same in-memory router as
+// Send request. Cancel a pending sample before taking manual control or leaving.
+function stopSamples() {
+  samples?.abort(); samples = null
+  $('stream').textContent = 'Start samples'
+}
+function startSamples() {
+  if (samples || !automatic || route() !== 'live' || document.hidden) return
+  samples = new AbortController()
+  const { signal } = samples
+  async function sample() {
+    if (dialog.open || sending || signal.aborted) return
+    const names = ['coding', 'review', 'fast', 'auto'], clients = ['codex', 'claude', 'cursor']
+    const i = sequence++
+    try {
+      await sim.send(names[i % names.length], clients[i % clients.length], async () => {
+        signal.throwIfAborted()
+        await page.load()
+        await new Promise(resolve => {
+          const done = () => { signal.removeEventListener('abort', done); clearTimeout(end); resolve() }
+          const end = setTimeout(done, 3400)
+          signal.addEventListener('abort', done)
+        })
+        signal.throwIfAborted()
+      })
+    } catch (e) { if (!signal.aborted) throw e }
+    if (route() === 'live') await page.load()
+  }
+  const loop = setInterval(sample, 2450)
+  signal.addEventListener('abort', () => clearInterval(loop))
+  $('stream').textContent = 'Stop samples'
+  sample()
+}
+function manual() { automatic = false; stopSamples() }
 
 function inventory(title, description, cards) {
   return h('div', h('.head', h('div', h('h1', title), h('p', description))), h('.demo-cards', cards))
@@ -56,6 +93,7 @@ function controls() {
   $('notice').textContent = key === 'try' ? 'Use a sample question to compare scripted replies. No prompt leaves this tab.'
     : 'Try a request or take a machine offline. Refresh to reset.'
   $('controls').hidden = key === 'try'
+  $('stream').hidden = key !== 'live'
   options($('client'), state.board.keys.map(k => [k.id, k.name]))
   options($('route'), askable().map(name => [name, name]))
   const m = selectedMachine()
@@ -72,6 +110,7 @@ function report(text, link = false) {
 }
 
 function power(m) {
+  manual()
   sim.toggle(m.id)
   away = m.online ? '' : m.id
   page.load()
@@ -81,6 +120,7 @@ function power(m) {
 
 async function send(id) {
   if (sending || !$('route').value) return
+  manual()
   $('client').value = id
   sending = true
   try {
@@ -109,9 +149,12 @@ page.render = () => {
   fresh.dataset.key = 'page-' + key
   const title = fresh.querySelector('h1')
   if (title) title.tabIndex = -1
-  main.firstChild ? settle(main.firstChild, fresh) : main.append(fresh)
+  if (main.firstChild !== fresh) {
+    if (key === 'live' || !main.firstChild) main.replaceChildren(fresh)
+    else settle(main.firstChild, fresh)
+  }
   controls()
-  lines()
+  if (!key) lines()
   redraw()
   if (arrived && title) {
     arrived = false
@@ -120,6 +163,8 @@ page.render = () => {
 }
 
 function navigate() {
+  stopSamples()
+  closeLive()
   dialog.close()
   if (!sending) report('')
   state.requests = state.usage = null
@@ -132,7 +177,14 @@ function navigate() {
   }
   $('workspace').scrollTop = 0
   page.load()
+  startSamples()
 }
+$('stream').onclick = () => {
+  if (samples) manual()
+  else { automatic = true; startSamples() }
+}
+document.addEventListener('visibilitychange', () => document.hidden ? stopSamples() : startSamples())
+reduced.onchange = () => { if (reduced.matches) manual() }
 
 $('skip').onclick = e => { e.preventDefault(); main.focus() }
 $('restart').onclick = () => location.reload()

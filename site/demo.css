@@ -13,15 +13,19 @@
 #notice:has(+ #result:not([hidden])) { display: none }
 #controls:not([hidden]), .test-request { display: flex; gap: 8px; align-items: center; min-width: 0 }
 #controls { flex-wrap: wrap }
-#power { background: transparent; border-color: var(--edge) }
+#power, #stream { background: transparent; border-color: var(--edge) }
+#power:hover, #stream:hover { background: var(--panel) }
 .sandbox select { max-width: 140px; min-width: 0; text-overflow: ellipsis }
 #send { flex: none }
 #result { width: 100%; overflow-wrap: anywhere; font-weight: 500; font-size: 14px }
 #result a { position: absolute; right: 0; top: 0; min-height: 24px }
-@media(max-width: 1200px) {
+@media(max-width: 1260px) {
   .sandbox { grid-template-columns: minmax(0, 1fr) }
 }
 @media(max-width: 650px) {
+  .sandbox:has(#stream:not([hidden])) #notice { display: none }
+  .sandbox:has(#stream:not([hidden])) #controls { gap: 6px }
+  .sandbox:has(#stream:not([hidden])) .test-request { order: -1 }
   #notice, #result { min-height: 2lh }
   .demo-status strong { font-size: 13px; padding-right: 104px }
   #result a { font-size: 13px }
