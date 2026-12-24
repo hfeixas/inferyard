@@ -18,7 +18,8 @@ import (
 var tunes = func() map[string]bool {
 	all := map[string]bool{}
 	for _, f := range strings.Fields(`temperature top_p top_k min_p typical_p repetition_penalty presence_penalty frequency_penalty seed
-		reasoning_effort reasoning reasoning.effort reasoning.summary thinking enable_thinking chat_template_kwargs verbosity text.verbosity
+		reasoning_effort reasoning reasoning.effort reasoning.summary thinking output_config.effort enable_thinking
+		chat_template_kwargs chat_template_kwargs.enable_thinking chat_template_kwargs.reasoning_effort verbosity text.verbosity
 		parallel_tool_calls metadata store user service_tier safety_identifier prompt_cache_key prompt_cache_retention cache_salt priority`) {
 		all[f] = true
 	}
@@ -125,7 +126,7 @@ func (f *fussy) learn(model string, refused []string) {
 }
 
 // trim takes out what the model is known to refuse, and says which settings those were.
-func (f *fussy) trim(model string, body []byte) ([]byte, []string) {
+func (f *fussy) trim(model string, body []byte, keepEffort bool) ([]byte, []string) {
 	f.mu.Lock()
 	var known []string
 	for r, at := range f.by[model] {
@@ -140,6 +141,9 @@ func (f *fussy) trim(model string, body []byte) ([]byte, []string) {
 	var left []string
 	for _, r := range known {
 		field, value, one := strings.Cut(r, "=")
+		if keepEffort && effortField(field) {
+			continue
+		}
 		if made, had := without(body, field); made != nil && (!one || had == value) {
 			body = made
 			if otherName[field] == "" {

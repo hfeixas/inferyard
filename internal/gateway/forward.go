@@ -98,8 +98,10 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			return
 		}
 		rec := Record{At: time.Now().UTC(), Client: client.Name, Key: client.ID, Asked: name, Run: tag(r, "Run"), Task: tag(r, "Task"), Agent: tag(r, "Agent")}
+		needs := sync.OnceValue(func() need { return needFor(api, top, len(body)) })
 		if jobs[api].kind == "chat" {
 			rec.Talk = g.talks.of(client, r.Header, top)
+			rec.EffortRequested = needs().effort.String()
 		} else {
 			rec.Job = api
 		}
@@ -128,7 +130,6 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return
 		}
-		needs := sync.OnceValue(func() need { return needFor(api, top, len(body)) })
 		pass := g.gate.queue(g.store.asker(client), needs)
 		if stop := pass.wait(g.gate.wait, r.Context().Done()); stop != nil {
 			limited(stop)
@@ -156,6 +157,19 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			there := order[0]
 			if order = fit(api, order); len(order) == 0 {
 				said := g.notFor(api, name, there)
+				nobody(400, said, said)
+				return
+			}
+		}
+		if len(order) > 0 && jobs[api].kind == "chat" {
+			n := needs()
+			if order = compatible(order, n); len(order) == 0 {
+				said := "No deployment of " + name + " supports this request."
+				if n.effort.Level == "none" {
+					said = "No deployment of " + name + " can answer this request with thinking off."
+				} else if n.images || n.tools {
+					said = "No deployment of " + name + " supports the requested images or tools."
+				}
 				nobody(400, said, said)
 				return
 			}
@@ -206,6 +220,9 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			body = translate.OwnIDs(body)
 		}
 		x := &exchange{g: g, w: w, r: r, api: api, name: name, top: top, body: body, unbilled: sync.OnceValue(func() []byte { return translate.Unbilled(body) }), mark: translate.NewMark(), stream: stream, rec: &rec, pass: pass, needs: needs, counted: g.store.countsTokens(client), started: time.Now()}
+		if rec.EffortRequested != "" {
+			x.effort = needs().effort
+		}
 		if x.path = alias; alias != "" {
 			rec.Path = g.fleet.passed(alias, order[0])
 		} else if g.goesByAuto(name, "") {
@@ -332,7 +349,8 @@ type exchange struct {
 	top       map[string]json.RawMessage
 	body      []byte
 	unbilled  func() []byte // the body without what is for Anthropic alone
-	mark      string        // makes this answer's tool calls its own
+	effort    translate.Effort
+	mark      string // makes this answer's tool calls its own
 	stream    bool
 	rec       *Record
 	started   time.Time
@@ -421,6 +439,15 @@ func (x *exchange) commit(contentType string) {
 	if x.rec.Why != "" {
 		h.Set("X-Inferyard-Why", x.rec.Why)
 	}
+	if x.rec.EffortRequested != "" {
+		h.Set("X-Inferyard-Effort-Requested", x.rec.EffortRequested)
+		if x.rec.EffortSent != "" {
+			h.Set("X-Inferyard-Effort-Sent", x.rec.EffortSent)
+		}
+		if x.rec.EffortNote != "" {
+			h.Set("X-Inferyard-Effort-Note", x.rec.EffortNote)
+		}
+	}
 	if len(x.rec.Without) > 0 {
 		h.Set("X-Inferyard-Without", strings.Join(x.rec.Without, ", "))
 	}
@@ -501,13 +528,33 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 			made, err = translate.ToResponses(body, b.model.ID, x.memory(a))
 			body, a.usage, a.recalled = made.Body, made.Usage, made.Recalled
 		}
-		return body, err
+		if err != nil || x.effort.Level == "" {
+			return body, err
+		}
+		standard := a.speaks == "responses" || a.speaks == "chat" && detect.ChatOff(b.model.ID) == "" && b.server.Engine != "openrouter" && b.server.Engine != "gemini"
+		if standard && closest(b.model.Reasoning, x.effort) == x.effort {
+			// The Chat and Responses translators sent exactly this tier.
+			a.sentEffort = x.effort.Tier()
+			if a.sentEffort != x.effort.String() {
+				a.effortNote = "Translated to the server's reasoning controls."
+			}
+			return body, nil
+		}
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(body, &top); err != nil {
+			return nil, err
+		}
+		if !a.prepareEffort(top, x.effort) {
+			return body, nil
+		}
+		return encodeRequest(top)
 	}
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(asked, &top); err != nil {
 		return nil, err
 	}
 	top["model"], _ = json.Marshal(b.model.ID)
+	a.prepareEffort(top, x.effort)
 	if x.stream && (x.api == "chat" || x.api == "completions") {
 		var o map[string]any
 		json.Unmarshal(top["stream_options"], &o)
@@ -518,6 +565,10 @@ func (x *exchange) with(a *attempt) ([]byte, error) {
 		o["include_usage"] = true
 		top["stream_options"], _ = json.Marshal(o)
 	}
+	return encodeRequest(top)
+}
+
+func encodeRequest(top map[string]json.RawMessage) ([]byte, error) {
 	var out bytes.Buffer
 	e := json.NewEncoder(&out)
 	e.SetEscapeHTML(false)
@@ -537,6 +588,10 @@ func (x *exchange) memory(a *attempt) translate.Memory {
 // what engines make of it differs (some refuse a request for merely listing a tool of OpenAI's), and the chat API they
 // agree on. A request that continues a conversation the server kept can go no other way.
 func (x *exchange) speaks(b backend) string {
+	if (x.api == "chat" || x.api == "messages" || x.api == "responses") && len(x.top["tools"]) > 2 && detect.ToolsNeedResponses(b.model.ID) &&
+		(b.has("responses") || b.server.Engine == "azure" && b.model.Only == "") {
+		return "responses"
+	}
 	switch x.api {
 	case "rerank":
 		if b.server.Engine == "tei" {
@@ -567,23 +622,26 @@ func (b backend) nearest() string {
 
 // attempt is the request at one server.
 type attempt struct {
-	b         backend
-	api       string // the client's
-	speaks    string // the one the server is asked in
-	tools     translate.Tools
-	usage     bool     // of a stream made into another API's: whether to say it
-	hideUsage bool     // we asked for the usage; the client didn't
-	recalled  bool     // it hands back what the model wrote, sealed thoughts and all
-	afresh    bool     // it must not: the server couldn't open them
-	left      []string // settings that the model doesn't take
-	nth       int
-	began     time.Time
-	patience  time.Duration
-	odd       bool // silent for longer than its prompt should take
-	stop      func()
-	hold      *hold
-	waits     bool     // for its turn there, before it is sent
-	limit     *refusal // that it, or its machine, has reached for today
+	b             backend
+	api           string // the client's
+	speaks        string // the one the server is asked in
+	tools         translate.Tools
+	usage         bool     // of a stream made into another API's: whether to say it
+	hideUsage     bool     // we asked for the usage; the client didn't
+	recalled      bool     // it hands back what the model wrote, sealed thoughts and all
+	afresh        bool     // it must not: the server couldn't open them
+	left          []string // settings that the model doesn't take
+	sentEffort    string
+	effortNote    string
+	effortRefused bool
+	nth           int
+	began         time.Time
+	patience      time.Duration
+	odd           bool // silent for longer than its prompt should take
+	stop          func()
+	hold          *hold
+	waits         bool     // for its turn there, before it is sent
+	limit         *refusal // that it, or its machine, has reached for today
 
 	status int
 	header http.Header
@@ -611,7 +669,8 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 		a.patience = max(a.patience, mediaPatience)
 	}
 	fussy := b.key() + " " + a.speaks
-	body, a.left = x.g.fussy.trim(fussy, body)
+	keepEffort := x.effort.Level == "none" || b.auto && x.effort.Level != ""
+	body, a.left = x.g.fussy.trim(fussy, body, keepEffort)
 	ctx, cancel := context.WithCancel(x.r.Context())
 	at := fmt.Sprintf("http://machine/s/%d%s", b.port, x.address(a))
 	req, _ := http.NewRequestWithContext(ctx, "POST", at, bytes.NewReader(body))
@@ -655,9 +714,13 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 				if err != nil {
 					break
 				}
-				body, a.left = x.g.fussy.trim(fussy, made)
+				body, a.left = x.g.fussy.trim(fussy, made, keepEffort)
 			} else {
 				field, always := refuses(a.status, a.body)
+				if keepEffort && effortField(field) {
+					a.effortRefused = true
+					break
+				}
 				made, value := without(body, field)
 				if made == nil {
 					break
@@ -677,6 +740,7 @@ func (x *exchange) open(b backend, nth int, sent, arrived chan<- *attempt) (*att
 		if a.status == 200 && len(learnt) > 0 {
 			x.g.fussy.learn(fussy, learnt)
 		}
+		a.afterTrim(body)
 		arrived <- a
 	}()
 	return a, nil
@@ -724,7 +788,7 @@ func (a *attempt) receive(res *http.Response, err error) {
 // verdict is what an answer says of the server: whether another may be asked instead, and what to hold against this one.
 func (a *attempt) verdict() (again bool, fault string, sure bool) {
 	switch {
-	case a.limit != nil:
+	case a.limit != nil || a.effortRefused:
 		return true, "", false
 	case a.err != nil || a.header.Get("X-Inferyard-Down") != "":
 		return true, "It stopped answering.", true
@@ -809,6 +873,10 @@ func (x *exchange) run(order []backend) string {
 				return ""
 			}
 			x.about(a)
+			x.rec.EffortSent, x.rec.EffortNote = a.sentEffort, a.effortNote
+			if a.limit != nil {
+				x.rec.EffortSent, x.rec.EffortNote = "", ""
+			}
 			again, fault, sure := a.verdict()
 			if a.err == nil && a.limit == nil && !sure {
 				x.g.health.hear(a.b.place)

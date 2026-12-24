@@ -93,6 +93,7 @@ export const table = (heads, rows, more = '', open, sort) => h('.scroll', { tabi
 /** One request: where it went, and why. back leads to where it was opened from. */
 export function request(r, back) {
   const facts = [['Asked for', r.asked], ['By', [r.client, r.agent].filter(Boolean).join(', ')], ['Run', r.run], ['Task', r.task],
+    ['Effort requested', r.effortRequested], ['Effort sent', r.effortSent || (r.effortRequested && 'not sent')], ['Effort note', r.effortNote],
     ['For', jobs[r.job]], ['Read', r.in ? `${count(r.in)} tokens${r.cached ? `, ${Math.round(r.cached / r.in * 100)}% from a cache` : ''}` : ''], ['Wrote', r.out ? `${count(r.out)} tokens${r.tools ? ', using tools' : ''}` : ''],
     ['First token', r.firstMs ? 'after ' + span(r.firstMs) : ''], ['Took', span(r.ms)], ['Left out', r.without && `${listed(r.without, 9)}, which this model doesn’t take`], ['Speed', r.out >= 24 && r.firstMs && r.ms > r.firstMs ? rate((r.out - 1) * 1000 / (r.ms - r.firstMs)) : ''], ['Cost', r.cloud || r.cost ? bill({ cost: r.cost, unpriced: !r.priced }) : '']]
   const steps = [...(r.path || []).map((s) => h('li', h('b', s.model), s.machine && ` on ${s.machine}`, ` ${s.what}`, s.ms > 0 && !s.what.startsWith('said nothing') ? `, after ${span(s.ms)}` : '')),

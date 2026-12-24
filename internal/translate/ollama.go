@@ -95,15 +95,12 @@ func FromOllama(kind string, body []byte) (*Asked, error) {
 	case obj:
 		out["response_format"] = obj{"type": "json_schema", "json_schema": obj{"name": "answer", "schema": f}}
 	}
-	switch think := in["think"].(type) {
-	case string:
-		if think != "" {
-			out["reasoning_effort"] = think
-		}
-	case bool:
-		if !think { // the two names chat templates have for it
-			out["chat_template_kwargs"] = obj{"enable_thinking": false, "thinking": false}
-		}
+	// Keep a boolean request to think distinct from an explicit medium.
+	// The model and its available levels aren't known until routing.
+	if in["think"] == true {
+		out["reasoning"] = obj{"enabled": true}
+	} else {
+		translateEffort(in, out, "chat")
 	}
 	if a.Stream {
 		out["stream"], out["stream_options"] = true, obj{"include_usage": true}

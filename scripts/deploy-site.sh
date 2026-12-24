@@ -25,7 +25,7 @@ aws s3 sync site/assets/ "$target/assets/" --no-follow-symlinks --only-show-erro
 echo "Uploading the dashboard views used by the browser demo"
 aws s3 sync web/dist/ "$target/ui/" --no-follow-symlinks --only-show-errors \
   --exclude "*" --include "fonts/*.woff2" --include "fonts/OFL-*.txt" --include style.css \
-  --include ui.js --include map.js --include models.js --include machines.js --include clouds.js \
+  --include ui.js --include map.js --include models.js --include capabilities.js --include machines.js --include clouds.js \
   --include menu.js --include limits.js --include trial.js --include prices.js --include requests.js \
   --include talks.js --include usage.js --include try.js --cache-control "public, max-age=300"
 

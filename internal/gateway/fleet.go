@@ -136,6 +136,18 @@ func shape(all []detect.Server) string {
 		b.WriteString(strconv.Itoa(s.Port) + s.Engine + string(s.State))
 		for _, m := range s.Models {
 			b.WriteString(" " + m.ID + strconv.FormatBool(m.Loaded))
+			b.WriteString(":" + strconv.Itoa(m.Context) + ":" + strconv.Itoa(m.Output))
+			b.WriteString(strconv.FormatBool(m.Vision) + strconv.FormatBool(m.VisionKnown))
+			if m.ToolSupport != nil {
+				b.WriteString("tools:" + strconv.FormatBool(*m.ToolSupport))
+			}
+			if r := m.Reasoning; r != nil {
+				b.WriteString("effort:" + strconv.FormatBool(r.Supported) + strconv.FormatBool(r.Required) + strconv.FormatBool(r.AdaptiveOnly) + r.Default)
+				for _, level := range r.Efforts {
+					b.WriteByte(':')
+					b.WriteString(level)
+				}
+			}
 		}
 		b.WriteByte('\n')
 	}
@@ -144,6 +156,11 @@ func shape(all []detect.Server) string {
 
 // seat puts a cloud's account in the fleet, or what has become of it.
 func (f *fleet) seat(id, name string, s detect.Server, door http.RoundTripper) {
+	// Don't write inferred limits into the account's saved provider data.
+	s.Models = slices.Clone(s.Models)
+	for i, m := range s.Models {
+		s.Models[i] = detect.Enrich(m)
+	}
 	f.mu.Lock()
 	m := f.machines[id]
 	news := m == nil || m.Name != name || shape(m.Servers) != shape([]detect.Server{s})
@@ -175,6 +192,7 @@ type backend struct {
 	limit     *refusal // of its own or its machine's, reached now
 	transport http.RoundTripper
 	trial     bool // it is asked because it is on trial for the name
+	auto      bool // this choice was made by Auto, not a direct model request
 }
 
 func (b backend) cloud() bool { return b.server.Cloud }
@@ -207,7 +225,7 @@ func (b backend) pressure() float64 {
 
 // backends lists every model that can be asked now.
 func (f *fleet) backends() []backend {
-	rules := f.store.Limits()
+	rules, settings := f.store.Limits(), f.store.overrides()
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	var out []backend
@@ -225,6 +243,7 @@ func (f *fleet) backends() []backend {
 				busy = max(busy, s.Load.Running+s.Load.Waiting)
 			}
 			for _, model := range f.catalogue.there(at, s) {
+				model = settings.resolve(at, f.detected(at, model))
 				b := backend{place: at, machine: id, name: m.Name, port: s.Port, server: s, model: model, busy: busy, transport: m.way()}
 				if len(rules) > 0 {
 					b.limit = f.limit(server(rules, b))
@@ -552,7 +571,7 @@ type MachineView struct {
 }
 
 func (f *fleet) view() []MachineView {
-	aliases, rules := f.store.Aliases(), f.store.Limits()
+	aliases, rules, settings := f.store.Aliases(), f.store.Limits(), f.store.overrides()
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	out := []MachineView{}
@@ -580,6 +599,7 @@ func (f *fleet) view() []MachineView {
 				if i == 40 {
 					break // a proxy to a cloud: Count says how many there are
 				}
+				model = settings.resolve(at, f.detected(at, model))
 				mv := ModelView{Model: model, Family: family(model.ID), Tools: f.tools(at, model.ID), Speed: f.speeds(at, model.ID), Resting: f.health.resting(at + " " + model.ID), Aliases: []string{}}
 				if len(rules) > 0 {
 					if stop := f.limit(server(rules, backend{machine: id, name: m.Name, server: s, model: model})); stop != nil && stop.quota {

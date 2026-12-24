@@ -103,12 +103,8 @@ func ToMessages(body []byte, model string, context int) (request []byte, wantsUs
 		out["stop_sequences"] = kept
 	}
 	config := obj{}
-	switch effort := str(in["reasoning_effort"]); effort {
-	case "":
-	case "none", "minimal":
-		config["effort"] = "low"
-	default:
-		config["effort"] = effort
+	if format := asObj(in["output_config"])["format"]; format != nil {
+		config["format"] = format
 	}
 	if f := asObj(in["response_format"]); f["type"] == "json_schema" {
 		if schema := asObj(asObj(f["json_schema"])["schema"]); schema != nil {
@@ -118,6 +114,7 @@ func ToMessages(body []byte, model string, context int) (request []byte, wantsUs
 	if len(config) > 0 {
 		out["output_config"] = config
 	}
+	translateEffort(in, out, "messages")
 	tools := []any{}
 	for _, t := range asList(in["tools"]) {
 		fn := asObj(t["function"])

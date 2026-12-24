@@ -45,6 +45,10 @@ type Record struct {
 	Cloud   int       `json:"cloud,omitempty"`  // of all its tokens, those at a cloud
 	Cost    Money     `json:"cost,omitempty"`   // what a cloud asks for it, in dollars
 	Priced  bool      `json:"priced,omitempty"` // whether that is known: a free model costs nothing
+	// EffortSent is the setting on the final upstream request, not a measurement of how much the model thought.
+	EffortRequested string `json:"effortRequested,omitempty"`
+	EffortSent      string `json:"effortSent,omitempty"`
+	EffortNote      string `json:"effortNote,omitempty"`
 	// How it came to go where it did: what was in the way of the choices before, and who was asked in vain.
 	Path []Step `json:"path,omitempty"`
 	// Without are settings it came with that the model doesn't take, by their names.

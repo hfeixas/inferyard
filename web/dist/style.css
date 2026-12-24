@@ -311,6 +311,7 @@ summary{cursor:pointer}
 .model .why .link{margin-left:8px}
 .facts{display:flex;flex-wrap:wrap;gap:1px 14px;position:relative}
 .facts b{color:var(--ink);font-weight:550}
+.model .facts:has(.link){align-items:center}
 .fold{border-top:1px solid var(--rule);padding:3px 8px;background:var(--raise)}
 .fold button{font-weight:450;font-size:13px}
 .fold .icon{transition:rotate .14s var(--ease-out)}
@@ -552,6 +553,11 @@ ol.steps>li::before{content:counter(s);position:absolute;left:0;top:-2px;width:2
 .code button:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.4);color:var(--head-ink)}
 .note{border:1px solid color-mix(in srgb,var(--warn) 42%,var(--rule));border-radius:4px;padding:10px 12px;font-size:13.5px;background:color-mix(in srgb,var(--warn) 6%,var(--panel))}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;align-items:start}
+fieldset.capabilities,fieldset.efforts{min-width:0;border:0;padding:0;margin:0}
+.efforts legend{padding:0;font-weight:550;font-size:14px}
+.efforts .levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:2px 8px;margin:4px 0}
+.capabilities label.check{min-height:36px;align-items:center;cursor:pointer}
+.capabilities label.check:has(:disabled){color:var(--soft);cursor:default}
 .heard{display:grid;gap:4px;background:var(--raise);border:1px solid var(--rule);border-radius:4px;padding:12px 14px}
 .heard .state{justify-self:start}
 .stack{display:grid;gap:18px}
@@ -571,7 +577,7 @@ dialog.ask{border:1px solid var(--rule);border-radius:6px;padding:24px;width:min
 .pane{display:flex;flex-direction:column;height:100%}
 .pane>header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:20px 14px 18px 26px;border-bottom:1px solid var(--rule)}
 .pane>header h2{font-family:var(--display);font-size:31px;line-height:1;font-weight:700;letter-spacing:.012em}
-.pane>header p{font-size:14px;color:var(--soft);margin-top:6px}
+.pane>header p{font-size:14px;color:var(--soft);margin-top:6px;overflow-wrap:anywhere}
 .pane>.body{flex:1;overflow-y:auto;padding:22px 26px 30px;display:grid;gap:20px;align-content:start}
 .pane>.body.flush{gap:0}
 .pane>footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:15px 26px;border-top:1px solid var(--rule);position:relative}
@@ -844,6 +850,7 @@ dl.marks+.pad{border-top:0}
  .door input,.typed input,.search input{font-size:16px}
  .search,.search input{min-height:46px}
  .option{min-height:44px}
+ .capabilities label.check{min-height:44px}
  .plug{width:44px;height:44px;right:-22px}
  .pane>header button.only{width:44px;height:44px}
  #top .only{width:44px;min-width:44px;min-height:44px}

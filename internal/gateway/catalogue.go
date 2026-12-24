@@ -346,10 +346,9 @@ func (g *Gateway) checkCloud(w http.ResponseWriter, r *http.Request) {
 // inClouds lists the models of the proxies in use, which are too many to go with the fleet.
 func (g *Gateway) inClouds(w http.ResponseWriter, r *http.Request) {
 	type model struct {
-		ID      string        `json:"id"`
-		Kind    string        `json:"kind"`
-		Context int           `json:"context,omitempty"`
-		Vision  bool          `json:"vision,omitempty"`
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+		capabilities
 		Place   string        `json:"place"`
 		Machine string        `json:"machine"`
 		Price   *detect.Price `json:"price,omitempty"`
@@ -359,7 +358,7 @@ func (g *Gateway) inClouds(w http.ResponseWriter, r *http.Request) {
 	out := []model{}
 	for _, b := range g.fleet.backends() {
 		if b.cloud() {
-			out = append(out, model{b.model.ID, b.model.Kind, b.model.Context, b.model.Vision, b.place, b.name, g.price(b), b.model.Made, b.model.Ends})
+			out = append(out, model{b.model.ID, b.model.Kind, capabilitiesOf(b.model), b.place, b.name, g.price(b), b.model.Made, b.model.Ends})
 		}
 	}
 	reply(w, out)

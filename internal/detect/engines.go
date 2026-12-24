@@ -336,7 +336,7 @@ func llamacpp(ctx context.Context, s *Server) {
 		TotalSlots int    `json:"total_slots"`
 		Build      string `json:"build_info"`
 		Modalities struct {
-			Vision bool `json:"vision"`
+			Vision any `json:"vision"`
 		} `json:"modalities"`
 		Default struct {
 			Ctx int `json:"n_ctx"`
@@ -348,22 +348,25 @@ func llamacpp(ctx context.Context, s *Server) {
 	s.Version = p.Build
 	s.holds(p.TotalSlots)
 	if len(s.Models) == 1 {
-		s.Models[0].Context = first(p.Default.Ctx, s.Models[0].Context)
-		s.Models[0].Vision = s.Models[0].Vision || p.Modalities.Vision
+		s.Models[0].Context = positive(p.Default.Ctx, s.Models[0].Context)
+		s.Models[0].setVision(p.Modalities.Vision)
 	}
 }
 
 func koboldcpp(ctx context.Context, s *Server) {
 	var v struct {
 		Version string
-		Vision  bool
+		Vision  any
 	}
 	if s.ask(ctx, "/api/extra/version", &v) {
 		s.Version = v.Version
+		if len(s.Models) == 1 {
+			s.Models[0].setVision(v.Vision)
+		}
 	}
 	var most struct{ Value int }
-	if s.ask(ctx, "/api/extra/true_max_context_length", &most) && len(s.Models) == 1 {
-		s.Models[0].Context, s.Models[0].Vision = most.Value, v.Vision
+	if len(s.Models) == 1 && s.ask(ctx, "/api/extra/true_max_context_length", &most) {
+		s.Models[0].Context = positive(most.Value, s.Models[0].Context)
 	}
 }
 
@@ -402,8 +405,8 @@ func tabby(ctx context.Context, s *Server) {
 			ID         string `json:"id"`
 			Length     int    `json:"max_model_len"`
 			Parameters *struct {
-				Batch  int  `json:"max_batch_size"`
-				Vision bool `json:"use_vision"`
+				Batch  int `json:"max_batch_size"`
+				Vision any `json:"use_vision"`
 			} `json:"parameters"`
 		} `json:"data"`
 	}
@@ -417,7 +420,9 @@ func tabby(ctx context.Context, s *Server) {
 		if m.Parameters != nil {
 			s.holds(m.Parameters.Batch)
 			for i := range s.Models {
-				s.Models[i].Vision = s.Models[i].Vision || (s.Models[i].ID == m.ID && m.Parameters.Vision)
+				if s.Models[i].ID == m.ID {
+					s.Models[i].setVision(m.Parameters.Vision)
+				}
 			}
 		}
 	}
@@ -515,12 +520,20 @@ func dockerLoad(ctx context.Context, s *Server) *Load {
 	return l
 }
 
+// Model metadata often varies in type between versions.
+func (s *Server) askDetails(ctx context.Context, path string, v any) bool {
+	r, ok := get(ctx, s.URL(path), s.Key)
+	return ok && r.listed(v)
+}
+
 // ollama: other engines answer /api/version too, so it is Ollama only when it also lists what it has at /api/tags.
 func ollama(ctx context.Context, s *Server) {
+	previous := s.shows
+	s.shows = nil
 	var tags struct {
-		Models []struct{ Name string } `json:"models"`
+		Models []struct{ Name, Digest string } `json:"models"`
 	}
-	if !s.ask(ctx, "/api/tags", &tags) || tags.Models == nil {
+	if !s.askDetails(ctx, "/api/tags", &tags) || tags.Models == nil {
 		return
 	}
 	s.Engine = "ollama"
@@ -531,39 +544,131 @@ func ollama(ctx context.Context, s *Server) {
 			Context int    `json:"context_length"`
 		} `json:"models"`
 	}
-	s.ask(ctx, "/api/ps", &ps)
-	names := []string{}
-	for _, m := range ps.Models {
-		names = append(names, m.Name)
-		for i := range s.Models {
-			if s.Models[i].ID == m.Name {
-				s.Models[i].Context = first(m.Context, s.Models[i].Context)
+	s.askDetails(ctx, "/api/ps", &ps)
+	models := make(map[string]*Model, len(s.Models))
+	for i := range s.Models {
+		m := &s.Models[i]
+		m.Loaded = false
+		models[m.ID] = m
+	}
+	for _, active := range ps.Models {
+		if m := models[active.Name]; m != nil {
+			m.Loaded = true
+			m.Context = positive(active.Context, m.Context)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, client.Timeout)
+	defer cancel()
+	for _, tag := range tags.Models {
+		m := models[tag.Name]
+		if m == nil {
+			continue
+		}
+		info, ok := previous[tag.Digest]
+		if !ok {
+			info, ok = s.shows[tag.Digest]
+		}
+		if !ok && ctx.Err() == nil {
+			info, ok = ollamaShow(ctx, s, tag.Name)
+		}
+		if ok {
+			info.apply(m)
+			if tag.Digest != "" {
+				if s.shows == nil {
+					s.shows = make(map[string]ollamaInfo)
+				}
+				s.shows[tag.Digest] = info
 			}
 		}
 	}
-	s.onlyLoaded(names)
 }
 
 func lmstudio(ctx context.Context, s *Server) {
+	if lmstudioV1(ctx, s) {
+		return
+	}
 	var list struct {
 		Data []struct {
+			details
 			ID, Type, State string
-			Max             int `json:"max_context_length"`
 			Now             int `json:"loaded_context_length"`
 		} `json:"data"`
 	}
-	if !s.ask(ctx, "/api/v0/models", &list) || list.Data == nil {
+	if !s.askDetails(ctx, "/api/v0/models", &list) || list.Data == nil {
 		return
 	}
 	s.Engine = "lmstudio"
-	for _, m := range list.Data {
+	for j := range list.Data {
+		m := &list.Data[j]
 		for i := range s.Models {
 			if s.Models[i].ID == m.ID {
 				x := &s.Models[i]
-				x.Loaded, x.Context, x.Vision, x.Kind = m.State == "loaded", first(m.Now, m.Max), m.Type == "vlm", first(kinds[m.Type], x.Kind)
+				x.Loaded, x.Context, x.Kind = m.State == "loaded", positive(m.Now, m.MaxContext, x.Context), first(kinds[m.Type], x.Kind)
+				m.details.apply(x)
+				if m.Type == "vlm" && !x.VisionKnown {
+					x.setVision(true)
+				}
 			}
 		}
 	}
+}
+
+// LM Studio lists the on-disk key and any running instances separately.
+// An instance can be addressed by a custom ID and have its own context.
+func lmstudioV1(ctx context.Context, s *Server) bool {
+	var list struct {
+		Models []struct {
+			details
+			Key, Type string
+			Loaded    []struct {
+				ID     string
+				Config struct {
+					Context int `json:"context_length"`
+				}
+			} `json:"loaded_instances"`
+		} `json:"models"`
+	}
+	if !s.askDetails(ctx, "/api/v1/models", &list) {
+		return false
+	}
+	found := false
+	for j := range list.Models {
+		m := &list.Models[j]
+		if m.Key == "" || (m.Type != "llm" && m.Type != "embedding" && m.Type != "vlm") {
+			continue
+		}
+		for i := range s.Models {
+			x := &s.Models[i]
+			instance := -1
+			for k, run := range m.Loaded {
+				if run.ID == x.ID {
+					instance = k
+					break
+				}
+			}
+			if instance < 0 {
+				if m.Key != x.ID {
+					continue
+				}
+				if len(m.Loaded) > 0 {
+					instance = 0
+				}
+			}
+			found, s.Engine = true, "lmstudio"
+			x.Kind = kinds[m.Type]
+			if m.Loaded != nil {
+				x.Loaded = instance >= 0
+			}
+			if instance >= 0 {
+				x.Context = positive(m.Loaded[instance].Config.Context, x.Context)
+			}
+			m.details.apply(x)
+			if m.Type == "vlm" && !x.VisionKnown {
+				x.setVision(true)
+			}
+		}
+	}
+	return found
 }
 
 // holds says how many requests the server takes at once.

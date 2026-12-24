@@ -35,9 +35,14 @@ const (
 type Model struct {
 	ID      string `json:"id"`
 	Context int    `json:"context,omitempty"`
+	Output  int    `json:"output,omitempty"`
 	// Loaded is false for a model that is only on disk (Ollama, LM Studio) and would have to load first.
 	Loaded bool `json:"loaded"`
 	Vision bool `json:"vision,omitempty"`
+	// A true Vision from an older agent is also known. Otherwise missing capabilities are unknown, not false.
+	VisionKnown bool       `json:"visionKnown,omitempty"`
+	ToolSupport *bool      `json:"toolSupport,omitempty"`
+	Reasoning   *Reasoning `json:"reasoning,omitempty"`
 	// Kind is what it is for: "chat", "embedding", "rerank", "image", "speech", "transcription" or "other".
 	Kind string `json:"kind"`
 	// Only is the one API this model answers in, when that isn't what its server's others do.
@@ -97,6 +102,8 @@ type Server struct {
 	mute bool
 	// status it answered with when asked for its models. Zero: it didn't, or not in HTTP.
 	status int
+	// Immutable /api/show results by model digest, reused while the model stays on disk.
+	shows map[string]ollamaInfo
 }
 
 // URL is where a server answers an address of the API, such as /v1/models.
@@ -170,37 +177,25 @@ func (r reply) json(v any) bool { return r.status == 200 && json.Unmarshal(r.bod
 // listed is a list of models, with every field that some engine adds to say more.
 type listed struct {
 	Data []struct {
-		ID               string   `json:"id"`
-		OwnedBy          string   `json:"owned_by"`
-		MaxModelLen      int      `json:"max_model_len"`
-		ContextLength    int      `json:"context_length"`
-		ContextWindow    int      `json:"context_window"`
-		MaxContextWindow int      `json:"max_context_window"`
-		MaxInput         int      `json:"max_input_tokens"`
-		MaxContext       int      `json:"max_context_length"`
-		InputTypes       []string `json:"input_types"`
-		Architecture     struct {
-			Input []string `json:"input_modalities"`
-		} `json:"architecture"`
-		Meta struct {
-			Ctx      int `json:"n_ctx"`
-			CtxTrain int `json:"n_ctx_train"`
-		} `json:"meta"`
-		Status struct {
+		ID      string `json:"id"`
+		OwnedBy string `json:"owned_by"`
+		details
+		Meta      *details `json:"meta"`
+		Metadata  *details `json:"metadata"`
+		ModelInfo *details `json:"model_info"`
+		Status    struct {
 			Value string `json:"value"`
 		} `json:"status"`
-		Loaded       *bool    `json:"loaded"`
-		Type         string   `json:"model_type"`
-		Sort         string   `json:"type"`
-		Task         string   `json:"task"`
-		Labels       []string `json:"labels"`
-		Capabilities can      `json:"capabilities"`
-		Lifecycle    string   `json:"lifecycle_status"`
-		Pricing      *said    `json:"pricing"`
-		Created      day      `json:"created"`
-		CreatedAt    day      `json:"created_at"`
-		Expires      day      `json:"expiration_date"`
-		Deprecation  struct {
+		Loaded      *bool  `json:"loaded"`
+		Type        string `json:"model_type"`
+		Sort        string `json:"type"`
+		Task        string `json:"task"`
+		Lifecycle   string `json:"lifecycle_status"`
+		Pricing     *said  `json:"pricing"`
+		Created     day    `json:"created"`
+		CreatedAt   day    `json:"created_at"`
+		Expires     day    `json:"expiration_date"`
+		Deprecation struct {
 			Inference day `json:"inference"`
 		} `json:"deprecation"`
 	} `json:"data"`
@@ -224,32 +219,6 @@ func (d *day) UnmarshalJSON(data []byte) error {
 	return nil // an odd one says nothing
 }
 
-// can is what a model can do: a list of words, or an object of yes and no.
-type can map[string]bool
-
-func (c *can) UnmarshalJSON(data []byte) error {
-	var words []string
-	if json.Unmarshal(data, &words) == nil {
-		*c = can{}
-		for _, w := range words {
-			(*c)[strings.ToLower(w)] = true
-		}
-		return nil
-	}
-	var said map[string]any
-	if json.Unmarshal(data, &said) == nil {
-		*c = can{}
-		for w, v := range said {
-			if more, ok := v.(map[string]any); ok && more["supported"] != nil { // as Anthropic says it
-				v = more["supported"]
-			}
-			yes, isBool := v.(bool)
-			(*c)[strings.ToLower(w)] = yes || !isBool && v != nil
-		}
-	}
-	return nil // an odd one says nothing
-}
-
 // azure tells the list that Azure's OpenAI address gives, which is the same whatever stands in front of it.
 func (l listed) azure() bool {
 	if len(l.Data) == 0 {
@@ -259,40 +228,53 @@ func (l listed) azure() bool {
 	return says && l.Data[0].Lifecycle != ""
 }
 
-// list reads a list of models. Engines give some fields different types, and one that isn't as expected is left out
-// rather than the server with it.
-func (r reply) list(v *listed) bool {
+// Engines give some fields different types. Leave out one that isn't as
+// expected rather than the whole model or server with it.
+func (r reply) listed(v any) bool {
 	err := json.Unmarshal(r.body, v)
 	var odd *json.UnmarshalTypeError
-	return r.status == 200 && (err == nil || errors.As(err, &odd)) && v.Data != nil
+	return r.status == 200 && (err == nil || errors.As(err, &odd))
+}
+
+func (r reply) list(v *listed) bool {
+	return r.listed(v) && v.Data != nil
 }
 
 func (s *Server) models(list listed) (owner string) {
 	twice := map[string]bool{}
-	for _, m := range list.Data {
+	for i := range list.Data {
+		m := &list.Data[i]
 		if m.ID == "" || twice[m.ID] {
 			continue
 		}
 		twice[m.ID] = true
 		owner = first(m.OwnedBy, owner)
-		x := Model{ID: m.ID, Loaded: true, Context: first(m.MaxModelLen, m.ContextLength, m.ContextWindow, m.MaxContextWindow, m.MaxInput, m.MaxContext, m.Meta.Ctx, m.Meta.CtxTrain)}
+		x := Model{ID: m.ID, Loaded: true}
+		m.details.apply(&x)
+		for _, d := range []*details{m.Meta, m.Metadata, m.ModelInfo} {
+			if d != nil {
+				d.apply(&x)
+			}
+		}
 		if m.Status.Value != "" {
 			x.Loaded = m.Status.Value == "loaded"
 		} else if m.Loaded != nil {
 			x.Loaded = *m.Loaded
 		}
-		x.Vision = slices.Contains(m.InputTypes, "image") || slices.Contains(m.Architecture.Input, "image") || slices.Contains(m.Labels, "vision") || strings.EqualFold(m.Type, "vlm") || m.Capabilities["vision"] || m.Capabilities["image_input"]
+		if !x.VisionKnown && (strings.EqualFold(m.Type, "vlm") || strings.EqualFold(m.Sort, "vlm")) {
+			x.Vision, x.VisionKnown = true, true
+		}
 		for _, word := range slices.Concat([]string{m.Type, m.Sort, m.Task}, m.Labels) {
 			x.Kind = first(x.Kind, kinds[strings.ToLower(word)])
 		}
 		for _, word := range slices.Sorted(maps.Keys(m.Capabilities)) {
-			if m.Capabilities[word] {
+			if yes, _ := flag(m.Capabilities[word]); yes {
 				x.Kind = first(x.Kind, kinds[word])
 			}
 		}
 		x.Kind = first(x.Kind, KindOf(m.ID))
 		for _, word := range []string{"chat_completion", "completion_chat"} { // Azure's word, and Mistral's
-			if chats, says := m.Capabilities[word]; says && !chats && x.Kind == "chat" {
+			if chats, says := flag(m.Capabilities[word]); says && !chats && x.Kind == "chat" {
 				x.Kind = "other"
 			}
 		}
@@ -305,6 +287,10 @@ func (s *Server) models(list listed) (owner string) {
 
 // Look asks one port what it is. ok is false when it isn't an inference server.
 func Look(ctx context.Context, l Listener, key string) (Server, bool) {
+	return look(ctx, l, key, nil)
+}
+
+func look(ctx context.Context, l Listener, key string, shows map[string]ollamaInfo) (Server, bool) {
 	s := Server{Port: l.Port, Base: "http://" + net.JoinHostPort(l.Host, strconv.Itoa(l.Port)), Key: key, State: Ready, Models: []Model{}, APIs: []string{"chat"}, args: l.Args}
 	byProcess := engineOf(l.Exe, l.Args)
 	s.own, s.pid = byProcess != "", l.PID
@@ -360,6 +346,9 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 		from, s.Load = metricsOf(metrics)
 	}
 	s.Engine = first(s.Engine, from, owner, engineOf(r.header.Get("Server"), nil))
+	if s.Engine == "" || s.Engine == "ollama" {
+		s.shows = shows
+	}
 	if e := known(s.Engine); e != nil {
 		s.APIs = append(s.APIs, e.apis...)
 		if s.Load == nil && e.load != nil {

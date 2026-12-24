@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/hfeixas/inferyard/internal/translate"
 )
 
 // Auto is the name to ask for when the gateway should pick the model. "auto:code" and the like say what for.
@@ -31,6 +33,7 @@ type need struct {
 	why    string
 	images bool
 	tools  bool
+	effort translate.Effort
 	tokens int // about how many it takes, its answer included
 	prompt int // those of the prompt alone
 	answer int // the most its answer may have, when it says
@@ -63,7 +66,7 @@ func needOf(top map[string]json.RawMessage, size int) need {
 	if len(messages) == 0 {
 		messages = top["input"]
 	}
-	n := need{images: hasImage.Match(messages)}
+	n := need{images: hasImage.Match(messages), effort: translate.ReadEffort(top)}
 	text := size
 	if n.images { // a picture costs its size on screen, not its bytes
 		for rest := messages; ; n.tokens += 1600 {
@@ -105,12 +108,12 @@ func needOf(top map[string]json.RawMessage, size int) need {
 		n.kind, n.why = "vision", "it has an image"
 	case coding != "":
 		n.kind, n.why = "code", "it brings a coding tool, "+coding
+	case translate.EffortRank(n.effort.Tier()) >= translate.EffortRank("high"):
+		n.kind, n.why = "reasoning", "it asks for a lot of thinking"
 	case limit > 0 && limit <= 300 && prompt < 6000 && !n.tools:
 		n.kind, n.why = "quick", fmt.Sprintf("it wants at most %d tokens", limit)
 	case !n.tools && prompt < 4000 && smallJob.MatchString(system):
 		n.kind, n.why = "quick", "it is a small job, by its instructions"
-	case thinksHard(top):
-		n.kind, n.why = "reasoning", "it asks for a lot of thinking"
 	case codeText.MatchString(last):
 		n.kind, n.why = "code", "it talks about code"
 	case hardText.MatchString(last):
@@ -144,20 +147,6 @@ func longest(data []byte) int {
 
 // hasNext says that this part of the message is over.
 func hasNext(between []byte) bool { return bytes.Contains(between, []byte("},{")) }
-
-// thinksHard reads the client's own setting for how much to think, in each API's words.
-func thinksHard(top map[string]json.RawMessage) bool {
-	var effort string
-	json.Unmarshal(top["reasoning_effort"], &effort)
-	var r struct{ Effort string }
-	json.Unmarshal(top["reasoning"], &r)
-	var t struct {
-		Type   string
-		Budget int `json:"budget_tokens"`
-	}
-	json.Unmarshal(top["thinking"], &t)
-	return slices.Contains([]string{"high", "xhigh", "max"}, first(effort, r.Effort)) || (t.Type == "enabled" && t.Budget >= 8000)
-}
 
 // words are the start of a request's instructions, and the last thing a person said in it.
 func words(top map[string]json.RawMessage, messages json.RawMessage) (system, last string) {
@@ -246,15 +235,23 @@ func sizeOf(id string) float64 {
 	return 30
 }
 
-func sees(b backend) bool { return b.model.Vision || forWork["vision"].MatchString(b.model.ID) }
+func sees(b backend) bool {
+	return b.model.Vision || !b.model.VisionKnown && forWork["vision"].MatchString(b.model.ID)
+}
 
 // cant says why a model can't take a request at all; "" when it can, as far as anyone knows.
 func (n need) cant(b backend) string {
 	switch {
+	case b.model.Context > 0 && (n.tokens > b.model.Context || n.answer > b.model.Context-n.prompt):
+		return "has room for " + short(b.model.Context) + " tokens"
+	case b.model.Output > 0 && n.answer > b.model.Output:
+		return "can write at most " + short(b.model.Output) + " tokens"
+	case n.tools && b.model.ToolSupport != nil && !*b.model.ToolSupport:
+		return "can't call tools"
+	case !b.accepts(n.effort):
+		return "can't use the requested reasoning effort"
 	case n.images && !sees(b):
 		return "can't read images"
-	case b.model.Context > 0 && n.tokens > b.model.Context:
-		return "has room for " + short(b.model.Context) + " tokens"
 	}
 	return ""
 }
@@ -269,23 +266,21 @@ func short(n int) string {
 	return strconv.Itoa(n)
 }
 
+// rank is where a backend sits in the user's choices; smaller is tried sooner, -1 is automatic.
+func (b backend) rank(chosen []string) int {
+	for i, target := range chosen {
+		target = strings.TrimSpace(target)
+		if target != "" && (strings.EqualFold(b.model.ID, target) || strings.EqualFold(b.name+"/"+b.model.ID, target) || strings.EqualFold(b.name, target)) {
+			return i
+		}
+	}
+	return -1
+}
+
 // pick orders the models for a request, the best first. chosen is what the user said this kind of work should go to,
 // in order; each may be a model, a machine, or a machine's model, and may be at a cloud. Auto never sends anything to a
 // cloud by itself.
 func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
-	// rank is where a backend sits in the user's choices; smaller is tried sooner, -1 is automatic.
-	rank := func(b backend) int {
-		for i, target := range chosen {
-			target = strings.TrimSpace(target)
-			if target == "" {
-				continue
-			}
-			if strings.EqualFold(b.model.ID, target) || strings.EqualFold(b.name+"/"+b.model.ID, target) || strings.EqualFold(b.name, target) {
-				return i
-			}
-		}
-		return -1
-	}
 	type ranked struct {
 		b     backend
 		rank  int
@@ -297,13 +292,21 @@ func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
 	var out []ranked
 	best := 0.0
 	for _, b := range all {
-		r := ranked{b: b, rank: rank(b), size: sizeOf(b.model.ID), write: f.speeds(b.place, b.model.ID).Write, tools: !n.tools || f.tools(b.place, b.model.ID)}
-		mine := r.rank >= 0
-		if b.model.Kind != "chat" || (b.server.Cloud && !mine) {
+		rank := b.rank(chosen)
+		if b.model.Kind != "chat" || (b.server.Cloud && rank < 0) {
 			continue
 		}
-		if why := n.cant(b); why != "" && !(mine && n.images && !sees(b)) { // the user may know better what it can see
+		check := n
+		if rank >= 0 && !b.model.VisionKnown {
+			check.images = false // a chosen server may see images even if it doesn't say
+		}
+		if check.cant(b) != "" {
 			continue
+		}
+		b.auto = true
+		r := ranked{b: b, rank: rank, size: sizeOf(b.model.ID), tools: !n.tools || b.model.ToolSupport != nil}
+		if n.kind == "quick" {
+			r.write = f.speeds(b.place, b.model.ID).Write
 		}
 		if w := forWork[n.kind]; w != nil {
 			r.fits = w.MatchString(b.model.ID)
@@ -322,6 +325,8 @@ func (f *fleet) pick(all []backend, n need, chosen ...string) []backend {
 				return true
 			}
 			return a.rank < b.rank
+		case n.effort.Level != "" && (a.b.model.Reasoning == nil) != (b.b.model.Reasoning == nil):
+			return a.b.model.Reasoning != nil
 		case a.b.model.Loaded != b.b.model.Loaded:
 			return a.b.model.Loaded
 		}
@@ -373,6 +378,12 @@ func (n need) noneFor(all []backend) string {
 		return "The request has an image, and no model running now can read one."
 	case most > 0 && n.tokens > most:
 		return fmt.Sprintf("The request needs about %s tokens, and the most any model running now can take is %s.", short(n.tokens), short(most))
+	case n.effort.Tier() == "none":
+		return "No available model can answer this request with thinking off."
+	case n.effort.Tier() != "":
+		return "No available model can answer this request with the requested reasoning effort."
+	case n.tools:
+		return "No available model can answer this request with tools."
 	}
 	return "No model running now can take this request."
 }

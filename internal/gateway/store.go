@@ -100,7 +100,8 @@ type state struct {
 	// Limits are those of everything together, of each key without its own, and of machines and models, by scope.
 	Limits map[string]Rule `json:"limits,omitempty"`
 	// Prices are what models cost at clouds, by their names in small letters.
-	Prices map[string]Priced `json:"prices,omitempty"`
+	Prices       map[string]Priced `json:"prices,omitempty"`
+	Capabilities overrides         `json:"capabilities,omitempty"`
 	// Tell is who hears when a name can't be answered.
 	Tell Tell `json:"tell,omitzero"`
 	// Sessions are the browsers signed in to the page.
@@ -255,6 +256,7 @@ func (st *Store) DropMachine(id string) error {
 	}
 	st.s.Join = ""
 	delete(st.s.Limits, machineScope(id))
+	st.forgetCapabilities(id)
 	return st.save()
 }
 
@@ -264,6 +266,7 @@ func (st *Store) dropAccount(id string) error {
 	defer st.mu.Unlock()
 	delete(st.s.Limits, machineScope(id))
 	delete(st.s.Shared, place(id, accountPort))
+	st.forgetCapabilities(id)
 	return st.save()
 }
 

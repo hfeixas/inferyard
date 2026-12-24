@@ -71,18 +71,22 @@ function drawStatus() {
 }
 
 let last = '', seen = '', asked = 0, shown = 0
-page.load = async () => {
+page.load = async ({ refreshClouds = false } = {}) => {
+  if (refreshClouds) seen = null
   const turn = ++asked
   const [f, board] = await Promise.all([api('GET', '/fleet'), api('GET', '/limits')])
   const clouds = f.machines.flatMap((m) => m.servers.filter((s) => s.cloud && offered(m, s)).map((s) => [s.place, s.count, s.checked].join(' '))).join()
-  if (clouds !== seen) { state.clouds = clouds ? await api('GET', '/clouds') : []; seen = clouds } // too many to send with the fleet each time
+  const catalogue = !refreshClouds && clouds === seen ? null : clouds ? await api('GET', '/clouds') : [] // too many to send with the fleet each time
   if (f.machines.some((m) => m.account) && !state.accounts && route() === 'machines') state.accounts = (await api('GET', '/accounts')).accounts
   if (turn < shown) return // a later answer came first
   shown = turn
+  if (catalogue) { state.clouds = catalogue; seen = clouds }
+  state.models = f.models || []
   // Drawn again only when something a person can see has changed.
-  const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, state.accounts, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
+  const selected = dialog.open && route() === 'tools' && state.models.find((m) => m.id === state.name)
+  const now = JSON.stringify([f.aliases, f.auto, f.autoUse, f.autoNow, board, selected, state.accounts, f.machines.map((m) => ({ ...m, seen: m.online ? '' : m.seen }))])
   Object.assign(state, { machines: f.machines, aliases: f.aliases || [], auto: f.auto || [], autoUse: f.autoUse, autoNow: f.autoNow, board: { ...board, each: board.each || {} } })
-  if (now !== last) { last = now; if (route() !== 'usage') page.render() }
+  if (now !== last || catalogue) { last = now; if (route() !== 'usage') page.render() }
 }
 
 // Signing in and out -----------------------------------------------------------------------------------------------------

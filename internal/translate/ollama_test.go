@@ -26,7 +26,7 @@ func TestOllamaChatRequest(t *testing.T) {
 		`{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}`, `"reasoning_content":"hm"`,
 		`"arguments":"{\"city\":\"Toronto\",\"n\":12345678901234567}"`, `"id":"call_1_0"`,
 		`{"content":"5 km/h","role":"tool","tool_call_id":"call_1_1"},{"content":"11 degrees celsius","role":"tool","tool_call_id":"call_1_0"}`,
-		`"temperature":0`, `"max_tokens":50`, `"stop":["END"]`, `"seed":7`, `"type":"json_schema"`, `"enable_thinking":false`, `"stream":true`, `"include_usage":true`,
+		`"temperature":0`, `"max_tokens":50`, `"stop":["END"]`, `"seed":7`, `"type":"json_schema"`, `"reasoning_effort":"none"`, `"stream":true`, `"include_usage":true`,
 	} {
 		if !contains(a.Body, want) {
 			t.Errorf("missing %s in %s", want, a.Body)

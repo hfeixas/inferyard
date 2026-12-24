@@ -172,11 +172,19 @@ type ollamaModel struct {
 
 func (l listing) ollama() ollamaModel {
 	sum := sha256.Sum256([]byte(l.ID))
-	can := []string{"completion", "tools"}
+	can := []string{"completion"}
 	if l.Kind == "embedding" {
 		can = []string{"embedding"}
-	} else if l.Vision {
-		can = append(can, "vision")
+	} else {
+		if l.ToolSupport == nil || *l.ToolSupport {
+			can = append(can, "tools")
+		}
+		if l.Vision != nil && *l.Vision {
+			can = append(can, "vision")
+		}
+		if l.Reasoning != nil && l.Reasoning.Supported {
+			can = append(can, "thinking")
+		}
 	}
 	details := map[string]any{"parent_model": "", "format": "", "family": l.Owner, "families": []string{l.Owner}, "parameter_size": "", "quantization_level": "", "context_length": l.Context}
 	return ollamaModel{Name: l.ID, Model: l.ID, Modified: time.Unix(1700000000, 0).UTC(), Digest: hex.EncodeToString(sum[:]), Details: details, Can: can, Context: l.Context}
@@ -225,7 +233,14 @@ func (g *Gateway) showOllama(w http.ResponseWriter, r *http.Request) {
 	if l.Context > 0 {
 		info["inferyard.context_length"] = l.Context
 	}
-	reply(w, map[string]any{"modelfile": "", "parameters": "", "template": "", "license": "", "details": m.Details, "model_info": info, "capabilities": m.Can, "modified_at": m.Modified})
+	if l.Output > 0 {
+		info["inferyard.max_output_tokens"] = l.Output
+	}
+	out := map[string]any{"modelfile": "", "parameters": "", "template": "", "license": "", "details": m.Details, "model_info": info, "capabilities": m.Can, "modified_at": m.Modified}
+	if l.Reasoning != nil {
+		out["thinking"] = l.ollamaThinking()
+	}
+	reply(w, out)
 }
 
 // byAddress lets a tool that can't send a key have it in its address: /key/KEY/api/chat. Only what a tool needs is there.

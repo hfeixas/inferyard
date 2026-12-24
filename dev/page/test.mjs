@@ -535,6 +535,52 @@ await Promise.all([...['light', 'dark'].map(async (scheme) => {
     await page.context().close()
   }
 })().catch((e) => say(false, 'failures and worst cases', e.message.split('\n')[0]))])
+// Check both scopes through discovery, then restore the detected values.
+{
+  const page = await open(390, 'dark')
+  await page.goto(base + '/#/')
+  const id = 'Qwen4-35B-A3B-4bit'
+  const field = (name) => page.locator(`#dialog [name="${name}"]`)
+  const edit = async () => {
+    await page.locator(`.facts [aria-label="Capabilities for ${id}"]`).click()
+    await field('scope').waitFor()
+  }
+  const save = async () => {
+    await page.locator('#dialog [type=submit]').click()
+    await page.waitForSelector('#dialog', { state: 'hidden' })
+  }
+  const published = async () => (await page.request.get(`${base}/v1/models/${id}`, { headers: { Authorization: 'Bearer ' + admin } })).json()
+  const before = await published()
+  await edit()
+  await field('context').fill('65536')
+  await field('output').fill('70000')
+  await page.locator('#dialog [type=submit]').click()
+  say(await field('output').evaluate((el) => el === document.activeElement) && /exceed/.test(await page.locator('#dialog .err').innerText()), 'oversized output stays in the editor for correction')
+  await field('output').fill('24000')
+  await field('scope').selectOption('server')
+  await field('context').fill('32768')
+  await field('reasoning').selectOption('true')
+  await page.locator('[name=efforts][value=high]').check()
+  await field('required').check()
+  await field('default').selectOption('high')
+  await check(page, 'editing reasoning on a phone')
+  say(await page.locator('#dialog').evaluate((d) => d.scrollWidth <= d.clientWidth + 1), 'capabilities fit a phone')
+  await field('scope').selectOption('model')
+  say(await field('output').inputValue() === '24000', 'switching scopes keeps unsaved limits')
+  await save()
+  const after = await published()
+  say(after.context_length === 32768 && after.max_output_tokens === 24000 && after.reasoning_required && after.default_reasoning_level === 'high', 'a deployment overrides only what it sets')
+  await edit()
+  for (const v of ['server', 'model']) {
+    await field('scope').selectOption(v)
+    await page.getByRole('button', { name: 'Reset this scope' }).click()
+  }
+  await save()
+  const reset = await published()
+  say(reset.context_length === before.context_length && reset.max_output_tokens === before.max_output_tokens && reset.default_reasoning_level === before.default_reasoning_level, 'reset returns to detected capabilities')
+  say(!page.errors.length, 'no errors editing model capabilities', page.errors.join('\n    '))
+  await page.context().close()
+}
 await browser.close()
 console.log(bad ? `${bad} failed` : 'all good')
 process.exit(bad ? 1 : 0)

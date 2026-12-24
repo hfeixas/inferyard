@@ -187,9 +187,7 @@ func FromResponses(body []byte, model string) ([]byte, Tools, error) {
 			out[to] = v
 		}
 	}
-	if effort := str(asObj(in["reasoning"])["effort"]); effort != "" {
-		out["reasoning_effort"] = effort
-	}
+	translateEffort(in, out, "chat")
 	switch format := asObj(asObj(in["text"])["format"]); format["type"] {
 	case "json_object":
 		out["response_format"] = obj{"type": "json_object"}

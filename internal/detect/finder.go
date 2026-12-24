@@ -120,7 +120,11 @@ func (f *Finder) servers() []Server {
 
 // ask finds out what is on a port, and decides when to ask again.
 func (f *Finder) ask(ctx context.Context, p *place, l Listener, key string) {
-	s, ok := Look(ctx, l, key)
+	var shows map[string]ollamaInfo
+	if p.server != nil {
+		shows = p.server.shows
+	}
+	s, ok := look(ctx, l, key, shows)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()

@@ -96,12 +96,10 @@ func ToResponses(body []byte, model string, memory Memory) (a Asking, err error)
 		}
 	}
 	// Temperature and the like are left out: these models refuse a request that sets them, and many tools always do.
-	if effort := str(in["reasoning_effort"]); effort != "" {
-		if effort == "max" { // Claude's word for it
-			effort = "xhigh"
-		}
-		out["reasoning"] = obj{"effort": effort}
+	if summary := asObj(in["reasoning"])["summary"]; summary != nil {
+		out["reasoning"] = obj{"summary": summary}
 	}
+	translateEffort(in, out, "responses")
 	text := obj{}
 	if v := str(in["verbosity"]); v != "" {
 		text["verbosity"] = v

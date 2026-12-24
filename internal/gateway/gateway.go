@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/hfeixas/inferyard/internal/agent"
+	"github.com/hfeixas/inferyard/internal/detect"
 	"github.com/hfeixas/inferyard/internal/trust"
 	"github.com/hfeixas/inferyard/web"
 )
@@ -131,6 +132,13 @@ func (g *Gateway) Handler() http.Handler {
 			return
 		}
 		g.store.Describe(report)
+		// Fill gaps on the freshly decoded report, including from older
+		// agents, rather than doing the lookup again on every request.
+		for _, s := range report.Servers {
+			for i, m := range s.Models {
+				s.Models[i] = detect.Enrich(m)
+			}
+		}
 		g.fleet.report(report)
 		reply(w, map[string]bool{"ok": true})
 	}))
@@ -145,7 +153,7 @@ func (g *Gateway) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/fleet", g.reads(func(w http.ResponseWriter, r *http.Request) {
 		names, auto := g.names()
-		reply(w, map[string]any{"machines": g.fleet.view(), "aliases": names, "auto": g.autos(), "autoUse": auto, "autoNow": g.paths.of(Auto)})
+		reply(w, map[string]any{"machines": g.fleet.view(), "models": g.list(Key{}), "aliases": names, "auto": g.autos(), "autoUse": auto, "autoNow": g.paths.of(Auto)})
 	}))
 	mux.HandleFunc("GET /api/usage", g.usage)
 	mux.HandleFunc("GET /api/usage.csv", g.usageFile)
@@ -194,6 +202,8 @@ func (g *Gateway) Handler() http.Handler {
 		}
 	}))
 	mux.HandleFunc("DELETE /api/keys/{id}", g.admin(func(w http.ResponseWriter, r *http.Request) { done(w, g.store.DropKey(r.PathValue("id"))) }))
+	mux.HandleFunc("GET /api/capabilities", g.admin(g.capabilities))
+	mux.HandleFunc("PUT /api/capabilities", g.admin(g.capabilities))
 	mux.HandleFunc("GET /api/limits", g.admin(g.limits))
 	mux.HandleFunc("PUT /api/limits", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -291,6 +301,7 @@ func (g *Gateway) Handler() http.Handler {
 		static.ServeHTTP(w, r)
 	})
 	g.ollama(mux)
+	g.gemini(mux)
 	inside := byAddress(g.watched(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Server", "Inferyard") // so an agent on this machine knows it isn't a model server
@@ -423,35 +434,23 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, "chat", 401, wrong)
 		return
 	}
-	type model struct {
-		ID      string `json:"id"`
-		Object  string `json:"object"`
-		Type    string `json:"type"`
-		Display string `json:"display_name"`
-		Created int    `json:"created"`
-		At      string `json:"created_at"`
-		Owner   string `json:"owned_by"`
-		Context int    `json:"context_length,omitempty"`
-		Max     int    `json:"max_model_len,omitempty"`
-	}
 	soon, cancel := context.WithTimeout(r.Context(), 5*time.Second) // a tool that starts with an empty list may stay with it
 	g.fleet.await(soon, "")
 	cancel()
-	list := []model{}
-	for _, l := range g.list(client) {
-		list = append(list, model{l.ID, "model", "model", l.ID, 1700000000, "2023-11-14T22:13:20Z", l.Owner, l.Context, l.Context})
-	}
 	if id := r.PathValue("id"); id != "" {
-		for _, m := range list {
-			if m.ID == id {
-				reply(w, m)
-				return
-			}
+		if l := g.listed(client, id); l != nil {
+			reply(w, l.public())
+			return
 		}
 		g.refuse(w, "chat", 404, g.notHere(id, client.Limits))
 		return
 	}
-	out := map[string]any{"object": "list", "data": list, "has_more": false}
+	list := g.list(client)
+	data := make([]map[string]any, len(list))
+	for i, l := range list {
+		data[i] = l.public()
+	}
+	out := map[string]any{"object": "list", "data": data, "has_more": false}
 	if len(list) > 0 {
 		out["first_id"], out["last_id"] = list[0].ID, list[len(list)-1].ID
 	}
@@ -484,50 +483,22 @@ func (g *Gateway) autos() []AutoView {
 	return out
 }
 
-// listing is a name or a model that can be asked for now.
-type listing struct {
-	ID, Owner, Kind string
-	Context         int // the least of the models behind a name, so a conversation still fits when one steps in for another
-	Vision, Loaded  bool
-}
-
-func (g *Gateway) list(client Key) []listing {
-	list, seen := []listing{}, map[string]bool{}
-	add := func(l listing) {
-		if !seen[l.ID] && client.may(l.ID, nil) {
-			seen[l.ID] = true
-			list = append(list, l)
-		}
-	}
-	if now := g.autos(); len(now) > 0 && now[0].Model != "" {
-		add(listing{ID: Auto, Owner: "inferyard", Kind: "chat", Context: now[0].Context, Loaded: true})
-	}
-	for _, a := range g.store.Aliases() {
-		if strings.HasSuffix(a.Name, "*") {
-			continue
-		}
-		order, _ := g.fleet.route(a.Name, 0, 0, func() need { return need{kind: "chat"} })
-		if len(order) == 0 {
-			continue
-		}
-		l := listing{ID: a.Name, Owner: "inferyard", Kind: order[0].model.Kind, Vision: order[0].model.Vision, Loaded: order[0].model.Loaded}
-		for _, b := range order {
-			if c := b.model.Context; c > 0 && (l.Context == 0 || c < l.Context) {
-				l.Context = c
-			}
-		}
-		add(l)
-	}
-	for _, b := range g.fleet.backends() {
-		add(listing{b.model.ID, b.server.Engine, b.model.Kind, b.model.Context, b.model.Vision, b.model.Loaded})
-	}
-	return list
-}
-
 func (g *Gateway) listed(client Key, name string) *listing {
 	for _, l := range g.list(client) {
 		if strings.EqualFold(l.ID, name) {
 			return &l
+		}
+	}
+	if strings.Contains(name, "/") {
+		all := g.fleet.backends()
+		if client.may(name, all) {
+			l := listing{ID: name, Owner: "inferyard"}
+			for _, b := range serving(all, name) {
+				l.include(b, false)
+			}
+			if l.Kind != "" {
+				return &l
+			}
 		}
 	}
 	return nil
@@ -629,7 +600,7 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		if !is("name", name) || !is("tool", x.Client) || !is("model", x.Model) || q.Get("trial") != "" && (x.Trial == "" || name != q.Get("trial")) {
 			return
 		}
-		if !searchMatch(needle, name, x.Asked, x.Model, x.Client, x.Machine, x.Run, x.Task, x.Job, x.Error) {
+		if !searchMatch(needle, name, x.Asked, x.Model, x.Client, x.Machine, x.Run, x.Task, x.Job, x.Error, x.EffortRequested, x.EffortSent, x.EffortNote) {
 			return
 		}
 		if x.failed() {

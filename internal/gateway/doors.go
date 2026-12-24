@@ -106,13 +106,23 @@ func tooMany(w http.ResponseWriter, wait time.Duration) string {
 // watched puts the doors in front of everything a key opens.
 func (g *Gateway) watched(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := first(keyOf(r), g.sessionOf(r))
-		if p := r.URL.Path; p == "/api/session" || !(apiAt(p) != "" || p == "/metrics" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/agent/")) {
+		key := keyOf(r)
+		p := r.URL.Path
+		gemini := strings.HasPrefix(p, "/v1beta/models/") || (r.Method == http.MethodPost && strings.HasPrefix(p, "/v1/models/"))
+		if gemini && key == "" {
+			key = first(r.Header.Get("X-Goog-Api-Key"), r.URL.Query().Get("key"))
+		}
+		key = first(key, g.sessionOf(r))
+		if p == "/api/session" || !(gemini || apiAt(p) != "" || p == "/metrics" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/agent/")) {
 			key = "" // the page itself opens for anyone, and signing in knocks for itself
 		}
 		if wait := g.doors.knock(address(r), key, func() bool { return g.store.knows(key) }); wait > 0 {
 			said := tooMany(w, wait)
-			if api := apiAt(r.URL.Path); api != "" || strings.HasPrefix(r.URL.Path, "/v1/") {
+			if gemini {
+				geminiSays(w, 429, said)
+				return
+			}
+			if api := apiAt(p); api != "" || strings.HasPrefix(p, "/v1/") {
 				g.refuse(w, api, 429, said)
 				return
 			}

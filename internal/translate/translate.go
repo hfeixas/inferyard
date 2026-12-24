@@ -178,9 +178,7 @@ func Request(body []byte, model string) ([]byte, error) {
 	if stops, ok := in["stop_sequences"].([]any); ok && len(stops) > 0 {
 		out["stop"] = stops[:min(4, len(stops))]
 	}
-	if effort := str(asObj(in["output_config"])["effort"]); effort != "" {
-		out["reasoning_effort"] = effort
-	}
+	translateEffort(in, out, "chat")
 	if len(tools) > 0 {
 		out["tools"] = tools
 		choice := asObj(in["tool_choice"])

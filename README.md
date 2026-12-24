@@ -292,11 +292,12 @@ prices, not your cloud's bill.
 | `POST /v1/chat/completions`, `/v1/completions` | OpenAI's chat, and plain completion |
 | `POST /v1/messages`, `/v1/messages/count_tokens` | Claude's. Tokens are counted by the server itself when it can, or else judged by what the model made of earlier requests |
 | `POST /v1/responses` | OpenAI's Responses, which Codex uses |
+| `POST /v1beta/models/MODEL:generateContent`, `:streamGenerateContent` | Gemini text generation and streaming, including images and function calls. `/v1` works too. Send the client key in `x-goog-api-key` |
 | `POST /v1/embeddings` | Embeddings |
 | `POST /v1/rerank`, `/v2/rerank` | Reranking, as Jina's and Cohere's clients ask for it. It is put into TEI's own format where TEI answers |
 | `POST /v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | Text to speech, and speech to text. Sound is passed on as it is made |
 | `POST /v1/images/generations`, `/v1/images/edits` | Pictures |
-| `GET /v1/models` | The names and models there are |
+| `GET /v1/models`, `/v1/models/MODEL` | Names and models available to this client, with known limits, input types, tools and reasoning levels |
 | `POST /api/chat`, `/api/generate`, `/api/embed`, `GET /api/tags` and the rest | Ollama's own API, for clients that speak nothing else. Any model can answer, on any engine |
 
 Names, fallbacks, limits and the request log work the same for all of them. A name such as `whisper-1` can point at your own
@@ -324,6 +325,27 @@ If a server fails before it has begun to answer, the next one is tried. Once an 
 `auto` chooses a kind for each request (code, reasoning, vision, quick or chat) and tries the ordered list you set for that
 kind first: a machine name, a model ID, or a cloud model. Requests it can take go down that list in order; after the list,
 auto still picks a suitable local model. A cloud is only tried when you put it in the list.
+
+### Model capabilities and thinking
+
+On **Models**, choose **Capabilities** beside a model, or on a cloud and then choose its model. Set the context window,
+maximum output, vision, tools and reasoning levels for that model everywhere, or only on that server. The server setting
+wins. Leave a field blank to inherit, or **Reset this scope** and save to remove the overrides. These settings tell clients
+and the router what the server accepts; they don't change the memory allocated on the server.
+
+Inferyard uses the server's own limits first, then published values for recognized model IDs. Unknown limits are omitted,
+not set to 128K. Refresh your client's model list after a change. Clients that don't read model limits can still apply
+their own defaults. Update the agent too for richer detection on local engines.
+
+Chat's `reasoning_effort`, Responses' `reasoning.effort`, Claude's `output_config.effort` and `thinking`, Ollama's
+`think` and Gemini's `thinkingConfig` all guide the same choice. Auto skips known mismatches, including requests for
+tools, images or more tokens than a model can handle. If you ask for a specific model instead, an unavailable effort
+is mapped to the next lower supported level, or the lowest positive level if necessary. Token budgets are translated
+to levels when the server doesn't take budgets. An explicit off is never retried with thinking enabled.
+
+Open a request on **Requests** to see what you asked for, what Inferyard sent, and why a setting changed or was
+removed. The response headers `X-Inferyard-Effort-Requested`, `X-Inferyard-Effort-Sent` and `X-Inferyard-Effort-Note`
+carry the same details when available. They describe the request to the server, not how many tokens it actually thought.
 
 A client sends the same settings whatever model is behind a name, and some models refuse one: a temperature, or `top_k`. Such a
 setting is left out for that model and the request asked again, so that switching a model breaks no client. The gateway remembers

@@ -226,14 +226,14 @@ func (h *histogram) write(w io.Writer, name, labels string) {
 
 // Usage as a file --------------------------------------------------------------------------------------------------------
 
-var columns = []string{"at", "tool", "asked for", "model", "machine", "status", "tokens read", "of them cached", "tokens written", "tokens at clouds", "cost in dollars", "first token ms", "total ms", "for", "chosen by auto because", "run", "task", "agent", "error"}
+var columns = []string{"at", "tool", "asked for", "model", "machine", "status", "tokens read", "of them cached", "tokens written", "tokens at clouds", "cost in dollars", "first token ms", "total ms", "for", "chosen by auto because", "run", "task", "agent", "error", "effort requested", "effort sent", "effort change"}
 
 func (r *Record) row() []string {
 	n, cost := strconv.Itoa, r.Cost.dollars()
 	if r.unpriced() > 0 {
 		cost = "not known"
 	}
-	return []string{r.At.UTC().Format("2006-01-02T15:04:05.000Z"), r.Client, r.Asked, r.Model, r.Machine, n(r.Status), n(r.In), n(r.Cached), n(r.Out), n(r.Cloud), cost, n(r.FirstMs), n(r.Ms), cmp.Or(r.Job, "chat"), r.Why, r.Run, r.Task, r.Agent, r.Error}
+	return []string{r.At.UTC().Format("2006-01-02T15:04:05.000Z"), r.Client, r.Asked, r.Model, r.Machine, n(r.Status), n(r.In), n(r.Cached), n(r.Out), n(r.Cloud), cost, n(r.FirstMs), n(r.Ms), cmp.Or(r.Job, "chat"), r.Why, r.Run, r.Task, r.Agent, r.Error, r.EffortRequested, r.EffortSent, r.EffortNote}
 }
 
 // usageFile is every request of a period, for a spreadsheet. A key with limits gets only its own.

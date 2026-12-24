@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +30,7 @@ var documented = []struct {
 	{engine: "tensorfold", from: "a TensorFold 1.4 server's own answers",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"ds","owned_by":"tensorfold","max_model_len":1048576,"input_types":["text","image"]}]}`, "/api/version": `{"version":"1.4.2"}`,
 			"/metrics": "tensorfold:requests_running 1\ntensorfold:num_requests_running 1\ntensorfold:requests_waiting 2\ntensorfold:lanes 1\n"},
-		version: "1.4.2", load: &Load{Slots: 1, Running: 1, Waiting: 2}, models: []Model{{ID: "ds", Context: 1048576, Vision: true, Loaded: true, Kind: "chat"}}, apis: []string{"chat", "messages"}},
+		version: "1.4.2", load: &Load{Slots: 1, Running: 1, Waiting: 2}, models: []Model{{ID: "ds", Context: 1048576, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}}, apis: []string{"chat", "messages"}},
 	{engine: "vllm", from: "vllm/v1/metrics/loggers.py, vllm/entrypoints/openai/models/serving.py",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"Qwen/Qwen3-8B","object":"model","created":1,"owned_by":"vllm","root":"Qwen/Qwen3-8B","parent":null,"max_model_len":40960,"permission":[]}]}`,
 			"/version": `{"version":"0.21.0"}`,
@@ -44,23 +45,23 @@ var documented = []struct {
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf","object":"model","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"created":1735142223,"owned_by":"llamacpp","meta":{"vocab_type":2,"n_vocab":128256,"n_ctx_train":131072}}]}`,
 			"/slots": `[{"id":0,"id_task":135,"n_ctx":65536,"speculative":false,"is_processing":true},{"id":1,"id_task":0,"n_ctx":65536,"is_processing":false}]`,
 			"/props": `{"default_generation_settings":{"n_ctx":65536},"total_slots":2,"model_path":"x.gguf","modalities":{"vision":true},"build_info":"b7000-abc","is_sleeping":false}`},
-		version: "b7000-abc", load: &Load{Slots: 2, Running: 1}, models: []Model{{ID: "../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", Context: 65536, Vision: true, Loaded: true, Kind: "chat"}}},
+		version: "b7000-abc", load: &Load{Slots: 2, Running: 1}, models: []Model{{ID: "../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", Context: 65536, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}}},
 	{engine: "llama.cpp", from: "tools/server/README.md, GET /metrics", exe: "/opt/bin/llama-server", args: []string{"-m", "/models/vllm-style/x.gguf"},
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"x"}]}`, "/metrics": "llamacpp:requests_processing 1\nllamacpp:requests_deferred 3\n", "/props": `{"total_slots":4,"build_info":"b7000"}`},
 		version: "b7000", load: &Load{Slots: 4, Running: 1, Waiting: 3}, models: []Model{{ID: "x", Loaded: true, Kind: "chat"}}},
 	{engine: "llama.cpp", from: "tools/server/README.md, router mode: GET /models",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"ggml-org/gemma-3-4b-it-GGUF:Q4_K_M","owned_by":"llamacpp","status":{"value":"loaded","args":["llama-server","-ctx","4096"]},"context_length":4096,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]}},{"id":"other","owned_by":"llamacpp","status":{"value":"unloaded"}}]}`},
-		models:  []Model{{ID: "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M", Context: 4096, Vision: true, Loaded: true, Kind: "chat"}, {ID: "other", Kind: "chat"}}},
+		models:  []Model{{ID: "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M", Context: 4096, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}, {ID: "other", Kind: "chat"}}},
 	{engine: "llama-swap", from: "internal/server/api.go, internal/server/apigroup.go",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"qwen","object":"model","created":1,"owned_by":"llama-swap","name":"Qwen","architecture":{"input_modalities":["text","image"]},"capabilities":{"vision":true},"context_length":32768,"status":{"value":"loaded"}},{"id":"llama","object":"model","created":1,"owned_by":"llama-swap","status":{"value":"unloaded"}}]}`,
 			"/api/version": `{"version":"v180","commit":"abc","build_date":"2026-12-01"}`},
-		version: "v180", models: []Model{{ID: "qwen", Context: 32768, Vision: true, Loaded: true, Kind: "chat"}, {ID: "llama", Kind: "chat"}}},
+		version: "v180", models: []Model{{ID: "qwen", Context: 32768, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}, {ID: "llama", Kind: "chat"}}},
 	{engine: "koboldcpp", from: "koboldcpp.py; it answers Ollama's addresses too, and isn't Ollama",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"koboldcpp/gemma","object":"model","created":1,"owned_by":"koboldcpp","status":{"value":"loaded"},"permission":[],"root":"koboldcpp"}]}`,
 			"/api/tags": `{"models":[{"name":"koboldcpp","model":"koboldcpp/gemma:latest"}]}`, "/api/version": `{"version":"0.7.0"}`,
 			"/api/extra/version": `{"result":"KoboldCpp","version":"1.103","protected":false,"llm":true,"vision":true}`, "/api/extra/true_max_context_length": `{"value":16384}`,
 			"/api/extra/perf": `{"last_process":0.1,"total_gens":7,"stop_reason":1,"queue":2,"idle":0,"uptime":55.1}`},
-		version: "1.103", load: &Load{Running: 1, Waiting: 1}, models: []Model{{ID: "koboldcpp/gemma", Context: 16384, Vision: true, Loaded: true, Kind: "chat"}}},
+		version: "1.103", load: &Load{Running: 1, Waiting: 1}, models: []Model{{ID: "koboldcpp/gemma", Context: 16384, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}}},
 	{engine: "ollama", from: "docs/api.md: GET /api/tags, GET /api/ps",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"mistral:latest","object":"model","created":1,"owned_by":"library"},{"id":"nomic-embed-text:latest","object":"model","created":1,"owned_by":"library"}]}`,
 			"/api/tags": `{"models":[{"name":"mistral:latest","model":"mistral:latest"},{"name":"nomic-embed-text:latest"}]}`, "/api/version": `{"version":"0.5.1"}`,
@@ -69,7 +70,7 @@ var documented = []struct {
 	{engine: "lmstudio", from: "lmstudio.ai/docs/developer/rest/endpoints: GET /api/v0/models",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"qwen2-vl-7b-instruct","object":"model","owned_by":"organization_owner"},{"id":"text-embedding-nomic-embed-text-v1.5","object":"model","owned_by":"organization_owner"}]}`,
 			"/api/v0/models": `{"object":"list","data":[{"id":"qwen2-vl-7b-instruct","object":"model","type":"vlm","state":"loaded","max_context_length":32768,"loaded_context_length":4096},{"id":"text-embedding-nomic-embed-text-v1.5","object":"model","type":"embeddings","state":"not-loaded","max_context_length":2048}]}`},
-		models: []Model{{ID: "qwen2-vl-7b-instruct", Context: 4096, Vision: true, Loaded: true, Kind: "chat"}, {ID: "text-embedding-nomic-embed-text-v1.5", Context: 2048, Kind: "embedding"}}},
+		models: []Model{{ID: "qwen2-vl-7b-instruct", Context: 4096, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}, {ID: "text-embedding-nomic-embed-text-v1.5", Context: 2048, Kind: "embedding"}}},
 	{engine: "mlx-lm", from: "mlx_lm/server.py: it lists every MLX model in Hugging Face's cache", exe: "/usr/bin/python3", args: []string{"-m", "mlx_lm", "server", "--model", "mlx-community/Qwen3-4B-4bit"},
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"mlx-community/Qwen3-4B-4bit","object":"model","created":1},{"id":"mlx-community/gemma-3-4b-it-4bit","object":"model","created":1}]}`},
 		models:  []Model{{ID: "mlx-community/Qwen3-4B-4bit", Loaded: true, Kind: "chat"}, {ID: "mlx-community/gemma-3-4b-it-4bit", Kind: "chat"}}},
@@ -80,7 +81,7 @@ var documented = []struct {
 	{engine: "omlx", from: "omlx/server.py: GET /api/status, omlx/api/openai_models.py",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"qwen","object":"model","created":1,"owned_by":"omlx","model_type":"vlm","max_model_len":32768},{"id":"bge","object":"model","created":1,"owned_by":"omlx","model_type":"embedding","max_model_len":null},{"id":"r","object":"model","created":1,"owned_by":"omlx","model_type":"reranker","max_model_len":null}]}`,
 			"/api/status": `{"status":"ok","version":"0.4.1","models_discovered":3,"models_loaded":1,"loaded_models":["qwen"],"total_requests":9,"active_requests":3,"waiting_requests":1,"total_completion_tokens":100}`},
-		version: "0.4.1", load: &Load{Running: 2, Waiting: 1}, models: []Model{{ID: "qwen", Context: 32768, Vision: true, Loaded: true, Kind: "chat"}, {ID: "bge", Kind: "embedding"}, {ID: "r", Kind: "rerank"}}},
+		version: "0.4.1", load: &Load{Running: 2, Waiting: 1}, models: []Model{{ID: "qwen", Context: 32768, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}, {ID: "bge", Kind: "embedding"}, {ID: "r", Kind: "rerank"}}},
 	{engine: "vllm-mlx", from: "vllm_mlx/server.py: GET /v1/status, GET /v1/models",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"m","object":"model","created":1,"owned_by":"vllm-mlx"},{"id":"bge-m3","object":"model","created":1,"owned_by":"vllm-mlx-embedding"}]}`,
 			"/v1/status": `{"status":"running","model":"m","uptime_s":12.5,"steps_executed":40,"num_running":2,"num_waiting":1,"requests":[]}`},
@@ -92,7 +93,7 @@ var documented = []struct {
 	{engine: "tabbyapi", from: "endpoints/core/types/model.py, endpoints/core/types/status.py",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"Qwen-exl3","object":"model","created":1,"owned_by":"tabbyAPI","parameters":{"max_seq_len":32768,"max_batch_size":4,"use_vision":true},"meta":{"n_ctx_train":131072,"n_ctx":32768},"max_model_len":32768},{"id":"Other-exl3","object":"model","created":1,"owned_by":"tabbyAPI","parameters":null,"meta":null,"max_model_len":null}]}`,
 			"/v1/status": `{"jobs":[{"request_id":"a","stage":"generating"},{"request_id":"b","stage":"prefill"},{"request_id":"c","stage":"queued"}],"recent":[{"request_id":"z","stage":"finished"}],"generated_tokens":500,"prefilled_tokens":900}`},
-		load: &Load{Slots: 4, Running: 2, Waiting: 1}, models: []Model{{ID: "Qwen-exl3", Context: 32768, Vision: true, Loaded: true, Kind: "chat"}, {ID: "Other-exl3", Kind: "chat"}}},
+		load: &Load{Slots: 4, Running: 2, Waiting: 1}, models: []Model{{ID: "Qwen-exl3", Context: 32768, Vision: true, VisionKnown: true, Loaded: true, Kind: "chat"}, {ID: "Other-exl3", Kind: "chat"}}},
 	{engine: "tensorrt-llm", from: "tensorrt_llm/serve/openai_server.py: GET /version; its /metrics must not be read",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"m","object":"model","created":1,"owned_by":"tensorrt_llm"}]}`, "/version": `{"version":"1.3.0"}`, "/metrics": "never"},
 		version: "1.3.0", models: []Model{{ID: "m", Loaded: true, Kind: "chat"}}},
@@ -121,7 +122,7 @@ var documented = []struct {
 	{engine: "lemonade", from: "docs/api/openai.md: GET /v1/models, docs/api/lemonade.md: GET /v1/health",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[{"id":"Qwen3-0.6B-GGUF","created":1234567890,"object":"model","owned_by":"lemonade","recipe":"llamacpp","size":0.356,"max_context_window":40960,"context_length":40960,"downloaded":true,"labels":["chat","reasoning","tool-calling"]},{"id":"Phishing-Email-Detection-ONNX","created":1234567890,"object":"model","owned_by":"lemonade","recipe":"onnxruntime","labels":["classification"]}]}`,
 			"/v1/health": `{"status":"ok","version":"2026.52.0","model_loaded":"Qwen3-0.6B-GGUF","all_models_loaded":[{"model_name":"Qwen3-0.6B-GGUF","last_use":501728587,"type":"llm","is_busy":true,"max_context_window":40960,"parallel":{"requests":2,"context_tokens":40960}}]}`},
-		version: "2026.52.0", load: &Load{Slots: 2, Running: 1}, models: []Model{{ID: "Qwen3-0.6B-GGUF", Context: 40960, Loaded: true, Kind: "chat"}, {ID: "Phishing-Email-Detection-ONNX", Kind: "other"}}},
+		version: "2026.52.0", load: &Load{Slots: 2, Running: 1}, models: []Model{{ID: "Qwen3-0.6B-GGUF", Context: 40960, Loaded: true, Kind: "chat", ToolSupport: new(true), Reasoning: &Reasoning{Supported: true}}, {ID: "Phishing-Email-Detection-ONNX", Kind: "other"}}},
 	{engine: "exo", from: "src/exo/api/main.py: get_models, ollama_ps; it lists its whole catalogue",
 		answers: map[string]string{"/v1/models": `{"object":"list","data":[` + strings.Repeat(`{"id":"mlx-community/far","object":"model","owned_by":"exo"},`, 40) + `{"id":"mlx-community/here","object":"model","owned_by":"exo","context_length":131072},{"id":"mlx-community/placed","object":"model","owned_by":"exo","context_length":8192}]}`,
 			"/v1/models?status=downloaded": `{"object":"list","data":[{"id":"mlx-community/here"},{"id":"mlx-community/placed"}]}`, "/ollama/api/ps": `{"models":[{"name":"mlx-community/placed","model":"mlx-community/placed","size":0}]}`},
@@ -159,7 +160,7 @@ var documented = []struct {
 		models: []Model{{ID: "gpt-5.5", Loaded: true, Kind: "chat", Made: 1700006400, Ends: 1763078400}, {ID: "ada-002", Loaded: true, Kind: "embedding", Made: 1671408000}, {ID: "gpt-5-codex", Loaded: true, Kind: "other"}, {ID: "gpt-image-2", Loaded: true, Kind: "image"}}},
 	{engine: Unknown, from: "one with a field that isn't what others have there",
 		answers: map[string]string{"/v1/models": `{"data":[{"id":"m","context_length":"8192","capabilities":{"vision":true},"status":"up","max_model_len":4096}]}`},
-		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Vision: true, Kind: "chat"}}},
+		models:  []Model{{ID: "m", Context: 4096, Loaded: true, Vision: true, VisionKnown: true, Kind: "chat"}}},
 }
 
 // Days are only worth something where they tell a cloud's models apart.
@@ -232,7 +233,7 @@ func TestEachEngineByItsOwnAnswers(t *testing.T) {
 			if !ok || s.Engine != c.engine || s.Version != c.version || s.Cloud != c.cloud {
 				t.Fatalf("got %q %q, cloud %v (%v)", s.Engine, s.Version, s.Cloud, ok)
 			}
-			if c.models != nil && !slices.Equal(s.Models, c.models) {
+			if c.models != nil && !reflect.DeepEqual(s.Models, c.models) {
 				t.Errorf("models\n got %+v\nwant %+v", s.Models, c.models)
 			}
 			if c.apis != nil && !slices.Equal(s.APIs, c.apis) {

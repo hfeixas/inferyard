@@ -4,6 +4,7 @@ import { held, limit, limitForModel, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
 import { welcome } from './machines.js'
 import { called } from './clouds.js'
+import { capabilities, factsFor, summary } from './capabilities.js'
 import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
@@ -153,14 +154,20 @@ function machine(m) {
   const servers = m.online ? m.servers.filter((s) => offered(m, s) || (s.shared && s.state === 'loading')) : [], row = rowOf('machine ' + m.id)
   return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.account ? called(m) : m.name), h('span.small.soft', m.account ? 'Cloud' : m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet'), !m.online && status('away'),
     m.online && !servers.length && (m.account ? h('a.small', { href: '#/machines' }, m.servers[0].state === 'needs-key' ? 'Needs a new key' : 'Not in use') : h('span.small.soft', 'No model is running')), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
-  servers.flatMap((s) => s.cloud ? [cloud(s)] : shelf(m, s)))
+  servers.flatMap((s) => s.cloud ? [cloud(m, s)] : shelf(m, s)))
 }
 
 /** A proxy to a cloud: one card for all its models, with a list to choose from. */
-function cloud(s) {
+function cloud(m, s) {
   const mine = state.clouds.filter((x) => x.place === s.place), chat = mine.filter((x) => x.kind === 'chat'), rest = mine.filter((x) => sorts[x.kind] && x.kind !== 'other')
   const names = (id) => state.aliases.filter((a) => a.targets.some((t) => inCloud(t)?.id === id)).map((a) => a.name), used = [...new Set(chat.flatMap((x) => names(x.id)))]
   const again = async () => { try { await api('POST', '/clouds', { place: s.place }); toast('Checking which models are set up there') } catch (e) { toast(e.message) } }
+  const editCapabilities = () => {
+    const rows = latest(mine).map((x) => ({ id: x.id, text: x.id, note: summary(x) || sorts[x.kind], act: () => capabilities(x.id, s.place, deployment(m, s)) }))
+    const c = chooser({ label: 'Model capabilities', placeholder: 'Find a model', items: () => rows })
+    sheet(() => pane({ title: 'Capabilities', sub: `Choose a model on ${deployment(m, s)}.`, body: c.el }))
+    c.input.focus()
+  }
   const pick = (from) => menu(from, 'Choose a cloud model', { placeholder: 'Find a model', items: () => [
     ...latest(chat).map((x) => ({ group: 'Chat', id: x.id, text: x.id, note: apart([names(x.id).length > 0 && `Used by ${listed(names(x.id))}`, ...age(x), cost(x.price)]), act: () => useFor(from, x.id) })),
     ...latest(rest).map((x) => ({ group: 'Other work. Copies the name, for a client to ask for', id: x.id, text: x.id, note: apart([sorts[x.kind], ...age(x)]), act: () => copy(x.id) }))] })
@@ -168,7 +175,7 @@ function cloud(s) {
     h('.right', status(s.state), mine.length > 0 && h('button.plain', { onclick: (e) => pick(e.currentTarget) }, 'Choose a model…')),
     h('.facts', h('span', h('b', String(chat.length)), ' for chat'), rest.length > 0 && h('span', h('b', String(rest.length)), ' for other work'), h('span', 'may cost money'), used.length > 0 && h('span.used', `behind ${listed(used)}`)),
     h('p.why.soft', s.checking ? `Finding out which models are set up there. ${s.checking} to go.` : s.unset > 0 && `${s.unset} more are listed, but aren’t set up there, so they can’t answer.`, ' ',
-      !s.checking && s.checked && [h('button.link', { onclick: again }, 'Check again'), ' '], mine.length > 0 && [h('button.link', { onclick: prices }, 'Prices'), ' '], h('button.link', { onclick: () => share(s.place, false) }, 'Stop using')))
+      !s.checking && s.checked && [h('button.link', { onclick: again }, 'Check again'), ' '], mine.length > 0 && [!demo && h('button.link', { onclick: editCapabilities }, 'Capabilities'), ' ', h('button.link', { onclick: prices }, 'Prices'), ' '], h('button.link', { onclick: () => share(s.place, false) }, 'Stop using')))
 }
 
 /** A server's models. The ones only on its disk are folded away when there are many, unless a name points to them. */
@@ -181,15 +188,19 @@ function shelf(m, s) {
     ...(open ? away.map((x) => model(m, s, x)) : [])]
 }
 
+const deployment = (m, s) => s.port && !m.account ? `${m.name}, port ${s.port}` : m.name
+const tokenLimit = (n, what) => n > 0 && h('span', { title: `${n.toLocaleString()} tokens` }, h('b', n % 1024 ? n.toLocaleString() : room(n)), what)
+const editCapabilitiesFor = (m, s, x) => !demo && h('button.link', { type: 'button', onclick: () => capabilities(x.id, s.place, deployment(m, s)), 'aria-label': `Capabilities for ${x.id}` }, 'Capabilities')
+
 function model(m, s, x) {
   const id = s.place + ' ' + x.id, now = state.aliases.filter((a) => a.place === s.place && a.model === x.id).map((a) => a.name), tried = state.aliases.filter((a) => a.trial && same(a.trial.model, x.id)).map((a) => a.name), next = state.aliases.filter((a) => !now.includes(a.name) && a.targets.some((t) => same(t, x.id) || same(t, `${m.name}/${x.id}`))).map((a) => a.name)
   const busy = x.loaded && load(s), waiting = s.load?.waiting || 0, chat = x.kind === 'chat'
   return h('.model', { 'data-key': id, 'data-model': id, 'data-chat': chat }, h('h4', h('button.link', { onclick: () => detail(s.place, x.id) }, x.id), fresh(x) && h('span.new', 'New')),
     h('.right', !x.loaded && s.state !== 'loading' ? h('span.state.off', 'On disk') : status(how({ s, x })), chat && h('button.plain', { 'aria-label': `Use for… ${x.id}`, onclick: (e) => useFor(e.currentTarget, x.id) }, 'Use for…')),
-    h('.facts', h('span', engine(s)), sorts[x.kind] && h('span', h('b', sorts[x.kind])), x.context > 0 && h('span', h('b', room(x.context)), ' context'),
+    h('.facts', h('span', engine(s)), sorts[x.kind] && h('span', h('b', sorts[x.kind])), tokenLimit(x.context, ' context'), tokenLimit(x.output, ' max output'),
       busy && h('span', busy[1] <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: busy[1] }, (_, i) => h('i' + (i < busy[0] ? '.on' : '')))), h('b', `${busy[0]} of ${busy[1]}`), ' in use', waiting > 0 && `, ${waiting} waiting`),
       x.speed.write > 0 && h('span', 'writes ', h('b', rate(x.speed.write))), x.speed.read > 0 && h('span', 'reads ', h('b', rate(x.speed.read))),
-      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`)),
+      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`), editCapabilitiesFor(m, s, x)),
     (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.', x.spent && [' ', h('button.link', { type: 'button', onclick: () => limitForModel(x.id, m.id) }, 'Change limit')]))
 }
 
@@ -200,9 +211,9 @@ function detail(place, id) {
     const l = find()
     if (!l) return pane({ title: id, body: h('p', 'It isn’t running any more.') })
     const { m, s, x } = l, row = rowOf('model ' + x.id.toLowerCase()), now = load(s)
-    const facts = [['Machine', m.name], ['Engine', engine(s)], ['Port', String(s.port)], ['Context', x.context && room(x.context) + ' tokens'], ['Writes', x.speed.write && rate(x.speed.write)], ['Reads', x.speed.read && rate(x.speed.read)],
+    const facts = [['Machine', m.name], ['Engine', engine(s)], ['Port', String(s.port)], ...factsFor(x), ['Writes', x.speed.write && rate(x.speed.write)], ['Reads', x.speed.read && rate(x.speed.read)],
       ['In use', now && `${now[0]} of ${now[1]}`], ['Waiting', s.load?.waiting > 0 && String(s.load.waiting)], ['Last answered', x.answered && ago(x.answered)], ['Started', x.since && ago(x.since)], ['For', sorts[x.kind]], ['Used by', x.aliases.length > 0 && listed(x.aliases, 6)]]
-    return pane({ title: x.id, sub: `On ${m.name}`, body: [h('.stack.tight', status(how(l)), (x.resting || x.spent) && h('p', (x.resting || x.spent) + ' Requests go elsewhere if they can.')), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))), held(row)],
+    return pane({ title: x.id, sub: `On ${m.name}`, body: [h('.stack.tight', status(how(l)), (x.resting || x.spent) && h('p', (x.resting || x.spent) + ' Requests go elsewhere if they can.')), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))), !demo && h('div', editCapabilitiesFor(m, s, x)), held(row)],
       foot: [h('button.main', { type: 'button', onclick: () => dialog.close() }, 'Done'), x.kind === 'chat' && h('a.button', { href: tryIt(m, x) }, 'Try it'), row && h('button', { type: 'button', onclick: () => limit(row) }, 'Limits'), h('a.button.end', { href: '#/requests?model=' + encodeURIComponent(x.id) }, 'Its requests')] })
   }, { live: true })
 }

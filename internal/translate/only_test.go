@@ -43,7 +43,7 @@ func TestAskingInResponses(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	got := string(a.Body)
-	has(t, "the request", got, `"model":"gpt-5.3-codex"`, `"store":false`, `"include":["reasoning.encrypted_content"]`, `"stream":true`, `"max_output_tokens":16`, `"reasoning":{"effort":"xhigh"}`, `"instructions":"Be brief.\n\nBe kind."`,
+	has(t, "the request", got, `"model":"gpt-5.3-codex"`, `"store":false`, `"include":["reasoning.encrypted_content"]`, `"stream":true`, `"max_output_tokens":16`, `"reasoning":{"effort":"max"}`, `"instructions":"Be brief.\n\nBe kind."`,
 		`{"text":"What is this?","type":"input_text"}`, `{"detail":"low","image_url":"data:image/png;base64,AA","type":"input_image"}`, `{"file_data":"data:application/pdf;base64,BB","filename":"a.pdf","type":"input_file"}`,
 		`{"content":[{"text":"Looking.","type":"output_text"}],"role":"assistant","type":"message"},{"arguments":"{\"p\":\"x\"}","call_id":"call_1","name":"read","type":"function_call"},{"call_id":"call_1","output":"seen","type":"function_call_output"},{"content":[{"text":"Hurry.","type":"input_text"}],"role":"developer","type":"message"}`,
 		`"description":"Reads","name":"read"`, `{"name":"now","parameters":{"properties":{},"type":"object"},"strict":false,"type":"function"}`, `"tool_choice":{"name":"read","type":"function"}`, `"parallel_tool_calls":false`,
