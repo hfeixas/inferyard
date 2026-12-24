@@ -273,11 +273,12 @@ function autos() {
     await commit(kind, was.filter((_, n) => n !== i), `${title} removes ${was[i]}`, was, true)
   }
   const targetItems = (current, act, { automatic = false, skip = [] } = {}) => {
-    const every = [...new Set([...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id))].sort((x, y) => x.localeCompare(y)), away = clouded()
+    const every = [...new Set([...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => l.x.id))].sort((x, y) => x.localeCompare(y)), exact = [...new Set([...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map((l) => `${l.m.name}/${l.x.id}`))].sort((x, y) => x.localeCompare(y)), away = clouded()
     const mark = (id) => same(current, id) && h('span.state.ready', icon('check'), 'Current'), taken = (t) => skip.some((x) => same(x, t)), out = []
     if (automatic) out.push({ group: 'Automatic', id: 'pick', text: 'Pick for me', note: 'Let auto choose a suitable model', act: () => act(''), end: mark('pick') })
     for (const x of autoMachines().filter((x) => !x.account)) if (!taken(x.name)) out.push({ group: 'Machines', id: 'machine ' + x.name, text: x.name, find: [...x.models].join(' '), note: 'Machine: ' + listed([...x.models]), act: () => act(x.name), end: mark(x.name) })
-    for (const id of every) if (!taken(id)) out.push({ group: 'On your machines', id: 'model ' + id, text: id, note: listed([...new Set([...live()].filter((l) => l.x.id === id && !l.s.cloud).map((l) => l.m.name))]), act: () => act(id), end: mark(id) })
+    for (const id of exact) if (!taken(id)) out.push({ group: 'Exact model on a machine', id: 'exact ' + id, text: id, note: 'Only this model on that machine', act: () => act(id), end: mark(id) })
+    for (const id of every) if (!taken(id)) out.push({ group: 'Model on any machine', id: 'model ' + id, text: id, note: listed([...new Set([...live()].filter((l) => l.x.id === id && !l.s.cloud).map((l) => l.m.name))]), act: () => act(id), end: mark(id) })
     for (const x of autoMachines().filter((x) => x.account)) if (!taken(x.name)) out.push({ group: COSTS, id: 'machine ' + x.name, text: x.name, find: [...x.models].join(' '), note: 'Cloud account, may cost money', act: () => act(x.name), end: mark(x.name) })
     for (const id of away) if (!taken(id)) out.push({ group: COSTS, id: 'cloud ' + id, text: id, note: 'Cloud model', act: () => act(id), end: mark(id) })
     return out
