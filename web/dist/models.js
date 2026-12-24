@@ -1,5 +1,5 @@
 // Models: each name your tools ask for, what is running, and the way from one to the other.
-import { age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, redraw, sheet, shut, state, status, still, stops, toast } from './ui.js'
+import { demo, age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, redraw, sheet, shut, state, status, still, stops, toast } from './ui.js'
 import { held, limit, limitForModel, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
 import { welcome } from './machines.js'
@@ -97,13 +97,13 @@ function trouble() {
   return h('div', { role: 'status' }, out.length > 0 && h('button.plain.alarm', { type: 'button', onclick: () => { const b = button(out[0]); b.scrollIntoView({ block: 'center' }); b.focus() } }, status(spent.length ? 'spent' : 'down', parts)))
 }
 
-const dismissed = new Set(JSON.parse(localStorage.getItem('dismissed') || '[]'))
+const dismissed = new Set(demo ? [] : JSON.parse(localStorage.getItem('dismissed') || '[]'))
 let shown = new Set(), later
 const tryIt = (m, x) => '#/try?with=' + encodeURIComponent(`${m.name}/${x.id}`)
 function news() {
   const rows = [], drawn = new Set(), open = document.querySelector('.home')
   for (const { m, s, x } of live()) {
-    const id = `${s.place} ${x.id} ${x.since}`, done = () => { dismissed.add(id); localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-50))); page.render() }
+    const id = `${s.place} ${x.id} ${x.since}`, done = () => { dismissed.add(id); if (!demo) localStorage.setItem('dismissed', JSON.stringify([...dismissed].slice(-50))); page.render() }
     if (!fresh(x) || x.kind !== 'chat' || s.cloud || dismissed.has(id) || state.aliases.some((a) => a.targets.some((t) => same(t, x.id)))) continue
     if (open && !shown.has(id) && !still()) { clearTimeout(later); later = setTimeout(() => page.render(), 1100); continue }
     drawn.add(id)

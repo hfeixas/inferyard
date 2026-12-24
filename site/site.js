@@ -22,16 +22,60 @@ header.addEventListener('focusout', (event) => {
   if (event.relatedTarget && !header.contains(event.relatedTarget)) showMenu(false)
 })
 
+const motion = matchMedia('(prefers-reduced-motion: no-preference)')
+const ease = 'cubic-bezier(.23,1,.32,1)'
+function enter(el, duration = 220, distance = 6) {
+  if (!motion.matches) return
+  el.getAnimations().forEach(animation => animation.cancel())
+  el.animate([{ opacity: 0, transform: 'translateY(' + distance + 'px)' }, { opacity: 1, transform: 'none' }], { duration, easing: ease })
+}
+
+// Keep everything visible without JavaScript, and only play the introduction once.
+function onView(el, play) {
+  if (!motion.matches || !('IntersectionObserver' in window)) return
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return
+    observer.disconnect()
+    if (motion.matches) play()
+  }, { threshold: .25 })
+  observer.observe(el)
+}
+
 // This example runs entirely in the browser. No model or network access.
 const demo = document.querySelector('.demo-panel')
 if (demo) {
   const machines = [...demo.querySelectorAll('.machines button')]
   const disconnect = demo.querySelector('#disconnect')
   const status = demo.querySelector('[role=status]')
+  const packet = demo.querySelector('.packet')
+  const result = document.querySelector('#example-result')
   let primary = 0
   let offline = -1
+  let reply
 
-  function route() {
+  function trace() {
+    packet.getAnimations().forEach(animation => animation.cancel())
+    if (!motion.matches) return
+    const diagram = demo.querySelector('.diagram').getBoundingClientRect()
+    const source = demo.querySelector('.source').getBoundingClientRect()
+    const router = demo.querySelector('.router').getBoundingClientRect()
+    const destination = machines[demo.dataset.active].getBoundingClientRect()
+    const x = box => box.left - diagram.left + box.width / 2
+    const y = box => box.top - diagram.top + box.height / 2
+    const horizontal = source.right < router.left
+    const mid = horizontal ? (router.right + destination.left) / 2 - diagram.left : (router.bottom + destination.top) / 2 - diagram.top
+    const points = horizontal
+      ? [[source.right - diagram.left, y(source)], [router.left - diagram.left, y(router)], [router.right - diagram.left, y(router)],
+        [mid, y(router)], [mid, y(destination)], [destination.left - diagram.left, y(destination)]]
+      : [[x(source), source.bottom - diagram.top], [x(router), router.top - diagram.top], [x(router), router.bottom - diagram.top],
+        [x(router), mid], [x(destination), mid], [x(destination), destination.top - diagram.top]]
+    packet.animate(points.map(([left, top]) => ({ transform: 'translate(' + left + 'px,' + top + 'px)', opacity: 1 })), { duration: 850 })
+    machines[demo.dataset.active].querySelector('img').animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { delay: 760, duration: 240 })
+  }
+  onView(demo, trace)
+
+  function route(event) {
     const active = offline === primary ? 1 - primary : primary
     const { model, host } = machines[active].dataset
     demo.dataset.active = active
@@ -46,20 +90,41 @@ if (demo) {
     status.textContent = active === primary
       ? `${model} on ${host} answers requests for coding.`
       : `${model} on ${host} takes over while ${name} is offline.`
+    const params = new URLSearchParams({ primary: machines[primary].dataset.host })
+    if (offline >= 0) params.set('offline', name)
+    document.querySelector('#open-route').href = 'demo.html#/?' + params
+    clearTimeout(reply)
+    result.replaceChildren()
+    if (event.detail) { trace(); enter(status) }
   }
 
-  machines.forEach((machine, i) => machine.addEventListener('click', () => {
+  machines.forEach((machine, i) => machine.addEventListener('click', event => {
     primary = i
-    route()
+    route(event)
   }))
-  disconnect.addEventListener('click', () => {
+  disconnect.addEventListener('click', event => {
     offline = offline === -1 ? primary : -1
-    route()
+    route(event)
   })
-  demo.querySelector('#reset').addEventListener('click', () => {
+  demo.querySelector('#reset').addEventListener('click', event => {
     primary = 0
     offline = -1
-    route()
+    route(event)
+  })
+
+  document.querySelector('.run-row').hidden = false
+  document.querySelector('#run-example').addEventListener('click', event => {
+    const { model, host } = machines[demo.dataset.active].dataset
+    clearTimeout(reply)
+    const show = () => {
+      const details = document.createElement('small')
+      details.textContent = '200 OK · coding → ' + model + ' on ' + host
+      result.replaceChildren(details, 'Hello! How can I help?')
+      if (event.detail) enter(result)
+    }
+    if (!motion.matches || !event.detail) return show()
+    result.textContent = 'Routing to ' + host + '…'
+    reply = setTimeout(show, 460)
   })
 }
 
@@ -73,13 +138,21 @@ if (tour) {
   const choices = tour.querySelectorAll('[data-page]')
   const preview = tour.querySelector('#preview')
   const enlarge = tour.querySelector('#enlarge')
+  const open = tour.querySelector('#open-view')
   const dialog = tour.querySelector('dialog')
-  choices.forEach(choice => choice.addEventListener('click', () => {
+  onView(enlarge, () => enter(enlarge, 500, 18))
+  choices.forEach(choice => choice.addEventListener('click', event => {
     const page = choice.dataset.page
     if (choice.getAttribute('aria-pressed') === 'true') return
     choices.forEach(button => button.setAttribute('aria-pressed', String(button === choice)))
     preview.alt = descriptions[page]
     enlarge.href = preview.src = `assets/preview/${page}.png`
+    open.href = 'demo.html#/' + page
+    open.firstChild.textContent = 'Explore ' + page + ' '
+    if (event.detail) {
+      enter(choice.closest('div').querySelector('p'))
+      preview.decode().then(() => enter(preview, 320, 10)).catch(() => {})
+    }
   }))
   enlarge.addEventListener('click', event => {
     if (!dialog.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -97,13 +170,20 @@ if (tour) {
   })
 }
 
+document.querySelectorAll('#integrations .stack > div').forEach(row => onView(row, () => enter(row, 440, 14)))
+document.querySelectorAll('.questions summary').forEach(summary => summary.addEventListener('click', event => {
+  if (event.detail && !summary.parentElement.open) enter(summary.nextElementSibling)
+}))
+
 const languages = document.querySelectorAll('.languages button')
-languages.forEach(button => button.addEventListener('click', () => {
+languages.forEach(button => button.addEventListener('click', event => {
+  if (button.getAttribute('aria-pressed') === 'true') return
   languages.forEach(option => {
     const selected = option === button
     option.setAttribute('aria-pressed', String(selected))
     document.getElementById(option.getAttribute('aria-controls')).hidden = !selected
   })
+  if (event.detail) enter(document.getElementById(button.getAttribute('aria-controls')).querySelector('code'))
 }))
 
 document.querySelectorAll('pre').forEach(block => {

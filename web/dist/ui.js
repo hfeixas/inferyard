@@ -4,6 +4,8 @@ export const dialog = $('dialog')
 export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, tool: 'Claude Code', name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
+// The public demo reuses these views with an in-memory gateway and no browser storage.
+export const demo = document.documentElement.hasAttribute('data-demo')
 
 /** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
 export function h(tag, props, ...kids) {
@@ -64,6 +66,7 @@ export function settle(old, fresh) {
 }
 
 export async function api(method, path, body) {
+  if (demo) return page.simulation.api(method, path, body)
   const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) })
   if (res.status === 401 && path !== '/session') { page.door(); throw new Error('signed out') }
   if (!res.ok) throw new Error((await res.text()).trim() || 'That didn’t work.')

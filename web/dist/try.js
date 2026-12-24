@@ -1,5 +1,5 @@
 // Try: ask up to four models the same thing, side by side, and put the better one behind a name. What is asked stays in this page.
-import { $, copy, COSTS, count, h, icon, live, money, page, plural, rate, span, state, status } from './ui.js'
+import { demo, $, copy, COSTS, count, h, icon, live, money, page, plural, rate, span, state, status } from './ui.js'
 import { bill } from './prices.js'
 import { menu } from './menu.js'
 import { how, mac, room, useFor } from './models.js'
@@ -9,9 +9,9 @@ import { limitForModel } from './limits.js'
 const MOST = 4, STORE = 'inferyard-try-v1'
 const t = { prompt: '', system: '', most: 4000, picks: null, cards: new Map(), run: null }
 const examples = [['Code', 'Write a Go function that reverses a string, emoji included.'], ['Reasoning', 'A bat and a ball cost $1.10 together. The bat costs $1 more than the ball. What does the ball cost, and why do many people get it wrong?'], ['Writing', 'Explain to a new colleague in four sentences why we test before we ship.']]
-function saveTry() { try { sessionStorage.setItem(STORE, JSON.stringify({ prompt: t.prompt, system: t.system, most: t.most, picks: t.picks, cards: [...t.cards] })) } catch { /* private storage: the page still works */ } }
+function saveTry() { if (demo) return; try { sessionStorage.setItem(STORE, JSON.stringify({ prompt: t.prompt, system: t.system, most: t.most, picks: t.picks, cards: [...t.cards] })) } catch { /* private storage: the page still works */ } }
 try {
-  const got = JSON.parse(sessionStorage.getItem(STORE) || 'null')
+  const got = !demo && JSON.parse(sessionStorage.getItem(STORE) || 'null')
   if (got && typeof got === 'object') {
     if (typeof got.prompt === 'string') t.prompt = got.prompt
     if (typeof got.system === 'string') t.system = got.system
@@ -55,10 +55,10 @@ export function compare() {
     h('form.panel.asker', { onsubmit: (e) => { e.preventDefault(); if (!t.run) ask(); else if (performance.now() - t.began > 500) t.run.abort() } },
       h('label', { for: 'prompt' }, 'Your question'),
       h('textarea', { id: 'prompt', rows: 3, placeholder: `Something you would really ask. ${mac ? '⌘' : 'Ctrl'} Enter sends it.`, oninput: (e) => { t.prompt = e.target.value; saveTry(); page.render() }, onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } } }, t.prompt),
-      !t.prompt && h('.chips', { role: 'group', 'aria-label': 'Examples' }, examples.map(([name, text]) => h('button', { type: 'button', title: text, onclick: () => { $('prompt').value = t.prompt = text; saveTry(); page.render(); $('prompt').focus() } }, name))),
+      (!t.prompt || demo) && h('.chips', { role: 'group', 'aria-label': 'Examples' }, examples.map(([name, text]) => h('button', { type: 'button', title: text, disabled: demo && !!t.run, onclick: () => { $('prompt').value = t.prompt = text; saveTry(); page.render(); $('prompt').focus() } }, name))),
       h('.buttons', h('button.main', { type: 'submit', disabled: !t.run && (!t.prompt.trim() || !ready.length) }, t.run ? 'Stop' : ready.length > 1 ? `Ask ${ready.length} models` : ready.length ? 'Ask' : 'All used up'), // one button, so that it keeps the focus
         h('button', { type: 'button', disabled: !!t.run || picks.length >= MOST, onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model'), h('p.small.soft', bound(ready.map((to) => all.get(to))))),
-      h('details.more', h('summary', 'Instructions and length'), h('.stack',
+      !demo && h('details.more', h('summary', 'Instructions and length'), h('.stack',
         h('label', 'Instructions for the model', h('textarea', { rows: 2, placeholder: 'None', oninput: (e) => { t.system = e.target.value; saveTry() } }, t.system)),
         h('label.short', 'Longest answer', h('select', { onchange: (e) => { t.most = +e.target.value; saveTry(); page.render() } }, [[1000, '1,000 tokens'], [4000, '4,000 tokens'], [16000, '16,000 tokens'], [0, 'As long as it likes']].map(([n, text]) => h('option', { value: n, selected: n === t.most }, text))))))),
     h('p.sr', { role: 'status' }, done.length > 0 && `${done.length} of ${plural(picks.length, 'model')} answered`),
@@ -110,6 +110,11 @@ async function one(to, c, p, signal) {
   Object.assign(c, { is: 'asked', at: performance.now(), others })
   const since = () => Math.round(performance.now() - c.at)
   try {
+    if (demo) {
+      const result = await page.simulation.compare(to, t.prompt, signal, (text) => { c.text = text; c.is = 'writes' })
+      Object.assign(c, result, { is: 'done' })
+      return
+    }
     const res = await fetch('/api/try', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: to, stream: true, stream_options: { include_usage: true }, ...(t.most ? { max_tokens: t.most } : {}),
       messages: [...(t.system.trim() ? [{ role: 'system', content: t.system }] : []), { role: 'user', content: t.prompt }] }) })
     if (res.status === 401) { page.door(); throw new Error('Signed out') }

@@ -1,5 +1,5 @@
 // Usage: how much was asked for, when, by whom and of which model.
-import { api, capital, count, h, icon, money, page, plural, rate, span, state } from './ui.js'
+import { demo, api, capital, count, h, icon, money, page, plural, rate, span, state } from './ui.js'
 import { bill, prices } from './prices.js'
 import { clock, table } from './requests.js'
 
@@ -12,7 +12,7 @@ export function usage() {
   if (!u) { readUsage(); return h('p.soft', 'Reading the log…') }
   const sum = (k) => u.clients.reduce((n, m) => n + m[k], 0), input = sum('in'), cached = sum('cached'), most = Math.max(1, ...u.models.map((m) => m.in + m.out))
   const period = h('.seg', { role: 'group', 'aria-label': 'Period' }, [[1, 'Hour'], [24, 'Day'], [168, 'Week'], [720, 'Month']].map(([n, t]) => h('button', { 'aria-pressed': String(state.hours === n), onclick: () => { state.hours = n; readUsage() } }, t)))
-  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), h('.buttons', period, u.requests > 0 && h('a.button', { href: '/api/usage.csv?hours=' + state.hours, download: '', 'aria-label': 'Download usage as CSV', title: 'Download usage as CSV' }, icon('save'), h('span.dl', 'Download'))))
+  const head = h('.head', h('div', h('h1', 'Usage'), h('p', 'What your tools asked for. Inferyard keeps the counts, and never what was said.')), h('.buttons', period, u.requests > 0 && h('a.button', { href: demo ? page.simulation.csv(state.hours) : '/api/usage.csv?hours=' + state.hours, download: demo ? 'inferyard-demo.csv' : '', 'aria-label': 'Download usage as CSV', title: 'Download usage as CSV' }, icon('save'), h('span.dl', 'Download'))))
   if (!u.requests) return h('div', head, h('.panel.row.empty-state', h('p.soft', 'No requests in this period.'), h('.buttons',
     state.hours !== 168 && state.hours !== 720 && h('button', { type: 'button', onclick: () => { state.hours = 168; readUsage() } }, 'Show the week'),
     h('a.button', { href: '#/try' }, 'Try models'), h('a.button', { href: '#/machines' }, 'Machines'))))

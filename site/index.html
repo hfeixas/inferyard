@@ -48,7 +48,7 @@
           <h1>One address for<br><span>every model.</span></h1>
           <p>Inferyard is a self-hosted AI gateway that finds models across your machines. Switch models, route requests, and set fallbacks without reconfiguring your tools.</p>
           <div class="actions">
-            <a href="#demo" class="ts-button primary">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="demo.html" class="ts-button primary">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
             <a href="docs.html" class="ts-button secondary"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
           </div>
         </div>
@@ -76,7 +76,10 @@
     <section id="demo" class="wrap section">
       <div class="section-heading">
         <h2>Switch models.<br>Keep your setup.</h2>
-        <p>Your tool asks for <code>coding</code>. In this demo, pick the model that answers, then take its machine offline to see the fallback take over.</p>
+        <div>
+          <p>Your tool asks for <code>coding</code>. Pick the model that answers, then take its machine offline to see the fallback take over.</p>
+          <a class="inline-link" id="open-route" href="demo.html">Open this route in the demo <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
       </div>
       <div class="demo-panel" data-active="0">
         <div class="diagram">
@@ -85,6 +88,7 @@
             <div><strong>Codex</strong><code>model = "coding"</code></div>
           </div>
           <div class="inbound"></div>
+          <span class="packet" aria-hidden="true"></span>
           <div class="router node">
             <svg aria-hidden="true"><use href="#mark"/></svg>
             <div><strong>Inferyard</strong><code>localhost:4141</code></div>
@@ -141,7 +145,7 @@
               <img id="preview" src="assets/preview/requests.png" alt="Requests dashboard with the tool, model, machine and response time for each request" width="1440" height="900" loading="lazy">
               <svg class="icon" aria-hidden="true"><use href="#expand"/></svg>
             </a>
-            <figcaption>Inferyard dashboard with sample data</figcaption>
+            <figcaption>Sample dashboard <a id="open-view" href="demo.html#/requests">Explore requests <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a></figcaption>
           </figure>
         </div>
         <dialog aria-label="Dashboard preview">
@@ -205,6 +209,11 @@ reply = client.chat.completions.create(
     messages=[{"role": "user", "content": "Hello"}],
 )
 print(reply.choices[0].message.content)</code></pre>
+        <div class="run-row" hidden>
+          <button type="button" id="run-example"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4l12 8-12 8Z"/></svg>Run example</button>
+          <span>Browser simulation</span>
+        </div>
+        <output id="example-result" for="run-example"></output>
       </div>
     </section>
 

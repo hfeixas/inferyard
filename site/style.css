@@ -160,18 +160,22 @@ p code, li code { padding: .07em .3em; background: #edf2ff; color: #1b42b5; bord
 .section-heading, .info { display: grid; grid-template-columns: 46% 1fr; gap: 6%; align-items: end }
 .section-heading p, .info p, .stack dd, .views p { font-size: clamp(17px, 1.32vw, 19px); letter-spacing: -.015em; color: var(--text); line-height: 1.6 }
 .section-heading p { max-width: 45ch; padding-bottom: 3px }
+.section-heading .inline-link { margin-top: 14px }
 .inline-link { display: inline-flex; align-items: center; gap: 10px; color: #1643df; font-weight: 560; text-decoration: none }
 .inline-link:hover { text-decoration: underline }
 
 /* Sample request flow */
 .demo-panel { margin-top: 52px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); overflow: hidden }
 .diagram {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 11% 1fr 15% 1.45fr;
   align-items: center;
   padding: clamp(56px, 6vw, 86px) 7%;
   background: radial-gradient(#a4b5d45c .85px, transparent .95px) center / 17px 17px;
 }
+.packet { position: absolute; pointer-events: none; opacity: 0; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px white, 0 0 0 6px #204fff25 }
+.diagram .node { z-index: 1 }
 .node { min-height: 88px; background: white; box-shadow: 0 4px 14px #1b3e7609, 0 2px 3px #1b3e760d; border: 1px solid #c9d3e2; border-radius: 12px; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px clamp(14px, 1.4vw, 22px) }
 .node strong { display: block; letter-spacing: -.03em; font-size: 18px; font-weight: 620 }
 .node code { color: var(--text); font-size: 13px; white-space: nowrap }
@@ -214,7 +218,9 @@ p code, li code { padding: .07em .3em; background: #edf2ff; color: #1b42b5; bord
 #enlarge { display: block; position: relative; border: 1px solid #38404e; overflow: hidden; border-radius: 12px; cursor: zoom-in; box-shadow: 0 20px 42px #0004 }
 #enlarge .icon { position: absolute; right: 12px; bottom: 12px; width: 38px; height: 38px; padding: 9px; color: white; background: #273247; border: 1px solid #45546a; border-radius: 8px }
 #enlarge:hover .icon { background: #214fff }
-figcaption { margin-top: 16px; font-size: 14px; color: #aebacf }
+figcaption { margin-top: 16px; font-size: 14px; color: #aebacf; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px }
+#open-view { display: inline-flex; align-items: center; gap: 6px; color: #a3bdff; text-decoration: none; font-weight: 560 }
+#open-view:hover { text-decoration: underline }
 dialog { padding: 0; border: none; border-radius: 9px; background: #111720; color: white; max-width: 95vw; max-height: 95dvh; overscroll-behavior: contain }
 dialog::backdrop { background: #050a12df }
 body:has(dialog[open]) { overflow: hidden }
@@ -243,6 +249,11 @@ dialog img { width: min(94vw, 1440px) }
 .sample b { color: #1642ca }
 .sample pre button { position: absolute; top: 7px; right: 10px; padding: 7px 10px; font: 520 14px/1.5 "Public Sans",sans-serif; border-radius: 6px; background: #eef2fa; color: #32415c }
 .sample pre button:hover { background: #e2eaff }
+.run-row { border-top: 1px solid var(--line); display: flex; gap: 8px 16px; flex-wrap: wrap; align-items: center; padding: 14px 22px; font-size: 13px; color: var(--text) }
+#run-example { display: inline-flex; gap: 6px; align-items: center; color: #1542df; font-size: 15px; font-weight: 580; min-height: 32px }
+#run-example svg { fill: currentColor; stroke: none }
+#example-result:not(:empty) { display: grid; align-content: center; gap: 6px; padding: 14px 22px; min-height: 88px; background: #111a29; color: white; border-radius: 0 0 9px 9px; font: 14px/1.5 var(--mono) }
+#example-result small { font-size: 13px; color: #8ce7bf }
 #faq { border-top: 1px solid var(--line) }
 #faq h2 { font-size: clamp(36px, 3.5vw, 52px) }
 .questions details { border-bottom: 1px solid var(--line) }
@@ -328,6 +339,11 @@ dialog img { width: min(94vw, 1440px) }
   .start .install button { top: 9px; right: 10px; transform: none }
 .footer-links { flex-wrap: wrap; gap: 18px 26px; padding-block: 32px }
   .footer-links .brand { width: 100% }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  #open-view .icon, .section .inline-link .icon, #run-example .icon, #enlarge .icon { transition: transform 180ms cubic-bezier(.23,1,.32,1) }
+  #open-view:hover .icon, .section .inline-link:hover .icon, #run-example:hover .icon { transform: translateX(4px) }
+  #enlarge:hover .icon { transform: scale(1.08) }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important }
