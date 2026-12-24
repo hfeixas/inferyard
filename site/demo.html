@@ -33,8 +33,13 @@
     <a href="./" class="exit">Exit demo ↗</a>
   </div>
 </header>
+<div id="workspace">
 <aside class="sandbox" aria-label="Demo controls">
-  <div><strong>Browser demo</strong><p id="notice">Simulated traffic. Changes stay in this tab until you refresh.</p></div>
+  <div class="demo-status">
+    <strong>Browser demo · Simulated traffic</strong>
+    <p id="notice">Try a request or take a machine offline. Refresh to reset.</p>
+    <div id="result" hidden role="status"></div>
+  </div>
   <div id="controls" hidden>
     <button id="power" type="button"></button>
     <div class="test-request">
@@ -43,10 +48,10 @@
       <button class="main" type="button" id="send">Send request</button>
     </div>
   </div>
-  <div id="result" hidden role="status"></div>
 </aside>
 <noscript>Enable JavaScript to run the demo. <a href="./">Return to Inferyard</a></noscript>
 <main id="main" tabindex="-1"></main>
+</div>
 <dialog id="dialog" aria-labelledby="says"></dialog>
 <div id="toast" role="status" popover="manual"></div>
 <script type="module" src="demo.js"></script>

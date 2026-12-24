@@ -8,6 +8,7 @@ import { capabilities, factsFor, summary } from './capabilities.js'
 import { colour, light, pull } from './map.js'
 import { chooser, menu, several } from './menu.js'
 import { problems } from './requests.js'
+import { traffic } from './traffic.js'
 import { onTrial, restore, trial } from './trial.js'
 
 const runs = (t) => isAuto(t) ? anyAuto() : answers(t).length > 0
@@ -18,9 +19,18 @@ const byName = () => state.aliases.toSorted((a, b) => a.name.localeCompare(b.nam
 
 export function models() {
   if (!state.machines.length) return welcome()
-  const look = (e) => light(e.currentTarget)
-  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', 'Names your clients ask for, the models behind them, and what is running now.')), h('.buttons', h('button', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
-    news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look }, names(), running()), problems())
+  const look = (e) => {
+    const map = e.currentTarget
+    // A parked mouse must not override the route being inspected with the keyboard.
+    map.keyboard = e.type === 'keydown' || (e.type === 'focusin' && e.target.matches(':focus-visible'))
+    light(map)
+  }
+  const fleet = state.machines.filter((m) => !m.account), online = fleet.filter((m) => m.online).length
+  const loaded = new Set()
+  for (const { x, s } of live()) if (!s.cloud && x.loaded) loaded.add(x.id)
+  const totals = [fleet.length && `${online} of ${plural(fleet.length, 'machine')} online`, plural(loaded.size, 'model loaded', 'models loaded'), state.clouds.length && plural(state.clouds.length, 'cloud model')].filter(Boolean)
+  return h('div.home', h('.head', h('div', h('.titled', h('h1', 'Models'), trouble()), h('p', totals.join(' · '))), h('.buttons', h('button.find-model', { onclick: palette, title: 'Jump to a page or switch a model' }, icon('find'), 'Jump to…', h('kbd', mac ? '⌘K' : 'Ctrl K')), h('button.main', { onclick: () => edit() }, icon('plus'), 'Add a name'))),
+    news(), h('.map', { 'data-key': 'map', onpointerover: look, onpointerleave: look, onfocusin: look, onfocusout: look, onkeydown: look }, traffic(), names(), running()), problems())
 }
 
 // Switching --------------------------------------------------------------------------------------------------------------
@@ -152,7 +162,9 @@ function running() {
 
 function machine(m) {
   const servers = m.online ? m.servers.filter((s) => offered(m, s) || (s.shared && s.state === 'loading')) : [], row = rowOf('machine ' + m.id)
+  const active = servers.reduce((n, s) => n + s.ours, 0)
   return h('section.panel.machine', { 'data-key': m.id, 'aria-label': m.name }, h('header', h('h3', m.account ? called(m) : m.name), h('span.small.soft', m.account ? 'Cloud' : m.online ? kind(m) : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet'), !m.online && status('away'),
+    active > 0 && h('span.in-flight', { 'data-key': 'in-flight' }, `${active} in flight`),
     m.online && !servers.length && (m.account ? h('a.small', { href: '#/machines' }, m.servers[0].state === 'needs-key' ? 'Needs a new key' : 'Not in use') : h('span.small.soft', 'No model is running')), held(row) && h('button.link.small', { onclick: () => limit(row), title: 'Limits for ' + m.name }, held(row))),
   servers.flatMap((s) => s.cloud ? [cloud(m, s)] : shelf(m, s)))
 }

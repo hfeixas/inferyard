@@ -49,26 +49,69 @@ function chart(all, inMoney) {
   const total = (s) => inMoney ? s.cost : s.cached + s.fresh + s.out, much = inMoney ? money : count, step = all.length > 1 ? new Date(all[1].at) - new Date(all[0].at) : 0, days = step >= 108e5
   const bars = innerWidth <= 700 && all.length > 16 ? merged(all, step, 12) : all, top = round(Math.max(...bars.map(total)))
   const name = (t) => days ? new Date(t).toLocaleDateString([], { weekday: state.hours <= 168 ? 'short' : undefined, day: 'numeric', month: state.hours > 168 ? 'short' : undefined }) : clock(t, false)
-  const when = (s) => { const from = new Date(s.at), end = s.until ? new Date(s.until) : step >= 864e5 || !step ? null : new Date(+from + step), day = days ? from.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : ''; return end ? `${day ? day + ', ' : ''}${clock(from, false)} to ${clock(end, false)}` : day || from.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) }
-  const tip = h('.tip', { hidden: true, 'data-key': 'chart-tip' }), live = h('p.sr', { role: 'status', 'aria-live': 'polite' })
-  const height = (n) => ({ style: { height: n / top * 100 + '%' } })
-  let active = -1
-  const paint = (plot, i) => {
-    const n = Math.max(0, Math.min(bars.length - 1, i)), s = bars[n], top2 = plot.querySelector('.tip'), said = plot.parentNode.querySelector('[aria-live="polite"]')
-    active = n
-    top2.replaceChildren(h('b', when(s)), h('div', plural(s.requests, 'request') + (s.failed ? `, ${s.failed} failed` : '')), h('div', `${count(s.cached)} from a cache`), h('div', `${count(s.fresh)} read without it, ${count(s.out)} written`), ...(s.cost ? [h('div', `${money(s.cost)} at clouds`)] : []))
-    top2.hidden = false; top2.style.left = `clamp(90px, ${(n + 0.5) / bars.length * 100}%, calc(100% - 90px))`
-    said.textContent = `${when(s)}: ${plural(s.requests, 'request')}${s.failed ? `, ${s.failed} failed` : ''}, ${count(s.cached)} from a cache, ${count(s.fresh)} read without it and ${count(s.out)} written.`
-    plot.querySelectorAll('.stretch').forEach((el, j) => el.classList.toggle('on', j === n))
+  const date = (d) => d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+  function when(s) {
+    const from = new Date(s.at), end = new Date(s.until || +from + step)
+    if (step >= 864e5) {
+      const last = new Date(+end - 1)
+      return date(from) === date(last) ? date(from) : `${date(from)} – ${date(last)}`
+    }
+    const next = from.toDateString() !== end.toDateString()
+    return `${days || next ? date(from) + ', ' : ''}${clock(from, false)} – ${next ? date(end) + ', ' : ''}${clock(end, false)}`
   }
-  const clear = (plot) => { active = -1; const top2 = plot.querySelector('.tip'), said = plot.parentNode.querySelector('[aria-live="polite"]'); if (top2) top2.hidden = true; if (said) said.textContent = ''; plot.querySelectorAll('.stretch.on').forEach((el) => el.classList.remove('on')) }
-  const columns = bars.map((s, i) => h('.stretch', { onpointerenter: (e) => { if (e.pointerType === 'mouse') paint(e.currentTarget.closest('.plot'), i) }, onpointerdown: (e) => paint(e.currentTarget.closest('.plot'), i) }, !inMoney && s.cached > 0 && h('i.kept', height(s.cached)), total(s) > 0 && h('i', height(inMoney ? s.cost : s.fresh + s.out))))
-  const plot = h('.plot', { tabindex: '0', role: 'group', 'data-key': 'chart', 'aria-label': `${inMoney ? 'Dollars' : 'Tokens'} over time. Each bar is one time slot; the highest is ${much(Math.max(...bars.map(total)))}. Use the left and right arrow keys to inspect each bar.`,
-    onkeydown: (e) => { const plot = e.currentTarget; if (!bars.length) return; if (e.key === 'Home' || e.key === 'End' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); const start = active < 0 ? Math.max(0, bars.findIndex((s) => s.requests > 0)) : active, n = e.key === 'Home' ? 0 : e.key === 'End' ? bars.length - 1 : e.key === 'ArrowLeft' ? start - 1 : start + 1; paint(plot, (n + bars.length) % bars.length) } else if (e.key === 'Escape') clear(plot) },
-    onfocus: (e) => { if (active < 0 && bars.length) paint(e.currentTarget, Math.max(0, bars.findIndex((s) => s.requests > 0))) }, onblur: (e) => clear(e.currentTarget), onmouseleave: (e) => { if (e.pointerType !== 'touch') clear(e.currentTarget) } },
+  const tip = h('.tip', { hidden: true, 'data-key': 'chart-tip' }), live = h('p.sr', { role: 'status', 'aria-live': 'polite' })
+  const height = (n) => ({ style: { transform: `scaleY(${n / top})` } })
+  const first = Math.max(0, bars.findIndex((s) => s.requests > 0))
+  // Track the actual time, not the index: the oldest bucket rolls off during live updates.
+  function paint(plot, i) {
+    const s = bars[i]
+    if (plot.dataset.at === s?.at) return
+    const card = plot.querySelector('.tip'), said = plot.parentNode.querySelector('[aria-live="polite"]')
+    plot.querySelector('.stretch.on')?.classList.remove('on')
+    if (!s) {
+      delete plot.dataset.at
+      card.hidden = true
+      said.textContent = ''
+      return
+    }
+    plot.dataset.at = s.at
+    plot.querySelectorAll('.stretch')[i].classList.add('on')
+    const times = when(s), requests = plural(s.requests, 'request') + (s.failed ? `, ${s.failed} failed` : '')
+    const items = [['Cached', count(s.cached)], ['Read uncached', count(s.fresh)], ['Written', count(s.out)]]
+    if (s.cost || inMoney) items.push(['Spent', money(s.cost)])
+    card.replaceChildren(h('b', times), h('div', requests), h('dl', items.map(([label, n]) => h('div', h('dt', label), h('dd', n)))))
+    card.hidden = false
+    card.classList.toggle('before', i >= bars.length / 2)
+    card.style.setProperty('--cursor', (i + .5) / bars.length * 100 + '%')
+    said.textContent = `${times}: ${requests}. ${items.map(([label, n]) => `${label}: ${n}`).join(', ')}.`
+  }
+  const point = (e) => {
+    const plot = e.currentTarget, bar = e.target.closest('.stretch')
+    if (bar && (e.type === 'pointerdown' || !e.buttons)) return paint(plot, +bar.dataset.i)
+    const box = plot.getBoundingClientRect()
+    paint(plot, Math.max(0, Math.min(bars.length - 1, Math.floor((e.clientX - box.left) * bars.length / box.width))))
+  }
+  const keys = (e) => {
+    const plot = e.currentTarget, active = plot.querySelector('.on')
+    if (e.key === 'Escape') { paint(plot, -1); return }
+    const i = active ? +active.dataset.i : first
+    const to = { Home: 0, End: bars.length - 1, ArrowLeft: i - 1, ArrowRight: i + 1 }[e.key]
+    if (to !== undefined) { e.preventDefault(); paint(plot, (to + bars.length) % bars.length) }
+  }
+  const columns = bars.map((s, i) => h('.stretch', { 'data-i': i, 'aria-hidden': 'true' }, h('i', height(total(s))), !inMoney && h('i.kept', height(s.cached))))
+  const plot = h('.plot', { tabindex: '0', role: 'group', 'data-key': 'chart', 'data-hours': state.hours,
+    'aria-label': `${inMoney ? 'Dollars' : 'Tokens'} over time. The highest bar is ${much(Math.max(...bars.map(total)))}. Use the left and right arrow keys to inspect each bar.`,
+    onkeydown: keys, onfocus: (e) => { if (!e.currentTarget.dataset.at) paint(e.currentTarget, first) }, onblur: (e) => paint(e.currentTarget, -1),
+    onpointerdown: (e) => { if (!e.button && e.isPrimary) point(e) },
+    onpointermove: (e) => { if (e.isPrimary && (e.pointerType === 'mouse' || e.buttons)) point(e) },
+    onpointerleave: (e) => { if (e.pointerType === 'mouse' && !e.currentTarget.matches(':focus-visible')) paint(e.currentTarget, -1) } },
     [1, 0.5].map((f) => h('.grid', { style: { bottom: f * 100 + '%' } }, h('span', much(top * f)))), columns, tip)
-  const every = Math.ceil(bars.length / 8), marks = bars.map((s, i) => [s, i]).filter(([s, i]) => days && step < 864e5 ? new Date(s.at).getHours() < step / 36e5 : (bars.length - 1 - i) % every === 0)
-  return h('div', h('.chart', plot, h('.hours', { 'aria-hidden': 'true' }, marks.map(([s, i]) => h('span' + (i > bars.length - 3 ? '.last' : ''), { style: { left: (i + 0.5) / bars.length * 100 + '%' } }, name(s.at)))), h('p.small.soft.chart-hint', 'Each bar is one time slot. Hover or tap a bar, or focus the chart and use the arrow keys, to inspect it.'), live),
+  const every = Math.ceil(bars.length / (innerWidth <= 700 ? 3 : 8))
+  const marks = bars.map((s, i) => [s, i]).filter(([, i]) => (bars.length - 1 - i) % every === 0)
+  const graph = h('.chart', plot, h('.hours', { 'aria-hidden': 'true' }, marks.map(([s, i]) => h('span' + (i === bars.length - 1 ? '.last' : ''), { style: { left: (i + 0.5) / bars.length * 100 + '%' } }, name(s.at)))), h('p.small.soft.chart-hint', 'Hover, slide a finger, or use the arrow keys to inspect a time slot.'), live)
+  const at = document.querySelector(`.plot[data-hours="${state.hours}"]`)?.dataset.at
+  if (at) paint(plot, bars.findIndex((s) => s.at === at || (s.until && Date.parse(s.at) <= Date.parse(at) && Date.parse(at) < Date.parse(s.until))))
+  return h('div', graph,
   h('details.as-table', { 'data-key': 'as table' }, h('summary', 'Show these figures as a table'), table(['When', '#Requests', '#Failed', '#Cached', '#Not cached', '#Written', ...(all.some((s) => s.cost) ? ['#Cost'] : [])], all.filter((s) => s.requests).toReversed().map((s) => [when(s), count(s.requests), count(s.failed), count(s.cached), count(s.fresh), count(s.out), ...(all.some((x) => x.cost) ? [s.cost ? money(s.cost) : '–'] : [])]), '.usage-table')))
 }
 

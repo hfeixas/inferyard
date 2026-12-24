@@ -1,5 +1,5 @@
 // Requests: every single one, the failed and the slow ones first when asked, and where each went.
-import { ago, api, count, h, icon, listed, page, pane, plural, rate, sheet, shut, span, state } from './ui.js'
+import { $, ago, api, count, h, icon, listed, page, pane, plural, rate, sheet, shut, span, state, status } from './ui.js'
 import { againLong, againShort, talk, talks } from './talks.js'
 import { bill } from './prices.js'
 import { openLimit } from './limits.js'
@@ -30,7 +30,7 @@ export async function readRequests() {
 export async function newer() {
   const r = state.requests, q = asked()
   if (!r || q.get('sort') || q.get('day')) return
-  if (q.get('by') === 'talk') return scrollY < 200 && readRequests() // nothing moves under someone who is reading further down
+  if (q.get('by') === 'talk') return $('workspace').scrollTop < 200 && readRequests() // nothing moves under someone who is reading further down
   if (!r.requests?.length) return readRequests()
   q.set('limit', 1); if (!q.has('hours')) q.set('hours', 24)
   try { const got = await api('GET', '/requests?' + q); if (state.requests === r) { r.more = got.total - r.total; page.render() } } catch { /* the next try will do */ }
@@ -57,13 +57,13 @@ export function requests() {
   const periodSeg = seg('Period', period, [[1, '1 h', 'Last hour'], [24, '24 h', 'Last 24 hours'], ['yesterday', 'Yesterday'], [168, 'Week'], [720, 'Month']], choosePeriod)
   const periodPick = h('select.period-pick', { 'aria-label': 'Period', onchange: (e) => choosePeriod(e.target.value) },
     [[1, 'Last hour'], [24, 'Last 24 hours'], ['yesterday', 'Yesterday'], [168, 'Last week'], [720, 'Last month']].map(([v, t]) => h('option', { value: v, selected: String(v) === periodNow }, t)))
-  return h('div', h('.head', h('h1', 'Requests'), periodSeg, periodPick),
+  return h('div', h('.head', h('div', h('h1', 'Requests'), !whole && all.length > 0 && timingKey(all)), periodSeg, periodPick),
     h('.filters', searchBox, seg('One row for each', whole ? 'talk' : '', [['', 'Requests'], ['talk', 'Conversations']], (v) => set({ by: v, sort: '' })),
       seg('Show', show, [['', 'All'], ['failed', 'Failed'], ['again', 'Read again', 'Requests that read tokens again that a server had in its cache']], (v) => set({ failed: v === 'failed' && 1, again: v === 'again' && 1 })),
       h('details.more-filters', { open: moreCount > 0 }, h('summary', moreCount ? `More filters (${moreCount})` : 'More filters'), h('.more-filters-body',
         h('label', 'Name', choice('name', 'Every name', r?.names)), h('label', 'Client', choice('tool', 'Every client', r?.tools)), h('label', 'Model', choice('model', 'Every model', r?.models)))),
       q.get('trial') && h('button', { title: 'Show the others too', onclick: () => set({ trial: '' }) }, `On trial for ${q.get('trial')}`, icon('close')),
-      h('button.fresh', { style: { visibility: r?.more > 0 ? 'visible' : 'hidden' }, onclick: () => { scrollTo(0, 0); readRequests() } }, icon('up'), `${plural(Math.max(1, r?.more || 0), 'new one', 'new ones')}`),
+      h('button.fresh', { style: { visibility: r?.more > 0 ? 'visible' : 'hidden' }, onclick: () => { $('workspace').scrollTop = 0; readRequests() } }, icon('up'), `${plural(Math.max(1, r?.more || 0), 'new one', 'new ones')}`),
       r && h('p.small.soft', { role: 'status' }, shown === 'failed' ? `${count(r.total)} ${whole ? 'with a failure' : 'failed'}` : shown === 'again' ? `${count(r.total)} read again what had been in a cache` : [plural(r.total, whole ? 'conversation' : 'request'), r.failed > 0 && [', ', h('button.link', { onclick: () => set({ failed: 1 }) }, `${count(r.failed)} ${whole ? 'with a failure' : 'failed'}`)]])),
     !r ? h('p.soft', 'Reading the log…') : h('section.panel', { 'aria-label': whole ? 'Conversations' : 'Requests' }, r.total ? (whole ? talks(all) : list(all, sort)) : h('div.nothing', h('p', shown === 'failed' ? 'Nothing failed in this period.' : shown === 'again' ? 'Nothing was read again in this period, as far as the servers say what comes from their caches.' : `No ${whole ? 'conversation' : 'request'}${filtersOn ? ' matches these filters' : ' in this period'}.`),
         h('.buttons', filtersOn && h('button', { type: 'button', onclick: clear }, 'Clear filters'), h('a.button', { href: '#/try' }, 'Try models'), h('a.button', { href: '#/machines' }, 'Machines'))),
@@ -72,11 +72,15 @@ export function requests() {
 
 /** The columns that can be sorted say so in their heading. */
 const sorts = { 'First token': 'first', Took: 'slow' }
-const list = (all, by) => table(['When', 'Asked for', 'By', '#Read', '#Written', '#First token', '#Took'], all.map((r) => [
-  h('button.link', { 'aria-label': `Open the request at ${when(r.at)}`, onclick: (e) => { e.stopPropagation(); request(r) } }, when(r.at)), went(r),
-  h('div', r.client, (r.run || r.task) && h('span.small', ` ${[r.run, r.task].filter(Boolean).join(', ')}`)),
-  h('div', count(r.in), r.again && h('.again', { title: againShort(r.again) }, `${count(r.again.tokens)} again`)), count(r.out), r.firstMs ? span(r.firstMs) : '–', span(r.ms)]), '.blocks', (i) => request(all[i]),
-(t) => t === 'When' ? { on: !by, act: () => set({ sort: '' }) } : sorts[t] && { on: by === sorts[t], act: () => set({ sort: by === sorts[t] ? '' : sorts[t] }) })
+function list(all, by) {
+  const longest = Math.max(1, ...all.map((r) => r.ms))
+  return table(['When', 'Asked for', 'By', '#Read', '#Written', '#First token', '#Took'], all.map((r) => [
+    h('button.link', { 'aria-label': `Open the request at ${when(r.at)}`, onclick: (e) => { e.stopPropagation(); request(r) } }, when(r.at)), went(r),
+    h('div', r.client, (r.run || r.task) && h('span.small', ` ${[r.run, r.task].filter(Boolean).join(', ')}`)),
+    h('div', count(r.in), r.again && h('.again', { title: againShort(r.again) }, `${count(r.again.tokens)} again`)), count(r.out), r.firstMs ? span(r.firstMs) : '–',
+    h('span.duration', timingBar(r, longest), span(r.ms))]), '.blocks.request-list', (i) => request(all[i]),
+    (t) => t === 'When' ? { on: !by, act: () => set({ sort: '' }) } : sorts[t] && { on: by === sorts[t], act: () => set({ sort: by === sorts[t] ? '' : sorts[t] }) })
+}
 const jobs = { embeddings: 'embeddings', rerank: 'ranking', speech: 'speech', transcription: 'transcription', translation: 'translation', image: 'a picture', 'image-edit': 'a picture' }
 const went = (r) => h('.went', h('b', r.asked), r.model && r.model !== r.asked && [icon('to'), h('span', r.model)], r.machine && h('span.small', 'on ' + r.machine), r.job && h('span.small', `for ${jobs[r.job] || r.job}`), r.trial === 'new' && h('span.small', 'on trial'), r.error && h('span.why' + (r.status === 499 ? '.soft' : '.failing'), r.error), r.limit && r.by && h('button.link', { type: 'button', onclick: (e) => { e.stopPropagation(); openLimit(r.by, r.limit) } }, 'Change limit'))
 
@@ -90,15 +94,48 @@ export const table = (heads, rows, more = '', open, sort) => h('.scroll', { tabi
 
 // One request ------------------------------------------------------------------------------------------------------------
 
+export const outcome = (r) => r.status === 499 ? 'Cancelled' : r.error || r.status !== 200 ? 'Failed' : 'Answered'
+export const speed = (r) => r.out >= 24 && r.firstMs > 0 && r.ms > r.firstMs ? rate((r.out - 1) * 1000 / (r.ms - r.firstMs)) : ''
+
+// FirstMs includes time spent before the final server. Attempts may overlap; don't add up path times.
+const phaseNames = { routing: 'Before final server', waiting: 'Waiting for first token', writing: 'After first token', unsplit: 'No first-token timing' }
+function phases(r) {
+  const first = Math.min(r.ms, r.firstMs || r.ms), before = Math.min(first, r.before || 0)
+  return [['routing', before], [r.firstMs ? 'waiting' : 'unsplit', first - before], ['writing', r.ms - first]].filter(([, ms]) => ms > 0)
+}
+export function timingKey(rows) {
+  const present = new Set(rows.flatMap((r) => phases(r).map(([part]) => part)))
+  return h('.legend.timing-key', Object.entries(phaseNames).map(([k, label]) => present.has(k) && h('span', h('i.' + k), label)))
+}
+
+export function timingBar(r, total, offset = 0) {
+  return h('span.timing-bar', { 'aria-hidden': 'true' }, h('span', { style: { transform: `translateX(${offset / total * 100}%) scaleX(${r.ms / total})` } },
+    phases(r).map(([part, ms]) => h('i.' + part, { style: { flex: String(ms) } }))))
+}
+
+function timing(r) {
+  const until = r.firstMs > 0 && r.before > 0 ? `First token at ${span(r.firstMs)}` : ''
+  return h('.timing', h('.over2', h('h3', 'Timing'), h('strong', span(r.ms), ' total')),
+    r.ms > 0 && [timingBar(r, r.ms), h('dl.timing-parts', phases(r).map(([part, ms]) => h('div', h('dt', h('i.' + part), phaseNames[part]), h('dd', span(ms))))),
+      until && h('p.small.soft', until)])
+}
+
 /** One request: where it went, and why. back leads to where it was opened from. */
 export function request(r, back) {
-  const facts = [['Asked for', r.asked], ['By', [r.client, r.agent].filter(Boolean).join(', ')], ['Run', r.run], ['Task', r.task],
+  const result = outcome(r), cancelled = result === 'Cancelled', failed = result === 'Failed'
+  const facts = [['Agent', r.agent], ['Run', r.run], ['Task', r.task], ['For', jobs[r.job]],
     ['Effort requested', r.effortRequested], ['Effort sent', r.effortSent || (r.effortRequested && 'not sent')], ['Effort note', r.effortNote],
-    ['For', jobs[r.job]], ['Read', r.in ? `${count(r.in)} tokens${r.cached ? `, ${Math.round(r.cached / r.in * 100)}% from a cache` : ''}` : ''], ['Wrote', r.out ? `${count(r.out)} tokens${r.tools ? ', using tools' : ''}` : ''],
-    ['First token', r.firstMs ? 'after ' + span(r.firstMs) : ''], ['Took', span(r.ms)], ['Left out', r.without && `${listed(r.without, 9)}, which this model doesn’t take`], ['Speed', r.out >= 24 && r.firstMs && r.ms > r.firstMs ? rate((r.out - 1) * 1000 / (r.ms - r.firstMs)) : ''], ['Cost', r.cloud || r.cost ? bill({ cost: r.cost, unpriced: !r.priced }) : '']]
-  const steps = [...(r.path || []).map((s) => h('li', h('b', s.model), s.machine && ` on ${s.machine}`, ` ${s.what}`, s.ms > 0 && !s.what.startsWith('said nothing') ? `, after ${span(s.ms)}` : '')),
-    r.model ? h('li' + (r.error ? '.failing' : '.ready'), h('b', r.model), ` on ${r.machine} `, r.error ? 'failed. ' + r.error : 'answered', r.trial === 'new' && !r.error && `, which is on trial for ${r.asked}`, r.queued && !r.error ? ', though it was full, so it may have waited its turn' : '') : h('li.failing', r.error)]
-  sheet(() => pane({ title: `${r.asked}, ${new Date(r.at).toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${clock(r.at)}`, sub: r.why ? ['auto took it for ', h('b', r.why.split(': ')[0]), ', because ' + r.why.split(': ').slice(1).join(': ') + '.'] : `Asked by ${r.client}`,
-    body: [h('.stack', h('h3', 'Where it went'), h('ol.way', steps), r.again && h('p.busy', againLong(r))), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v))))],
+    ['Left out', r.without?.length && `${listed(r.without, 9)}, which this model doesn’t take`], ['Cost', r.cloud || r.cost ? bill({ cost: r.cost, unpriced: !r.priced }) : '']].filter(([, v]) => v)
+  const volume = [['Tokens read', r.in && count(r.in)], ['From cache', r.in && `${count(r.cached)} (${Math.round(100 * r.cached / r.in)}%)`],
+    ['Tokens written', r.out && count(r.out)], ['Speed', speed(r)]].filter(([, v]) => v)
+  const steps = [h('li.origin', h('b', r.client), ' asked for ', h('b', r.asked)),
+    ...(r.path || []).map((s) => h('li', h('b', s.model), s.machine && ` on ${s.machine}`, ` ${s.what}`, s.ms > 0 && !s.what.startsWith('said nothing') ? `, after ${span(s.ms)}` : '')),
+    h('li.' + (cancelled ? 'soft' : failed ? 'failing' : 'ready'), r.model && [h('b', r.model), r.machine && ` on ${r.machine}`],
+      r.error && h('p', r.error), r.trial === 'new' && !r.error && `, on trial for ${r.asked}`, r.queued && !r.error && '. The server was full, so the request may have waited.',
+      !r.error && !r.model && result)]
+  const details = (items, extra = '') => items.length > 0 && h('dl.facts2' + extra, items.map(([k, v]) => h('div', h('dt', k), h('dd', v))))
+  sheet(() => pane({ title: r.asked, sub: [status(cancelled ? 'off' : failed ? 'failing' : 'ready', result), ` · ${when(r.at)}`, r.status > 0 && ` · HTTP ${r.status}`],
+    body: [timing(r), h('.stack.route-trace', h('h3', 'Where it went'), r.why && h('p.soft', 'Auto chose ', h('b', r.why.split(': ')[0]), r.why.includes(': ') && ` because ${r.why.split(': ').slice(1).join(': ')}`, '.'),
+      h('ol.way', steps)), details(volume, '.volume'), r.tools && h('p.small', 'The model used tools.'), r.again && h('p.busy', againLong(r)), details(facts)],
     foot: [h('button.main', { type: 'button', onclick: shut }, 'Done'), r.limit && r.by && h('button', { type: 'button', onclick: () => openLimit(r.by, r.limit) }, 'Change limit'), (back || r.talk) && h('button.plain', { type: 'button', onclick: back || (() => talk(r.talk)) }, back ? 'Back to the conversation' : 'Its conversation')] }))
 }

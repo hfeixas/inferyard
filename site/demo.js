@@ -54,7 +54,7 @@ function selectedMachine() {
 function controls() {
   const key = route()
   $('notice').textContent = key === 'try' ? 'Use a sample question to compare scripted replies. No prompt leaves this tab.'
-    : 'Simulated traffic. Changes stay in this tab until you refresh.'
+    : 'Try a request or take a machine offline. Refresh to reset.'
   $('controls').hidden = key === 'try'
   options($('client'), state.board.keys.map(k => [k.id, k.name]))
   options($('route'), askable().map(name => [name, name]))
@@ -130,7 +130,7 @@ function navigate() {
       a.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     } else a.removeAttribute('aria-current')
   }
-  scrollTo(0, 0)
+  $('workspace').scrollTop = 0
   page.load()
 }
 

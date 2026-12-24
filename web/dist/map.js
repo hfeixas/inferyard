@@ -31,7 +31,14 @@ export function lines() {
   const map = document.querySelector('.map'), box = map?.getBoundingClientRect(), was = map?.querySelector('svg.lines'), style = map && getComputedStyle(map)
   if (!box?.width || !style || style.display !== 'grid') return was?.remove()
   const stacked = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length === 2
-  const svg = shape('svg', { class: 'apart lines', 'aria-hidden': 'true' }), cards = [...map.querySelectorAll('[data-model]')].filter((e) => e.offsetHeight)
+  const svg = was || shape('svg', { class: 'apart lines', 'aria-hidden': 'true' }), cards = [...map.querySelectorAll('[data-model]')].filter((e) => e.offsetHeight)
+  // Preserve other routes (and their in-flight packets) when just one connection changes.
+  const previous = svg.routes || new Map(), routes = new Map()
+  const draw = (key, signature, create) => {
+    const old = previous.get(key), node = old?.signature === signature ? old : create()
+    node.signature = signature
+    routes.set(key, node)
+  }
   const middle = (e) => { const r = e.getBoundingClientRect(); return r.top - box.top + r.height / 2 }
   const plan = [], lanes = [], arrive = new Map()
   for (const card of map.querySelectorAll('[data-alias]')) {
@@ -45,7 +52,7 @@ export function lines() {
     }
     if (name !== 'auto' && !all.some(([, e]) => e.first) && !isAuto(state.aliases.find((a) => a.name === name)?.targets[0] || '')) {
       const d = stacked ? `M${x1 + 8} ${from - 5}l10 10m0 -10l-10 10` : `M${x1} ${from}h20m4 -5l10 10m0 -10l-10 10`
-      svg.append(shape('path', { class: 'nowhere', d }))
+      draw(name, d, () => shape('path', { class: 'nowhere', d }))
     }
   }
   lanes.sort((a, b) => b.down - a.down || (a.down ? b.y1 - a.y1 : a.y1 - b.y1)).forEach((l, i) => { l.at = i })
@@ -69,23 +76,63 @@ export function lines() {
       const gap = Math.min(18, (x2 - x1 - 60) / Math.max(1, lanes.length - 1)), x = x1 + 28 + p.lane.at * gap, r = Math.min(12, Math.abs(y2 - y1) / 2), s = y2 > y1 ? 1 : -1
       d = Math.abs(y2 - y1) < 1.5 ? `M${x1} ${y1}H${x2}` : `M${x1} ${y1}H${x - r}Q${x} ${y1} ${x} ${y1 + s * r}V${y2 - s * r}Q${x} ${y2} ${x + r} ${y2}H${x2}`
     }
-    const g = shape('g', { 'data-from': p.name, 'data-to': p.to.dataset.model })
-    g.append(shape('path', { d, stroke, 'stroke-width': wide ? 4 : 2, 'stroke-dasharray': wide ? 'none' : '0.1 6' }))
-    if (p.now) g.append(shape('path', { d, class: 'moving' }))
-    for (const [cx, cy] of [[x1, y1], [x2, y2]]) g.append(shape('circle', { cx, cy, r: wide ? 5 : 3.5, stroke, 'stroke-width': wide ? 3 : 2 }))
-    svg.append(g)
+    const to = p.to.dataset.model
+    draw(p.name + '\n' + to, `${d} ${stroke} ${wide} ${!!p.now}`, () => {
+      const g = shape('g', { 'data-from': p.name, 'data-to': to })
+      g.append(shape('path', { d, stroke, 'stroke-width': wide ? 4 : 2, 'stroke-dasharray': wide ? 'none' : '0.1 6' }))
+      for (const [cx, cy] of [[x1, y1], [x2, y2]]) g.append(shape('circle', { cx, cy, r: wide ? 5 : 3.5, stroke, 'stroke-width': wide ? 3 : 2 }))
+      if (p.now) {
+        g.append(shape('circle', { cx: x2, cy: y2, r: 2.5, class: 'signal', fill: stroke }))
+        g.append(shape('circle', { r: 4.5, class: 'moving', fill: stroke, style: `offset-path:path("${d}")` }))
+      }
+      return g
+    })
   }
-  svg.drawn = svg.innerHTML
-  if (was?.drawn !== svg.drawn) { was?.remove(); map.prepend(svg) } // left alone when nothing moved, so its dots don't start over
+  for (const [key, node] of previous) if (routes.get(key) !== node) node.remove()
+  let next = svg.firstChild
+  for (const node of routes.values()) {
+    if (node !== next) svg.insertBefore(node, next)
+    next = node.nextSibling
+  }
+  svg.routes = routes
+  if (!was) map.prepend(svg)
   light(map)
 }
 
-/** Under the mouse or the keyboard, a name's lines stand out, or those that lead to a model. */
+const hover = matchMedia('(hover:hover) and (pointer:fine)')
+
+// Match the gateway's aliasFor: exact beats wildcard, then longest prefix wins.
+function aliasFor(asked) {
+  if (isAuto(asked)) return 'auto'
+  let best = ''
+  for (const { name } of state.aliases) {
+    if (name === asked) return name
+    if (name.endsWith('*') && name.length > best.length && asked.startsWith(name.slice(0, -1))) best = name
+  }
+  return best
+}
+/** A historical request can point to a deployment that's no longer wired up. Never invent a wire. */
 export function light(map) {
-  const at = map.querySelector('[data-alias]:hover,[data-model]:hover') || map.querySelector(':is([data-alias],[data-model]):is(:focus-visible,:has(:focus-visible))')
-  const all = [...map.querySelectorAll('svg.lines g')], mine = at ? all.filter((g) => 'alias' in at.dataset ? g.dataset.from === at.dataset.alias : g.dataset.to === at.dataset.model) : []
-  map.querySelector('svg.lines')?.classList.toggle('looking', mine.length > 0)
-  for (const g of all) g.classList.toggle('lit', mine.includes(g))
+  const at = (!map.keyboard && hover.matches && map.querySelector('[data-alias]:hover,[data-model]:hover')) || map.querySelector(':focus-visible')?.closest('[data-alias],[data-model]')
+  const pick = !at && map.querySelector('.traffic')?.selection, r = pick && pick.rows[pick.index]
+  const name = at?.dataset.alias || (r?.asked && aliasFor(r.asked))
+  const to = at?.dataset.model || (r?.place && r.place + ' ' + r.model)
+  const cloud = r?.place && 'cloud ' + r.place
+  const svg = map.querySelector('svg.lines')
+  if (!svg) return
+  let any = false
+  const connected = new Set()
+  for (const g of svg.querySelectorAll('g')) {
+    const destination = to === g.dataset.to || cloud === g.dataset.to
+    const lit = r ? name === g.dataset.from && destination : name === g.dataset.from || destination
+    g.classList.toggle('lit', lit)
+    if (lit) { connected.add(g.dataset.to); connected.add(g.dataset.from); any = true }
+  }
+  svg.classList.toggle('looking', any)
+  for (const node of map.querySelectorAll('[data-alias],[data-model]')) {
+    const id = node.dataset.alias || node.dataset.model
+    node.classList.toggle('traced', connected.has(id) || (!!r && (id === name || id === to || id === cloud)))
+  }
 }
 
 /** Pulls the end of a name's line to another model. done gets the model it was let go on; a plain click calls click. */

@@ -1,12 +1,20 @@
 // What every page is made of. No framework and no build step: these files are what runs.
 export const $ = (id) => document.getElementById(id)
 export const dialog = $('dialog')
-export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, problems: [], hours: 24, clientName: '', keyless: false, name: '', secret: '', join: '', made: '', heard: null }
+export const state = { machines: null, clouds: [], aliases: [], auto: [], autoUse: null, autoNow: null, board: null, usage: null, requests: null, recent: null, problems: [], hours: 24, clientName: '', keyless: false, name: '', secret: '', join: '', made: '', heard: null }
 /** Set by app.js: render draws the page again, load asks the gateway for news first. */
 export const page = { render() {}, async load() {}, door() {} }
 // The public demo reuses these views with an in-memory gateway and no browser storage.
 export const demo = document.documentElement.hasAttribute('data-demo')
 
+// focusin/out bubble, but browsers don't generally expose onfocusin/out properties.
+// Bind once on the retained element and forward to its latest handler after settle().
+function bind(el, key, fn) {
+  if ((key === 'onfocusin' || key === 'onfocusout') && !(key in el)) {
+    el.addEventListener(key.slice(2), (event) => el[key]?.(event))
+  }
+  el[key] = fn
+}
 /** An element: h('p.soft', {title}, 'text', child…). Text is always text, never markup. */
 export function h(tag, props, ...kids) {
   const [name, ...classes] = tag.split('.')
@@ -14,7 +22,7 @@ export function h(tag, props, ...kids) {
   if (classes.length) el.className = classes.join(' ')
   if (props instanceof Node || typeof props !== 'object' || props === null || Array.isArray(props)) { kids.unshift(props); props = {} }
   for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith('on')) { el[k] = v; (el.does ||= []).push(k) } // a property, so that settle can hand it on
+    if (k.startsWith('on')) { bind(el, k, v); (el.does ||= []).push(k) }
     else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x)
     else if (v === true) el.setAttribute(k, '')
     else if (v !== false && v !== undefined && v !== null) el.setAttribute(k, v)
@@ -24,6 +32,7 @@ export function h(tag, props, ...kids) {
 }
 
 const shapes = {
+  pause: 'M5 3v10M11 3v10', play: 'M4 2.5L13 8l-9 5.5z',
   copy: 'M6 6V3.5A1.5 1.5 0 0 1 7.5 2h5A1.5 1.5 0 0 1 14 3.5v5a1.5 1.5 0 0 1-1.5 1.5H10M3.5 6h5A1.5 1.5 0 0 1 10 7.5v5A1.5 1.5 0 0 1 8.5 14h-5A1.5 1.5 0 0 1 2 12.5v-5A1.5 1.5 0 0 1 3.5 6z',
   limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
   bell: 'M8 2a4 4 0 0 0-4 4c0 3.5-1.5 4.5-1.5 5.5h11c0-1-1.5-2-1.5-5.5a4 4 0 0 0-4-4zM6.5 13.8h3', save: 'M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10',
@@ -46,7 +55,7 @@ export function settle(old, fresh) {
   if (old.nodeType === 3) { if (old.data !== fresh.data) old.data = fresh.data; return }
   for (const { name } of [...old.attributes]) if (!fresh.hasAttribute(name) && !(name === 'open' && old.nodeName === 'DETAILS')) old.removeAttribute(name) // what you unfolded stays so
   for (const { name, value } of [...fresh.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value)
-  for (const k of new Set([...(old.does || []), ...(fresh.does || [])])) old[k] = fresh[k]
+  for (const k of new Set([...(old.does || []), ...(fresh.does || [])])) bind(old, k, fresh[k])
   old.does = fresh.does
   if (old.nodeName === 'svg') { if (old.innerHTML !== fresh.innerHTML) old.innerHTML = fresh.innerHTML; return }
   const wanted = new Set([...fresh.childNodes].map(key))
@@ -84,8 +93,10 @@ export function toast(text, undo) {
   undoLast = action
   box.showPopover() // again, so that it lies above a panel
   box.replaceChildren(h('span', text), ...(action ? [h('button', { type: 'button', title: 'Undo (⌘Z or Ctrl+Z)', onclick: action }, 'Undo')] : []))
-  box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer)
-  box.onpointerleave = box.onfocusout = wait
+  box.onpointerenter = () => clearTimeout(toastTimer)
+  box.onpointerleave = wait
+  bind(box, 'onfocusin', box.onpointerenter)
+  bind(box, 'onfocusout', wait)
   wait()
 }
 /** Takes back what the visible toast says can be taken back. False when there is nothing to undo. */
@@ -115,7 +126,13 @@ export const count = (n) => {
 }
 /** Dollars. Small amounts keep two figures that say something. */
 export const money = (n) => '$' + (n >= 1000 ? Math.round(n).toLocaleString() : n === 0 ? '0' : n >= 0.1 ? n.toFixed(2).replace('.00', '') : n < 1e-6 ? '0.000001' : +n.toFixed(Math.min(6, 1 - Math.floor(Math.log10(n)))))
-export const span = (ms) => ms < 950 ? ms + ' ms' : ms < 59500 ? (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'
+export function span(ms) {
+  if (ms < 950) return ms + ' ms'
+  if (ms < 9950) return (Math.round(ms / 100) / 10).toFixed(1) + ' s'
+  if (ms < 59500) return Math.round(ms / 1000) + ' s'
+  const seconds = Math.round(ms / 1000)
+  return Math.floor(seconds / 60) + ' min ' + seconds % 60 + ' s'
+}
 export const rate = (n) => (n < 100 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n).toLocaleString()) + ' tok/s'
 export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 export const listed = (all, most = 3) => all.length > most ? `${all.slice(0, most).join(', ')} and ${all.length - most} more` : all.join(', ').replace(/, ([^,]*)$/, ' and $1')
@@ -136,7 +153,7 @@ export function status(kind, word = words[kind]) {
 }
 
 /** How much of a limit is used. */
-export const meter = (used, most) => h('span.meter' + (used >= most ? '.spent' : used >= most * 0.8 ? '.near' : ''), { 'aria-hidden': 'true' }, used > 0 && h('i', { style: { width: Math.min(100, used / most * 100) + '%' } }))
+export const meter = (used, most) => h('span.meter' + (used >= most ? '.spent' : used >= most * 0.8 ? '.near' : ''), { 'aria-hidden': 'true' }, h('i', { style: { transform: `scaleX(${used > 0 && most ? Math.min(1, used / most) : 0})` } }))
 
 // Side panels and questions ----------------------------------------------------------------------------------------------
 
