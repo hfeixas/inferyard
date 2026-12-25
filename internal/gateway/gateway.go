@@ -43,6 +43,7 @@ type Gateway struct {
 	doors     *doors
 	watcher   *watcher
 	catalogue *catalogue
+	market    marketplace
 	accounts  *accounts
 	oidc      *oidcClient
 	log       *slog.Logger
@@ -84,6 +85,7 @@ func NewWithOIDC(dir, version string, log *slog.Logger, oidc OIDCConfig) (g *Gat
 		return nil, nil, err
 	}
 	g = &Gateway{store: store, fleet: newFleet(store), ledger: l, gate: gate, health: newHealth(), scales: newScales(), recalls: newRecalls(), talks: talks, again: again, paths: paths{at: map[string]map[string]int{}}, events: &events{to: map[chan message]bool{}, over: make(chan struct{})}, doors: newDoors(), watcher: newWatcher(dir), catalogue: newCatalogue(dir), log: log, version: version, identity: identity}
+	g.market.init(dir)
 	g.fleet.speeds, g.fleet.tools, g.fleet.answered, g.fleet.health = l.speed, l.usesTools, l.answered, g.health
 	g.fleet.changed = func() { g.events.say("fleet", nil) }
 	g.fleet.limit, g.fleet.catalogue = gate.full, g.catalogue
@@ -166,6 +168,7 @@ func (g *Gateway) Handler() http.Handler {
 		mux.HandleFunc(how+" /api/tell", g.admin(g.tell))
 	}
 	mux.HandleFunc("GET /api/live", g.admin(g.live))
+	g.marketRoutes(mux)
 	mux.HandleFunc("POST /api/preview", g.admin(g.preview))
 	mux.HandleFunc("PUT /api/policy", g.admin(g.setPolicy))
 	mux.HandleFunc("GET /api/events", g.reads(func(w http.ResponseWriter, r *http.Request) {

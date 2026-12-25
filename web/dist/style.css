@@ -725,7 +725,7 @@ dialog.ask{border:1px solid var(--rule);border-radius:6px;padding:24px;width:min
 #toast button:hover{background:color-mix(in srgb,var(--bg) 16%,transparent);border-color:color-mix(in srgb,var(--bg) 50%,transparent);color:inherit}
 .panel.failure{max-width:520px;margin:12vh auto 0;padding:32px;display:grid;gap:16px;border-radius:6px}
 .panel.failure h1{font-size:46px}
-.loading{margin:16vh auto 0;max-width:420px;text-align:center;color:var(--soft)}
+main>p.loading{margin:16vh auto 0;max-width:420px;text-align:center;color:var(--soft)}
 
 /* Sign in: a two-panel dispatch card */
 .door{max-width:920px;margin:8vh auto 0;display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);padding:0;overflow:hidden;border-radius:8px;border-color:var(--rule);background:var(--panel);box-shadow:0 30px 90px light-dark(#1014191f,#000000b0)}

@@ -1,5 +1,5 @@
 // Package agent runs on each machine: it finds the inference servers there, tells the gateway about them, and passes the
-// gateway's requests on to them. It reaches nothing but the servers it found, and their keys never leave the machine.
+// gateway's requests on to them. Their keys never leave the machine. Managing marketplace builds is opt-in.
 package agent
 
 import (
@@ -51,6 +51,8 @@ type Options struct {
 	Version string
 	// Keys by port, for servers that want one.
 	Keys map[int]string
+	// MarketDir opts this machine into managed installations and serving. Empty means discovery only.
+	MarketDir string
 	// Skip these ports: the gateway's own, when it is on this machine.
 	Skip map[int]bool
 	Log  *slog.Logger
@@ -84,6 +86,7 @@ type Agent struct {
 	taken   chan struct{} // closed while the gateway takes this machine's reports
 
 	sending sync.Mutex // one report at a time, or an older one could arrive last and stand
+	yard    device
 }
 
 // check is what one test of a model showed.
@@ -136,6 +139,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.wrong != nil {
 		return a.wrong
 	}
+	defer a.yard.shutdown()
 	header := http.Header{"Authorization": {"Bearer " + a.key}, "X-Machine": {a.o.ID}}
 	a.scan(ctx)
 	connected := true
@@ -506,6 +510,10 @@ var passed = map[string]bool{
 
 // ServeHTTP answers the gateway: /s/<port>/v1/… goes to the server on that port, if it is one we found.
 func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !a.o.Plain && strings.HasPrefix(r.URL.Path, "/yard/") {
+		a.market(w, r)
+		return
+	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/s/")
 	port, path, _ := strings.Cut(rest, "/")
 	n, err := strconv.Atoi(port)

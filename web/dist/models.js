@@ -2,7 +2,7 @@
 import { demo, age, answers, anyAuto, ago, api, cloudChat, copy, COSTS, count, dialog, engine, h, icon, inCloud, isAuto, latest, listed, live, offered, page, pane, plural, rate, redraw, sheet, shut, state, status, still, stops, toast } from './ui.js'
 import { held, limit, limitForModel, rowOf } from './limits.js'
 import { cost, prices } from './prices.js'
-import { welcome } from './machines.js'
+import { commands, welcome } from './machines.js'
 import { called } from './clouds.js'
 import { capabilities, factsFor, summary } from './capabilities.js'
 import { colour, light, pull } from './map.js'
@@ -95,7 +95,7 @@ export function palette() {
     ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
     ...(typed ? byName().map((a) => ({ group: 'Trial', id: 'trial ' + a.name, text: a.trial ? `The trial for ${a.name}` : `Try another model for ${a.name}`, note: a.trial ? a.trial.model : 'on some of its conversations', act: () => trial(button(a), a.name) })) : []),
     ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
-    ...[['Live traffic', '#/live'], ['Models', '#/'], ['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
+    ...[['Live traffic', '#/live'], ['Models', '#/'], ...demo ? [] : [['Marketplace · engines and Hugging Face models', '#/market']], ['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
 
 // What needs a look ------------------------------------------------------------------------------------------------------
@@ -213,7 +213,7 @@ function model(m, s, x) {
     h('.facts', h('span', engine(s)), sorts[x.kind] && h('span', h('b', sorts[x.kind])), tokenLimit(x.context, ' context'), tokenLimit(x.output, ' max output'),
       busy && h('span', busy[1] <= 12 && h('span.slots', { 'aria-hidden': 'true' }, Array.from({ length: busy[1] }, (_, i) => h('i' + (i < busy[0] ? '.on' : '')))), h('b', `${busy[0]} of ${busy[1]}`), ' in use', waiting > 0 && `, ${waiting} waiting`),
       x.speed.write > 0 && h('span', 'writes ', h('b', rate(x.speed.write))), x.speed.read > 0 && h('span', 'reads ', h('b', rate(x.speed.read))),
-      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`), editCapabilitiesFor(m, s, x)),
+      now.length + next.length > 0 && h('span.used', now.length ? `used by ${listed(now)}` : `fallback for ${listed(next)}`), tried.length > 0 && h('span', `on trial for ${listed(tried)}`), editCapabilitiesFor(m, s, x), x.loaded && commands(m, s, x)),
     (x.resting || x.spent) && h('p.why', x.resting || x.spent, ' Requests go elsewhere if they can.', x.spent && [' ', h('button.link', { type: 'button', onclick: () => limitForModel(x.id, m.id) }, 'Change limit')]))
 }
 
@@ -226,7 +226,7 @@ function detail(place, id) {
     const { m, s, x } = l, row = rowOf('model ' + x.id.toLowerCase()), now = load(s)
     const facts = [['Machine', m.name], ['Engine', engine(s)], ['Port', String(s.port)], ...factsFor(x), ['Writes', x.speed.write && rate(x.speed.write)], ['Reads', x.speed.read && rate(x.speed.read)],
       ['In use', now && `${now[0]} of ${now[1]}`], ['Waiting', s.load?.waiting > 0 && String(s.load.waiting)], ['Last answered', x.answered && ago(x.answered)], ['Started', x.since && ago(x.since)], ['For', sorts[x.kind]], ['Used by', x.aliases.length > 0 && listed(x.aliases, 6)]]
-    return pane({ title: x.id, sub: `On ${m.name}`, body: [h('.stack.tight', status(how(l)), (x.resting || x.spent) && h('p', (x.resting || x.spent) + ' Requests go elsewhere if they can.')), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))), !demo && h('div', editCapabilitiesFor(m, s, x)), held(row)],
+    return pane({ title: x.id, sub: `On ${m.name}`, body: [h('.stack.tight', status(how(l)), (x.resting || x.spent) && h('p', (x.resting || x.spent) + ' Requests go elsewhere if they can.')), h('dl.facts2', facts.filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))), !demo && h('.buttons', editCapabilitiesFor(m, s, x), commands(m, s, x)), held(row)],
       foot: [h('button.main', { type: 'button', onclick: () => dialog.close() }, 'Done'), x.kind === 'chat' && h('a.button', { href: tryIt(m, x) }, 'Try it'), row && h('button', { type: 'button', onclick: () => limit(row) }, 'Limits'), h('a.button.end', { href: '#/requests?model=' + encodeURIComponent(x.id) }, 'Its requests')] })
   }, { live: true })
 }

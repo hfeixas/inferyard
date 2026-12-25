@@ -69,7 +69,7 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 - **Tells you when something is down.** Give it a webhook from Slack, Discord, Google Chat or Mattermost, or an ntfy.sh topic
   for your phone. [Prometheus](#watching-it) can read it too, and usage downloads as a file.
 
-It never starts, stops or changes a model server.
+By default, it leaves existing servers alone. To install engines and serve models from the dashboard, [opt a machine into Market](#market).
 
 ## Start
 
@@ -112,6 +112,38 @@ a stopped one too. Programs that aren't model servers are asked once or twice, a
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
 
+## Market
+
+On **Models** or **Machines**, choose **Run commands** to see how a local engine started and, for a shared chat model,
+how to call it through the gateway. Only administrators can read these. The agent shows recognized arguments up to the
+first private or unknown one. A container, wrapper or another user's process may have no readable command.
+
+To allow deployments, start the agent as an unprivileged user with its usual options plus `--manage`:
+
+```sh
+inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join --manage
+```
+
+This trusts gateway administrators to run the catalog's binaries and load third-party weights as the agent user.
+Use a dedicated account, check model publishers and licenses, and use HTTPS for remote administration. `--plain` cannot
+be combined with `--manage`.
+
+1. In **Market**, choose a target device. **Download** saves a pinned llama.cpp or KoboldCpp release on the gateway.
+   **Push to device** sends it through the agent tunnel. Both sides verify its SHA-256. Choose a CPU, Vulkan or Metal
+   build that matches the hardware and drivers. The device needs no direct Internet access.
+2. Search **Hugging Face models** by name or `owner/repository`. **View files** shows public, single-file GGUF weights,
+   smallest first. **Download to device** streams the selected revision through the gateway. The agent checks its size,
+   SHA-256 and GGUF header before adding it to the device. Allow extra RAM for the context and engine.
+3. Pick installed weights, engine and context. **Serve model** starts a loopback server and waits for discovery.
+   **Try it** sends a request; **Use for…** connects an existing client name. **Switch model** replaces only the one
+   server started by this agent. It interrupts active requests and tries to restart the previous command if loading fails.
+   Switching does not rewrite client names. Other servers keep running.
+
+**Stop engine** or shutting down the agent ends the managed process. Installed files stay under `market/` in the agent
+data directory; select them to serve again. **Remove weights** frees space for a model not in use. Downloads continue
+when the browser closes, but not across gateway restarts. The gateway keeps engine archives under `engines/` in its data
+directory. The gateway and agent need matching catalog versions.
+
 ## Clouds
 
 **Add a cloud** on the Machines page takes a key for OpenAI, Anthropic, OpenRouter, Azure AI Foundry, Google Gemini, Mistral,
@@ -131,7 +163,7 @@ A cloud that is reached through a proxy on one of your machines, such as LiteLLM
 
 What the agent reads from each, besides its list of models. "Busy" is how many requests are running and waiting, and
 "slots" how many it takes at once. Every row has a test built from the answers the engine's own documentation or source
-shows. Beyond reading, the agent sends short test requests to see that a model answers. It never loads, unloads or changes one.
+shows. Beyond reading, the agent sends short test requests to see that a model answers. Discovery never changes a server.
 
 <details>
 <summary>All 34 engines, and what is read from each</summary>
@@ -204,8 +236,9 @@ the menu at the top right signs out every other browser and makes a new admin ke
 The gateway stores only a hash of each of these keys. A cloud's key it has to send, so that is kept as it is, in
 `accounts.json` in the gateway's folder, which only the user it runs as can read. It goes to that cloud alone, never along when
 a cloud sends a request elsewhere, and is in no page, log or answer. Leave that file out of backups that others can read. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
-Keys that already work from there go on working. An agent passes on only requests to a model, and only to servers it found
-itself; the gateway can't use it to reach anything else on the machine.
+Keys that already work from there go on working. An agent forwards model requests only to servers it found itself.
+[Market](#market) uses a separate set of actions, not a remote shell. The agent accepts only built-in engine releases,
+not executable paths, arbitrary flags or download URLs.
 
 ## Sign in with Microsoft Entra ID
 

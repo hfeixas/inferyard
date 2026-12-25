@@ -3,6 +3,7 @@ import { alerts, readAlerts } from './alerts.js'
 import { $, api, code, copy, dialog, h, icon, offered, page, plural, redraw, settle, state, status, sure, takeBack, toast } from './ui.js'
 import { limits } from './limits.js'
 import { machines } from './machines.js'
+import { market, leaveMarket } from './market.js'
 import { lines } from './map.js'
 import { models, palette } from './models.js'
 import { clearComparison, newer, readProblems, requests } from './requests.js'
@@ -13,7 +14,7 @@ import { tools } from './tools.js'
 import { compare, tried } from './try.js'
 import { readUsage, usage } from './usage.js'
 
-const main = $('main'), pages = { live: livePage, '': models, try: compare, requests, usage, limits, tools, machines }
+const main = $('main'), pages = { live: livePage, '': models, market, try: compare, requests, usage, limits, tools, machines }
 const route = () => { const r = location.hash.replace(/^#\/?|\?.*$/g, '').replace(/^connect$/, 'tools'); return location.hash && Object.hasOwn(pages, r) ? r : 'live' }
 
 let authMethods
@@ -108,7 +109,7 @@ page.door = (said = '') => {
   $('status').hidden = true
   if (dialog.open) dialog.close()
   source?.close(); source = null
-  closeLive(); clearComparison()
+  closeLive(); clearComparison(); leaveMarket(true)
   state.machines = state.recent = displayed = null
   shown = ++asked // a fleet read already in flight must not reopen the signed-out page
   const err = h('p.err', { role: 'alert', id: 'door-err' }, said), go = h('button.main', { type: 'submit' }, 'Sign in')
@@ -231,6 +232,7 @@ setInterval(() => { if (state.machines && !document.hidden && !$('top').hidden) 
 addEventListener('resize', lines)
 addEventListener('hashchange', () => {
   if (location.hash.startsWith('#/open/')) return location.reload()
+  leaveMarket()
   if (dialog.open) dialog.close()
   closeLive()
   state.join = state.secret = state.made = ''; state.heard = null

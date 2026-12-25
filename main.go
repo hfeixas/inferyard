@@ -51,8 +51,8 @@ const usage = `Inferyard: one address for every model your machines are running.
   inferyard open
       On the gateway's machine: opens its web page, signed in.
 
-  inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]...
-      On each machine that runs models: finds them and offers them to the gateway.
+  inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]... [--manage]
+      Finds models and offers them to the gateway. --manage lets admins install and run marketplace builds here.
 
   inferyard scan [--server-key PORT=FILE]...
       Shows which model servers are running on this machine, and changes nothing.
@@ -340,6 +340,7 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	dir := f.String("data", dataDir("agent"), "where it keeps its identity")
 	plain := f.Bool("plain", false, "speak plain HTTP to the gateway, without checking who it is; only for a proxy on a network you trust")
 	debug := f.Bool("debug", false, "say more")
+	manage := f.Bool("manage", false, "allow the gateway administrator to install and run marketplace engines and models")
 	keys := keyFiles{}
 	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
 	f.Parse(args)
@@ -367,8 +368,17 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	if port, err := strconv.Atoi(u.Port()); err == nil {
 		skip[port] = true
 	}
+	if *manage {
+		if *plain {
+			return o, "", errors.New("--manage requires a verified gateway; remove --plain and use the complete join key")
+		}
+		o.MarketDir, err = filepath.Abs(filepath.Join(*dir, "market"))
+		if err != nil {
+			return o, "", err
+		}
+	}
 	return agent.Options{Gateway: u, Token: token, Plain: *plain, Name: *name, Version: version, Keys: keys, Skip: skip,
-		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}, *dir, nil
+		MarketDir: o.MarketDir, Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}, *dir, nil
 }
 
 // keptIn is something of this machine's own, made once: its id, so that its name can change, and the secret its keys are

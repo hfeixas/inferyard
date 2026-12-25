@@ -91,7 +91,8 @@ type Server struct {
 	Key  string `json:"-"`
 	// bare: its addresses don't begin with /v1.
 	bare bool
-	// args its process was started with.
+	// The observed process command, never included in reports.
+	exe  string
 	args []string
 	// asked: how busy it is comes from its engine's own address, not from its metrics.
 	asked bool
@@ -291,7 +292,7 @@ func Look(ctx context.Context, l Listener, key string) (Server, bool) {
 }
 
 func look(ctx context.Context, l Listener, key string, shows map[string]ollamaInfo) (Server, bool) {
-	s := Server{Port: l.Port, Base: "http://" + net.JoinHostPort(l.Host, strconv.Itoa(l.Port)), Key: key, State: Ready, Models: []Model{}, APIs: []string{"chat"}, args: l.Args}
+	s := Server{Port: l.Port, Base: "http://" + net.JoinHostPort(l.Host, strconv.Itoa(l.Port)), Key: key, State: Ready, Models: []Model{}, APIs: []string{"chat"}, exe: l.Exe, args: l.Args}
 	byProcess := engineOf(l.Exe, l.Args)
 	s.own, s.pid = byProcess != "", l.PID
 	r, ok := get(ctx, s.URL("/v1/models"), key)
