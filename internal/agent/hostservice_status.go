@@ -116,7 +116,7 @@ func systemdState(unit, text string) (serviceState, error) {
 			s.failure = "The service failed. Check its logs for details."
 		}
 		return s, nil
- 	case "deactivating", "maintenance":
+	case "deactivating", "maintenance":
 		return s, errServiceChanging
 	default:
 		return s, errServiceStatus
