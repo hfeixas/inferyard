@@ -48,6 +48,12 @@ func TestRunCommandEntryPoints(t *testing.T) {
 		"/venv/bin/python /venv/bin/vllm serve gpt2 --max-model-len 1024",
 		"python -m mlx_lm server --model mlx-community/Qwen3-4B-4bit",
 		"python3 -m llama_cpp.server --model ./some.gguf --n_gpu_layers 40",
+		"python3 -m omlx.cli serve --headless --model-dir /weights --host 127.0.0.1 --port 8000",
+		"splash serve --model local/qwen --model-dir /models/qwen.gguf --max-context 8192 --offline",
+		"mlx-serve --serve --model /models/small --ctx-size 4096 --no-plugins",
+		"tensorfold-native serve /models/small --backend cuda --port 8000",
+		"mistralrs serve --quantized-file /models/small.gguf --port 8080",
+		"inferd --model /models/qwen --port 8099",
 		"python -m sglang.launch_server --model-path /models/example",
 	} {
 		argv := strings.Fields(line)

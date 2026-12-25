@@ -15,7 +15,7 @@ for a name like `coding`, and get whichever model you have pointed that name at.
 
 ## What it does
 
-- **Finds what is running.** It knows [34 engines](#engines) by name, vLLM, llama.cpp, Ollama, LM Studio, MLX and SGLang
+- **Finds what is running.** It knows [35 engines](#engines) by name, vLLM, llama.cpp, Ollama, LM Studio, MLX and SGLang
   among them, and anything else that serves an OpenAI-style model list is found too. There is nothing to register.
 - **Checks before it offers.** A model is offered once it has answered a small real request, or is plainly busy answering
   others. A proxy that goes by one model's name while another answers is shown for what it is.
@@ -128,18 +128,64 @@ This trusts gateway administrators to run the catalog's binaries and load third-
 Use a dedicated account, check model publishers and licenses, and use HTTPS for remote administration. `--plain` cannot
 be combined with `--manage`.
 
-1. In **Market**, choose a target device. **Download** saves a pinned llama.cpp or KoboldCpp release on the gateway.
-   **Push to device** sends it through the agent tunnel. Both sides verify its SHA-256. Choose a CPU, Vulkan or Metal
-   build that matches the hardware and drivers. The device needs no direct Internet access.
-2. Search **Hugging Face models** by name or `owner/repository`. **View files** shows public, single-file GGUF weights,
-   smallest first. **Download to device** streams the selected revision through the gateway. The agent checks its size,
-   SHA-256 and GGUF header before adding it to the device. Allow extra RAM for the context and engine.
-3. Pick installed weights, engine and context. **Serve model** starts a loopback server and waits for discovery.
+1. In **Market**, choose a target device. **Download** saves a pinned build on the gateway. **Push to device** sends it
+   through the agent tunnel. Both sides verify its SHA-256. Check **Requirements and source** before installing:
+   the operating system, chip, model family and quantization must all be supported by the engine.
+2. In **Hugging Face models**, choose **GGUF** for a single file, **MLX** for an MLX conversion, or **Safetensors**
+   for a standard Transformers checkpoint. The latter two include weights, tokenizer and configuration at one revision.
+   Search by name or `owner/repository`. **View files** shows sizes and revisions. **Download to device** streams
+   weights through the gateway. The agent verifies the files before adding the model. Allow extra RAM for the context and engine.
+3. Pick an engine, compatible weights and context. **Serve model** starts a loopback server and waits for discovery.
    **Try it** sends a request; **Use for…** connects an existing client name. **Switch model** replaces only the one
    server started by this agent. It interrupts active requests and tries to restart the previous command if loading fails.
    Switching does not rewrite client names. Other servers keep running.
 
-**Stop engine** or shutting down the agent ends the managed process. Installed files stay under `market/` in the agent
+On Apple Silicon, **llama.cpp**, **KoboldCpp**, **Ollama** and **mistral.rs** serve GGUF. **mlx-serve** accepts
+GGUF and MLX. **TensorFold** and **oMLX** use MLX directories; oMLX chooses the context. Intel Macs can use Ollama on CPU.
+Yard keeps its Ollama store separate from the one you use outside Yard.
+
+- [**vLLM Metal**](https://github.com/vllm-project/vllm-metal) and [**SGLang Metal**](https://docs.sglang.io/docs/hardware-platforms/apple_metal)
+  need macOS 15+, `uv` and `python3.12`. Install both tools with `brew install uv python@3.12` if needed.
+  The gateway caches the plugin wheel or source archive. During **Push** the Mac needs access to GitHub and PyPI
+  to install dependencies in a private environment. Keep Python 3.12 installed. Try `mlx-community/Qwen3-0.6B-4bit`
+  under **MLX** or an MLX-LM compatible **Safetensors** model.
+- **inferd** requires macOS 27 and the [upstream Python 3.12 environment](https://github.com/Incept5-AI/inferd/releases/tag/v0.8.2)
+  at `~/.venvs/inferd` or `INFERD_VENV`. Use a supported single-file Qwen GGUF.
+- **Splash** requires an M3 or newer with macOS 26.4 or later. Download a supported GGUF or MLX model, then use
+  **Find a draft on Hugging Face** to get its matching DFlash2 draft. Select both before serving. Yard runs Splash in text-only mode.
+
+On Linux, filter by engine to compare builds. The list matches OS and CPU architecture, not the installed GPU or
+driver. **All platforms** shows the other targets too. Check the build's requirements on the agent machine.
+
+- [**vLLM**](https://docs.vllm.ai/en/stable/deployment/docker/) and [**SGLang**](https://docs.sglang.io/docs/get-started/install)
+  use official Docker images. Choose CUDA or CPU on x64 and ARM64, or ROCm or Intel XPU on x64.
+  The gateway downloads every compressed layer from Docker Hub. The agent verifies the image before loading it
+  into local Docker Engine 28+ (`/usr/bin/docker`, default socket and port proxy). Docker access is root-equivalent:
+  use only a trusted machine and administrator. NVIDIA also needs the NVIDIA Container Toolkit. Allow space for
+  both the download and the unpacked image. If an image is pruned, open **Requirements and source** to push it again.
+  Yard mounts only the selected weights, read-only, and publishes the API on loopback. Choose **Safetensors** and
+  try `Qwen/Qwen3-0.6B`. Models requiring remote code or gated access are not supported.
+- [**TensorFold**](https://github.com/ashhart/TensorFold/releases/tag/v1.4.10) supports NVIDIA CUDA on x86-64 and
+  ARM64 (including GB10). Use driver R580 or newer and glibc 2.28+. Start with **MLX** and
+  `mlx-community/Qwen3.5-2B-MLX-4bit`, a [checkpoint tested upstream](https://github.com/ashhart/TensorFold/blob/v1.4.10/docs/supported-models.md)
+  on RTX A4500 and GB10. The Linux binary reads these weights directly. TensorFold on AMD requires a source build.
+- [**mlx-serve**](https://github.com/ddalcu/mlx-serve/releases/tag/v26.12.6) on both architectures needs the CUDA 13
+  toolkit and cuDNN 9. [**inferd** on DGX Spark](https://github.com/Incept5-AI/inferd/blob/v0.8.2/docs/SPARK.md)
+  uses a separate Python environment. Yard supports its preview Qwen3.8-27B GGUF path for text.
+- **llama.cpp** adds CUDA on both architectures and ROCm, SYCL and OpenVINO GPU on x86-64. Install the matching
+  runtime libraries on the target first. **KoboldCpp** offers CUDA, CUDA 11 for older PCs, Vulkan and CPU on x86-64.
+- [**mistral.rs**](https://github.com/EricLBuehler/mistral.rs/releases/tag/v0.9.5) offers CPU and CUDA 13 builds.
+  Match the SM number to `nvidia-smi --query-gpu=compute_cap --format=csv` (8.6 means SM 86).
+  [**Ollama**](https://github.com/ollama/ollama/releases/tag/v0.40.26) chooses CUDA or CPU automatically.
+  Linux agents need `/usr/bin/zstd` to install it. Separate ROCm and JetPack add-ons are not included.
+
+**Inference settings** shows only options for the selected build and weights. Leave values automatic unless you know
+the hardware and checkpoint support them. Tensor parallelism divides the model across GPUs on one machine; choose
+a count that fits the visible GPUs and attention heads. SGLang's static memory fraction includes the weights and KV cache.
+A lower-precision KV cache can save memory but affect accuracy. Changing a setting restarts the server.
+
+**Stop engine** or shutting down the agent ends the managed process. Docker keeps loaded images in its own store.
+Other installed files stay under `market/` in the agent
 data directory; select them to serve again. **Remove weights** frees space for a model not in use. Downloads continue
 when the browser closes, but not across gateway restarts. The gateway keeps engine archives under `engines/` in its data
 directory. The gateway and agent need matching catalog versions.
@@ -166,7 +212,7 @@ What the agent reads from each, besides its list of models. "Busy" is how many r
 shows. Beyond reading, the agent sends short test requests to see that a model answers. Discovery never changes a server.
 
 <details>
-<summary>All 34 engines, and what is read from each</summary>
+<summary>All 35 engines, and what is read from each</summary>
 
 | Engine | Read from it |
 | --- | --- |
@@ -182,6 +228,7 @@ shows. Beyond reading, the agent sends short test requests to see that a model a
 | MLX | which model it was started with; the others in its list load when asked for |
 | mlx-vlm | which models are loaded |
 | mlx-serve | known by its process |
+| mistral.rs | known by its process |
 | oMLX | version, busy, which models are loaded, context, images, embedding and ranking models |
 | Splash | known by its process |
 | Ollama | version, which models are loaded and with what context |

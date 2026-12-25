@@ -1,0 +1,32 @@
+package market
+
+// Official per-platform Docker Hub manifests. Sizes include the manifest,
+// image configuration and each distinct compressed layer exactly once.
+var imageBuilds = []Engine{
+	imageBuild("lmsysorg/sglang-cpu", "1.0.1-arm64", "arm64", "cpu", 1995, 1757122124,
+		"c4eecf15e24b8cdad3d9d700ee737483bc5846cf4ff6309757259133aa075287", "sha256:eb59d1e5085dfa921c0523367670f2a87f8f388fb7a8a8ba195db9e2bfcdf840"),
+	imageBuild("lmsysorg/sglang-cpu", "1.0.1-xeon", "amd64", "cpu", 2202, 2291266761,
+		"a1f0aa4a4641afe3ffaf8dbc110e25f200fe024d471bf534d37af63ac325ad35", "sha256:98be8e6b2bd00a717812caf7ee79ee2f069f7a65f643fe515b0da92b9d12bb1e"),
+	imageBuild("lmsysorg/sglang-rocm", "1.0.1-rocm10-mi30x", "amd64", "mi30x", 10363, 14986926491,
+		"31dfb935d0edd00047fdacc1b6e5dcad90aa8085c1db6f915fa86f75d0b8088b", "sha256:1c335d48168d21580fa279e20700af7df17ca7a145324251abd886bfb91ffe8d"),
+	imageBuild("lmsysorg/sglang-rocm", "1.0.1-rocm10-mi35x", "amd64", "mi35x", 10379, 19046734672,
+		"137b89f13a41667aa444721259a7a0a5dd273f200f39f9d719880dbbd02c9584", "sha256:72443bc6b9454f92c6eca987b6bf6b40fb025f74b7de8894e30d870a81ca7187"),
+	imageBuild("lmsysorg/sglang", "1.0.1", "amd64", "cuda", 13880, 17748925180,
+		"23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc", "sha256:5af2363e87d8bfb4974aa964d66f9dca42aeaea3dbf991fd8b8d06239b605b03"),
+	imageBuild("lmsysorg/sglang", "1.0.1", "arm64", "cuda", 13878, 18045646033,
+		"f5dadc3465011967c98900d007ee02ae39e760fe1f79c788dfeebc9f4ca41af3", "sha256:a0602f340f6b0a66b5b6edcd264fd1f9759e9d160284a25b42be076762af6da8"),
+	imageBuild("lmsysorg/sglang-xpu", "1.0.1", "amd64", "xpu", 4142, 8184094775,
+		"4237f76c1018f08ef8a1e917639541006770bdbde30174182eb24d6e97908a4d", "sha256:adac255b9c4cf30418e083056bfd675811449e3a8156593f6fbe7a68b0f7dd69"),
+	imageBuild("vllm/vllm-openai-cpu", "0.36.0", "amd64", "cpu", 3882, 1840032382,
+		"453d726453697120c4cb337f75b51252e8e65134163cc2d06fe215edf907c4eb", "sha256:9fa5d65a9d1c09a6959b8f9d33e8259fbc910d731a2a6246f0af46910c093dfa"),
+	imageBuild("vllm/vllm-openai-cpu", "0.36.0", "arm64", "cpu", 3882, 1436723345,
+		"285fc0a44769c35eb97b5e8f024fd3d7226fa3a59c7fff2a3cfdad77e7838d12", "sha256:0fe4aa615b253a9e29b0213ec841048dd8401b8717966fcae6daf49003fdb041"),
+	imageBuild("vllm/vllm-openai-rocm", "0.36.0", "amd64", "rocm", 6604, 9539787322,
+		"dd3466f9a2bb631aba3072e8c62fe5c291190cb845aadb85f9d96965834a6dbf", "sha256:2b2a83183b6de1676fa33752d3bbfd72a1c2ae6f7a0cd1ee030fcd3a4e2484c2"),
+	imageBuild("vllm/vllm-openai", "0.36.0", "amd64", "cuda", 8900, 10151084102,
+		"c2e25b009b8319d13555ef770547208444d6d5d8ab6eed6ef407871863a32ec1", "sha256:380b6a69931187a6cd7f35f5b522ea5bd11e5e2076aa68219f9f199ad7698fe9"),
+	imageBuild("vllm/vllm-openai", "0.36.0", "arm64", "cuda", 8909, 11710314952,
+		"9007d5ec6d68eaa46ce396b0c69fa260e970a7ac16be78e89d74c07ebba42fea", "sha256:e6d7298298165afdf2a8ef49e287778f1bc683c85baafe6b6165635e1383262e"),
+	imageBuild("vllm/vllm-openai-xpu", "0.36.0", "amd64", "xpu", 3894, 5613478956,
+		"97ffae4b9423223033d3672d4d54716d323dabd9cf17ddf7ba72a2e11cdcff82", "sha256:b0af324f58fd07907cf471c943fea2d4c4c24de6e1826c817f504fa64db1572e"),
+}

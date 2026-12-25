@@ -253,7 +253,7 @@ func TestEachEngineByItsOwnAnswers(t *testing.T) {
 
 // Every engine is tested or says why not, and the README lists them all.
 func TestNoEngineIsLeftOut(t *testing.T) {
-	byProcessOnly := []string{"inferd", "mlx-serve", "splash", "jan"} // nothing in their answers tells them apart
+	byProcessOnly := []string{"inferd", "mlx-serve", "mistralrs", "splash", "jan"} // nothing in their answers tells them apart
 	readme, err := os.ReadFile("../../README.md")
 	if err != nil {
 		t.Fatal(err)

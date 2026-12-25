@@ -6,11 +6,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Own says whether the server's process is an engine itself, and not something that only passes requests on.
 func (s Server) Own() bool { return s.own }
+
+// InGroup matches the kernel's listener owner, not a claimed engine or port.
+func (s Server) InGroup(group int) bool {
+	if s.pid <= 0 || group <= 0 {
+		return false
+	}
+	id, err := syscall.Getpgid(s.pid)
+	return err == nil && id == group
+}
 
 // Behind watches where a server's process connects to on this machine until ctx ends, and returns the first of ports it
 // was seen talking to: the engine that really answers. A proxy may go by any model's name, whatever is behind it.

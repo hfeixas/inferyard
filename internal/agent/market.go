@@ -90,7 +90,8 @@ func (a *Agent) inventory() (market.Device, error) {
 	}
 	a.yard.mu.Lock()
 	if c := a.yard.child; c != nil {
-		out.Run = &c.Run
+		run := c.Run
+		out.Run = &run
 	}
 	out.Failure = a.yard.failed
 	a.yard.mu.Unlock()
@@ -121,7 +122,7 @@ func (a *Agent) apply(r *http.Request, in market.Change) error {
 	case "serve", "stop":
 		return a.switchModel(r.Context(), in)
 	case "push", "model":
-		return a.install(r.Body, in)
+		return a.install(r, in)
 	case "remove":
 		stock, err := a.inventory()
 		if err != nil {
@@ -129,7 +130,7 @@ func (a *Agent) apply(r *http.Request, in market.Change) error {
 		}
 		for _, f := range stock.Models {
 			if f.SHA256 == in.Model {
-				if stock.Run != nil && stock.Run.Model == in.Model {
+				if stock.Run != nil && (stock.Run.Model == in.Model || stock.Run.Draft == in.Model) {
 					return errors.New("stop this model before removing its weights")
 				}
 				return os.RemoveAll(filepath.Join(a.o.MarketDir, f.SHA256))
@@ -141,7 +142,8 @@ func (a *Agent) apply(r *http.Request, in market.Change) error {
 	}
 }
 
-func (a *Agent) install(body io.Reader, in market.Change) error {
+func (a *Agent) install(r *http.Request, in market.Change) error {
+	body := r.Body
 	dir := a.o.MarketDir
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -163,31 +165,42 @@ func (a *Agent) install(body io.Reader, in market.Change) error {
 		}
 		id = e.ID
 		pack := filepath.Join(tmp, "archive")
-		if err := market.Receive(pack, body, e.Size, e.SHA256); err != nil {
-			return err
-		}
-		if err := e.Install(pack, build); err != nil {
+		if err := e.ReceiveBuild(r.Context(), body, pack, build); err != nil {
 			return fmt.Errorf("installing %s: %w", e.Name, err)
+		}
+		// Re-pushing a pruned Docker image restores it without replacing the
+		// engine's working directory or disturbing an active container.
+		if e.Image != "" {
+			return os.MkdirAll(filepath.Join(dir, id), 0700)
 		}
 	} else {
 		f := in.File
 		if f == nil || !f.Valid() {
-			return errors.New("choose a single GGUF file with a known size and SHA-256")
+			return errors.New("choose verified GGUF, MLX or Safetensors weights")
 		}
 		id = f.SHA256
-		path := filepath.Join(build, "model.gguf")
-		if err := market.Receive(path, body, f.Size, id); err != nil {
-			return err
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		var magic [4]byte
-		_, err = io.ReadFull(file, magic[:])
-		file.Close()
-		if err != nil || string(magic[:]) != "GGUF" {
-			return errors.New("the file does not contain GGUF weights")
+		path := weightPath(build, *f)
+		if f.Format != "" {
+			if err := os.Mkdir(path, 0700); err != nil {
+				return err
+			}
+			if err := market.ReceiveSnapshot(path, body, *f); err != nil {
+				return err
+			}
+		} else {
+			if err := market.Receive(path, body, f.Size, id); err != nil {
+				return err
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			var magic [4]byte
+			_, err = io.ReadFull(file, magic[:])
+			file.Close()
+			if err != nil || string(magic[:]) != "GGUF" {
+				return errors.New("the file does not contain GGUF weights")
+			}
 		}
 		data, _ := json.Marshal(f)
 		if err := os.WriteFile(filepath.Join(build, "source.json"), data, 0600); err != nil {

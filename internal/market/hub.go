@@ -22,14 +22,15 @@ type Repository struct {
 	Likes     int64  `json:"likes"`
 }
 
-// File identifies one immutable set of weights. Name is relative to the repo,
-// not a local path. The digest is the LFS content hash, not the Git blob ID.
+// File identifies a GGUF by relative name and LFS hash, or a complete model
+// snapshot by repository basename and manifest hash. Size excludes framing.
 type File struct {
 	Repo     string `json:"repo"`
 	Name     string `json:"name"`
 	Revision string `json:"revision"`
 	SHA256   string `json:"sha256"`
 	Size     int64  `json:"size"`
+	Format   string `json:"format,omitempty"`
 }
 
 var (
@@ -67,13 +68,23 @@ func singleGGUF(name string) bool {
 
 // Valid checks the complete descriptor, including when it came over the tunnel.
 func (f File) Valid() bool {
-	return f.Size > 0 && f.Size <= 256<<30 && validRepo(f.Repo) && singleGGUF(f.Name) &&
-		commitID.MatchString(f.Revision) && contentSHA.MatchString(f.SHA256)
+	if f.Size <= 0 || f.Size > 256<<30 || !validRepo(f.Repo) ||
+		!commitID.MatchString(f.Revision) || !contentSHA.MatchString(f.SHA256) {
+		return false
+	}
+	switch f.Format {
+	case "":
+		return singleGGUF(f.Name)
+	case "MLX", "DFlash2", "Safetensors":
+		_, name, _ := strings.Cut(f.Repo, "/")
+		return f.Name == name && (f.Format == "DFlash2") == draftRepo(f.Repo)
+	}
+	return false
 }
 
-// URL resolves exactly the commit whose LFS metadata was returned by Files.
+// URL resolves a single GGUF. Snapshots have no single download URL.
 func (f File) URL() string {
-	if !f.Valid() {
+	if f.Format != "" || !f.Valid() {
 		return ""
 	}
 	return "https://huggingface.co/" + f.Repo + "/resolve/" + f.Revision + "/" + f.Name
@@ -90,10 +101,12 @@ type hubModel struct {
 	Disabled bool
 	Gated    json.RawMessage // false, "manual" or "auto"
 	Revision string          `json:"sha"`
+	Tags     []string
 	Siblings []struct {
-		Name string `json:"rfilename"`
-		Size int64
-		LFS  struct {
+		Name   string `json:"rfilename"`
+		BlobID string `json:"blobId"`
+		Size   int64
+		LFS    *struct {
 			SHA256 string
 			Size   int64
 		}
@@ -120,7 +133,18 @@ func Search(ctx context.Context, query string) ([]Repository, error) {
 		}
 		return []Repository{}, nil
 	}
-	address := hubAPI + "?filter=gguf&gated=false&sort=downloads&direction=-1&limit=30&" + hubFields
+	return searchHub(ctx, query, "GGUF")
+}
+
+func searchHub(ctx context.Context, query, format string) ([]Repository, error) {
+	filter := "gguf"
+	switch format {
+	case "MLX":
+		filter = "mlx&pipeline_tag=text-generation"
+	case "Safetensors":
+		filter = "transformers&filter=safetensors&pipeline_tag=text-generation&expand[]=tags"
+	}
+	address := hubAPI + "?filter=" + filter + "&gated=false&sort=downloads&direction=-1&limit=30&" + hubFields
 	if query != "" {
 		address += "&search=" + url.QueryEscape(query)
 	}
@@ -130,6 +154,9 @@ func Search(ctx context.Context, query string) ([]Repository, error) {
 	}
 	repos := make([]Repository, 0, len(models))
 	for i := range models {
+		if format == "Safetensors" && models[i].snapshotFormat() != format {
+			continue
+		}
 		if models[i].public() && validRepo(models[i].ID) {
 			repos = append(repos, models[i].Repository)
 		}
@@ -138,10 +165,21 @@ func Search(ctx context.Context, query string) ([]Repository, error) {
 }
 
 func lookup(ctx context.Context, repo string) (*hubModel, error) {
+	return lookupRevision(ctx, repo, "")
+}
+
+func lookupRevision(ctx context.Context, repo, revision string) (*hubModel, error) {
 	if !validRepo(repo) {
 		return nil, errors.New("use a Hugging Face repository name like ggml-org/tiny-llamas")
 	}
-	address := hubAPI + "/" + repo + "?blobs=true&expand[]=sha&expand[]=siblings&" + hubFields
+	address := hubAPI + "/" + repo
+	if revision != "" {
+		if !commitID.MatchString(revision) {
+			return nil, errors.New("expected a Hugging Face commit ID")
+		}
+		address += "/revision/" + revision
+	}
+	address += "?blobs=true&expand[]=sha&expand[]=siblings&expand[]=tags&" + hubFields
 	var model hubModel
 	if err := hubJSON(ctx, address, &model); err != nil {
 		return nil, err
@@ -149,7 +187,8 @@ func lookup(ctx context.Context, repo string) (*hubModel, error) {
 	if !model.public() {
 		return nil, errors.New("choose a public Hugging Face model that does not require approval or sign-in")
 	}
-	if !validRepo(model.ID) || !strings.EqualFold(model.ID, repo) || !commitID.MatchString(model.Revision) {
+	if !validRepo(model.ID) || !strings.EqualFold(model.ID, repo) || !commitID.MatchString(model.Revision) ||
+		(revision != "" && model.Revision != revision) {
 		return nil, errors.New("Hugging Face did not return a matching repository and commit")
 	}
 	return &model, nil
@@ -164,6 +203,9 @@ func Files(ctx context.Context, repo string) ([]File, error) {
 	}
 	files := []File{}
 	for _, item := range model.Siblings {
+		if item.LFS == nil {
+			continue
+		}
 		f := File{Repo: model.ID, Name: item.Name, Revision: model.Revision, SHA256: item.LFS.SHA256, Size: item.Size}
 		if f.Size == 0 {
 			f.Size = item.LFS.Size
@@ -239,8 +281,8 @@ var downloadClient = &http.Client{
 func Download(ctx context.Context, address string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil || req.URL.Scheme != "https" || req.URL.User != nil ||
-		(req.URL.Host != "huggingface.co" && req.URL.Host != "github.com") {
-		return nil, errors.New("expected an HTTPS download from huggingface.co or github.com")
+		(req.URL.Host != "huggingface.co" && req.URL.Host != "github.com" && req.URL.Host != "codeload.github.com") {
+		return nil, errors.New("expected an HTTPS download from Hugging Face or GitHub")
 	}
 	resp, err := downloadClient.Do(req)
 	if err != nil {

@@ -54,6 +54,7 @@ func init() { // set here because asking an engine looks things up in this list
 		{id: "mlx-lm", name: "MLX", words: []string{"mlx_lm", "mlx-lm"}, shelf: true, ask: mlxLM},
 		{id: "mlx-vlm", name: "mlx-vlm", words: []string{"mlx_vlm", "mlx-vlm"}, shelf: true},
 		{id: "mlx-serve", name: "mlx-serve", words: []string{"mlx-serve"}},
+		{id: "mistralrs", name: "mistral.rs", words: []string{"mistralrs", "mistralrs-server"}},
 		{id: "omlx", name: "oMLX", words: []string{"omlx"}, owners: []string{"omlx"}, shelf: true, ask: omlx, load: omlxLoad},
 		{id: "splash", name: "Splash", words: []string{"splash"}},
 		{id: "ollama", name: "Ollama", words: []string{"ollama"}, shelf: true, ask: ollama},

@@ -28,6 +28,9 @@ func TestMarketAdminAndAgentConsent(t *testing.T) {
 		}
 	}
 	y.engine("box", []string{"model"}, 1, nil)
+	if res, _ := y.send("GET", "/api/market/hub?format=pickle", "", y.admin()...); res.StatusCode != 400 {
+		t.Fatal("accepted an unsupported weight format")
+	}
 	if res, body := y.send("GET", "/api/market?machine=box", "", y.admin()...); res.StatusCode != 200 || !strings.Contains(body, `"enabled":false`) {
 		t.Fatalf("discovery-only agent: %s %s", res.Status, body)
 	}

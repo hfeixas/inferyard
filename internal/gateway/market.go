@@ -82,10 +82,21 @@ func (g *Gateway) marketRoutes(mux *http.ServeMux) {
 		defer cancel()
 		var result any
 		var err error
+		search, files := market.Search, market.Files
+		switch r.URL.Query().Get("format") {
+		case "MLX":
+			search, files = market.SearchMLX, market.FilesMLX
+		case "Safetensors":
+			search, files = market.SearchSafetensors, market.FilesSafetensors
+		case "", "GGUF":
+		default:
+			http.Error(w, "choose GGUF, MLX or Safetensors weights", 400)
+			return
+		}
 		if repo := r.URL.Query().Get("repo"); repo != "" {
-			result, err = market.Files(ctx, repo)
+			result, err = files(ctx, repo)
 		} else {
-			result, err = market.Search(ctx, r.URL.Query().Get("q"))
+			result, err = search(ctx, r.URL.Query().Get("q"))
 		}
 		if !bad(w, err) {
 			reply(w, result)
@@ -196,7 +207,7 @@ func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
 		t.Label, t.Total = e.Name+" · "+e.Optimization+" · "+e.OS+"/"+e.Arch, e.Size
 	case "model":
 		if in.File == nil || !in.File.Valid() {
-			http.Error(w, "choose a GGUF file from Hugging Face", 400)
+			http.Error(w, "choose GGUF, MLX or Safetensors weights from Hugging Face", 400)
 			return
 		}
 		t.Label, t.Total = in.File.Name, in.File.Size
@@ -253,36 +264,48 @@ func (m *marketplace) apply(ctx context.Context, tr *http.Transport, t *transfer
 			return err
 		}
 		defer os.RemoveAll(tmp)
-		body, err := m.download(ctx, e.URL)
-		if err != nil {
-			return err
-		}
-		defer body.Close()
 		path := filepath.Join(tmp, "archive")
-		if err := market.Receive(path, io.TeeReader(body, t), e.Size, e.SHA256); err != nil {
-			return err
+		if e.Image != "" {
+			if err := e.DownloadImage(ctx, path, t); err != nil {
+				return err
+			}
+		} else {
+			body, err := m.download(ctx, e.URL)
+			if err != nil {
+				return err
+			}
+			defer body.Close()
+			if err := market.Receive(path, io.TeeReader(body, t), e.Size, e.SHA256); err != nil {
+				return err
+			}
 		}
 		return os.Rename(path, filepath.Join(m.dir, e.SHA256))
 	}
-	var src io.ReadCloser
+	var body io.Reader
 	switch in.Action {
 	case "push":
 		file, err := os.Open(filepath.Join(m.dir, e.SHA256))
 		if err != nil {
 			return errors.New("download this engine to the gateway first")
 		}
-		src = file
+		defer file.Close()
+		body = io.TeeReader(io.LimitReader(file, t.Total+1), t)
 	case "model":
-		body, err := m.download(ctx, in.File.URL())
-		if err != nil {
-			return err
+		if in.File.Format != "" {
+			stream, err := market.StreamSnapshot(ctx, *in.File, t)
+			if err != nil {
+				return err
+			}
+			defer stream.Close()
+			body = stream
+		} else {
+			src, err := m.download(ctx, in.File.URL())
+			if err != nil {
+				return err
+			}
+			defer src.Close()
+			body = io.TeeReader(io.LimitReader(src, t.Total+1), t)
 		}
-		src = body
-	}
-	var body io.Reader
-	if src != nil {
-		defer src.Close()
-		body = io.TeeReader(io.LimitReader(src, t.Total+1), t)
 	}
 	meta, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, "POST", "http://agent/yard/change", body)

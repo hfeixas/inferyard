@@ -27,7 +27,19 @@
 .build-info{color:var(--soft);font-size:13px;margin-top:4px}
 .build-info code{font-size:12px}
 .hub-search{display:flex;gap:8px;margin:14px 0 10px}
-.hub-search input{flex:1}
+.hub-search input{flex:1;min-width:0}
+.market-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+.market-filters select,.hub-search select{width:auto}
+.market-filters button{font-size:14px;margin-left:auto}
+.device .engine-hint{margin-top:-6px}
+.device select,.device label,.device .launch{min-width:0;max-width:100%}
+.device .launch{grid-template-columns:minmax(0,1fr)}
+.device:has(.tuning),.device:has(.on-air){position:static}
+.tuning{border-block:1px solid var(--rule);min-width:0}
+.market .tuning summary{min-height:44px;font-size:14px;color:inherit}
+.tuning summary span{margin-left:auto;color:var(--soft);font-size:13px}
+.tuning-fields{display:grid;gap:12px;padding-bottom:14px;justify-items:start}
+.tuning-fields label{width:100%}
 .market .repository b,.market .weight b,.on-air h3{font:550 14px/1.55 var(--mono)}
 .market-repo,.file-note,.transfer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
 .market-repo{margin:18px 0 8px}
@@ -78,6 +90,8 @@
  .market .repository button{padding:6px 10px}
  .market .repository .icon,.device>header>.icon{display:none}
  .hub-search button{padding-inline:10px}
+ .hub-search{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .hub-search input{grid-column:1/-1;grid-row:1}
  .market .repository b{font-size:13px}
 }
 @media(max-height:850px){.device{position:static}}

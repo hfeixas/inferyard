@@ -23,6 +23,7 @@ import (
 type child struct {
 	market.Run
 	cmd  *exec.Cmd
+	args []string // replayable launch, not a transient Docker attach command
 	done chan struct{}
 }
 
@@ -53,6 +54,22 @@ func (d *device) stop() {
 	}
 }
 
+func weightAlias(f market.File) string {
+	name := filepath.Base(f.Name)
+	if f.Format == "" {
+		name = strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	return name + "-" + f.SHA256[:8]
+}
+
+func weightPath(dir string, f market.File) string {
+	if f.Format == "" {
+		return filepath.Join(dir, "model.gguf")
+	}
+	// Directory-based servers use the directory name as their API model ID.
+	return filepath.Join(dir, weightAlias(f))
+}
+
 func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 	stock, err := a.inventory()
 	if err != nil {
@@ -66,9 +83,6 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 		a.yard.stop()
 		return nil
 	}
-	if in.Context < 512 || in.Context > 131072 {
-		return errors.New("choose a context between 512 and 131072 tokens")
-	}
 	if !slices.Contains(stock.Engines, in.Engine) {
 		return errors.New("push a compatible engine to this machine first")
 	}
@@ -77,10 +91,35 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 		return errors.New("download the model to this machine first")
 	}
 	f := stock.Models[at]
-	name := filepath.Base(f.Name)
-	alias := strings.TrimSuffix(name, filepath.Ext(name)) + "-" + f.SHA256[:8]
 	e, _ := market.FindEngine(in.Engine)
-	next := market.Run{Engine: e.ID, Model: f.SHA256, Name: e.ModelID(alias), Context: in.Context}
+	if !e.Supports(f) {
+		return fmt.Errorf("choose weights in a format supported by %s", e.Name)
+	}
+	if e.AutoContext {
+		in.Context = 0
+	} else if in.Context < 512 || in.Context > 131072 {
+		return errors.New("choose a context between 512 and 131072 tokens")
+	}
+	if err := e.ValidateTuning(in.Tuning, f); err != nil {
+		return err
+	}
+	root := a.o.MarketDir
+	model := weightPath(filepath.Join(root, f.SHA256), f)
+	if err := e.Preflight(ctx, root, model); err != nil {
+		return err
+	}
+	var draft string
+	if e.Name == "Splash" {
+		i := slices.IndexFunc(stock.Models, func(w market.File) bool { return w.SHA256 == in.Draft && w.Format == "DFlash2" })
+		if i < 0 {
+			return errors.New("download and select the matching DFlash2 draft for Splash")
+		}
+		draft = weightPath(filepath.Join(root, in.Draft), stock.Models[i])
+	} else if in.Draft != "" {
+		return errors.New("only Splash uses a separate DFlash2 draft")
+	}
+	alias := weightAlias(f)
+	next := market.Run{Engine: e.ID, Model: f.SHA256, Draft: in.Draft, Name: e.ModelID(alias), Context: in.Context, Tuning: in.Tuning}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -89,38 +128,54 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 	previous := a.yard.child
 	a.yard.mu.Unlock()
 	a.yard.stop()
-	if err := a.start(ctx, next, alias); err != nil {
+	if err := a.start(ctx, next, e, model, alias, draft); err != nil {
 		if previous == nil {
 			return err
 		}
 		// The previous command is known good and includes its original port.
-		if restore := a.launch(previous.Run, previous.cmd.Args); restore != nil {
+		if restore := a.launch(previous.Run, previous.args); restore != nil {
 			return fmt.Errorf("%w; could not restart the previous model: %v", err, restore)
+		}
+		if prev, _ := market.FindEngine(previous.Engine); prev.Name == "Ollama" || prev.Name == "oMLX" {
+			if restore := a.waitForModel(context.WithoutCancel(ctx), previous.Run, prev); restore != nil {
+				return fmt.Errorf("%w; could not reload the previous model: %v", err, restore)
+			}
 		}
 		return fmt.Errorf("%w; restarted the previous model", err)
 	}
 	return nil
 }
 
-func (a *Agent) start(ctx context.Context, run market.Run, alias string) error {
+func (a *Agent) start(ctx context.Context, run market.Run, e market.Engine, model, alias, draft string) error {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	run.Port = l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	e, _ := market.FindEngine(run.Engine)
-	root := a.o.MarketDir
-	args := e.Command(filepath.Join(root, e.ID), filepath.Join(root, run.Model, "model.gguf"), alias, run.Port, run.Context)
+	args := e.Command(filepath.Join(a.o.MarketDir, e.ID), model, alias, run.Port, run.Context)
+	args = e.AppendTuning(args, run.Tuning)
+	if draft != "" {
+		args = append(args, "--draft-model", draft)
+	}
 	if err := a.launch(run, args); err != nil {
 		return err
 	}
+	return a.waitForModel(ctx, run, e)
+}
+
+func (a *Agent) waitForModel(ctx context.Context, run market.Run, e market.Engine) error {
 	// Discovery already tests a model before publishing it. Use the same result
 	// rather than reporting success as soon as the OS accepts the executable.
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	timeout := 5 * time.Minute
+	if e.Image != "" {
+		timeout = 20 * time.Minute
+	} // first launch can compile GPU kernels
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	warmed := false
 	for {
 		a.yard.mu.Lock()
 		c, failure := a.yard.child, a.yard.failed
@@ -129,24 +184,36 @@ func (a *Agent) start(ctx context.Context, run market.Run, alias string) error {
 			return fmt.Errorf("engine stopped during startup: %s", failure)
 		}
 		a.mu.Lock()
-		var why string
-		ready := false
+		var server detect.Server
 		for _, s := range a.servers {
-			if s.Port != run.Port {
-				continue
+			if s.Port == run.Port {
+				server = s
+				break
 			}
-			if s.State == detect.Failing || s.State == detect.NeedsKey {
-				why = s.Why
-			}
-			ready = s.State == detect.Ready && slices.ContainsFunc(s.Models, func(m detect.Model) bool { return m.ID == run.Name && m.Loaded })
 		}
 		a.mu.Unlock()
-		if ready {
-			return nil
+		if server.State == detect.Ready {
+			// mlx-serve derives its API name from the weights.
+			if e.Name == "mlx-serve" && len(server.Models) == 1 {
+				run.Name = server.Models[0].ID
+			}
+			if slices.ContainsFunc(server.Models, func(m detect.Model) bool { return m.ID == run.Name && m.Loaded }) {
+				a.yard.mu.Lock()
+				c.Name = run.Name
+				a.yard.mu.Unlock()
+				return nil
+			}
+			if !warmed && (e.Name == "Ollama" || e.Name == "oMLX") && server.InGroup(c.cmd.Process.Pid) {
+				if err := a.loadModel(ctx, run, e); err != nil {
+					a.yard.stop()
+					return err
+				}
+				warmed = true
+			}
 		}
-		if why != "" {
+		if server.State == detect.Failing || server.State == detect.NeedsKey {
 			a.yard.stop()
-			return errors.New(why)
+			return errors.New(server.Why)
 		}
 		select {
 		case <-ctx.Done():
@@ -159,13 +226,30 @@ func (a *Agent) start(ctx context.Context, run market.Run, alias string) error {
 }
 
 func (a *Agent) launch(run market.Run, args []string) error {
-	run.ID, run.Command = rand.Text(), detect.ShellCommand(args)
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Dir = filepath.Dir(args[0])
+	dir := filepath.Join(a.o.MarketDir, run.Engine)
+	home := filepath.Join(dir, "home")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return err
+	}
+	run.ID = rand.Text()
+	settings := []string{"HOME=" + home, "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
+	run.Command = detect.ShellCommand(slices.Concat([]string{"env"}, settings, args))
+	var cmd *exec.Cmd
+	var cleanup func()
+	if engine, _ := market.FindEngine(run.Engine); engine.Image != "" {
+		var err error
+		cmd, cleanup, err = engine.CreateContainer(args)
+		if err != nil {
+			return err
+		}
+	} else {
+		cmd = exec.Command(args[0], args[1:]...)
+	}
+	cmd.Dir = dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Never pass gateway credentials, service configuration or API keys to a child.
-	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin"}
-	for _, name := range []string{"HOME", "TMPDIR", "LANG", "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"} {
+	cmd.Env = append(settings, "PATH=/usr/bin:/bin:/usr/sbin:/sbin")
+	for _, name := range []string{"TMPDIR", "LANG", "CUDA_VISIBLE_DEVICES", "CUDA_HOME", "CUDA_PATH", "HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"} {
 		if v, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+v)
 		}
@@ -174,16 +258,25 @@ func (a *Agent) launch(run market.Run, args []string) error {
 	d := &a.yard
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	var err error
 	if d.closed {
-		return errors.New("agent shutting down")
+		err = errors.New("agent shutting down")
+	} else {
+		err = cmd.Start()
 	}
-	if err := cmd.Start(); err != nil {
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		return err
 	}
-	c := &child{Run: run, cmd: cmd, done: make(chan struct{})}
+	c := &child{Run: run, cmd: cmd, args: args, done: make(chan struct{})}
 	d.child, d.failed = c, ""
 	go func() {
 		err := cmd.Wait()
+		if cleanup != nil {
+			cleanup()
+		}
 		d.mu.Lock()
 		if d.child == c {
 			d.child = nil

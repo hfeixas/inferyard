@@ -43,7 +43,7 @@ func (s Server) RunCommand() string {
 	}
 	name, args := strings.ToLower(filepath.Base(s.exe)), s.args
 	if pythonName.MatchString(name) {
-		for len(args) > 0 && (args[0] == "-u" || args[0] == "-B" || args[0] == "-O") {
+		for len(args) > 0 && (args[0] == "-u" || args[0] == "-B" || args[0] == "-O" || args[0] == "-I") {
 			args = args[1:]
 		}
 		module := len(args) > 0 && args[0] == "-m"
@@ -102,6 +102,10 @@ func commandEngine(name string) string {
 	switch name {
 	case "vllm.entrypoints.openai.api_server", "vllm.entrypoints.cli.main":
 		return "vllm"
+	case "omlx.cli", "omlx-cli":
+		return "omlx"
+	case "tensorfold-native":
+		return "tensorfold"
 	case "sglang.launch_server":
 		return "sglang"
 	case "mlx_lm.server", "mlx_vlm.server", "vllm_mlx.server":
@@ -147,7 +151,8 @@ func (s Server) commandOption(args []string) int {
 	n := 1
 	if !joined {
 		switch flag {
-		case "--metrics", "--mlock", "--no-mmap", "--no-warmup", "--no-webui", "--no-ui", "--offline", "--vision", "--no-update-check", "--embedding", "--embeddings", "--jinja", "--enforce-eager", "--enable-prefix-caching":
+		case "--metrics", "--mlock", "--no-mmap", "--no-warmup", "--no-webui", "--no-ui", "--offline", "--vision", "--no-update-check", "--embedding", "--embeddings", "--jinja", "--enforce-eager", "--enable-prefix-caching",
+			"--headless", "--serve", "--no-plugins", "--language-only", "--no-hf-cache", "--no-cache":
 			return 1
 		case "-fa", "--flash-attn": // older llama-server uses it without a value
 			if len(args) == 1 || strings.HasPrefix(args[1], "-") {
@@ -163,7 +168,7 @@ func (s Server) commandOption(args []string) int {
 		return 0
 	}
 	switch flag {
-	case "-m", "--model", "--model-id", "--model-path", "--models-dir", "--mmproj", "-hf", "--hf-repo":
+	case "-m", "--model", "--model-id", "--model-path", "--models-dir", "--model-dir", "--draft-model", "--quantized-file", "--base-path", "--mmproj", "-hf", "--hf-repo":
 		if s.commandModel(value) {
 			return n
 		}
@@ -181,7 +186,7 @@ func (s Server) commandOption(args []string) int {
 		if _, err := strconv.ParseUint(value, 10, 16); err == nil {
 			return n
 		}
-	case "--context", "--vision-max-images", "--vision-image-tokens", "--prompt-cache-gib",
+	case "--context", "--max-context", "--vision-max-images", "--vision-image-tokens", "--prompt-cache-gib",
 		"-c", "--ctx-size", "-ngl", "--gpu-layers", "--n-gpu-layers", "--n_gpu_layers", "--n_ctx", "-t", "--threads", "--threads-batch", "-b", "--batch-size", "-ub", "--ubatch-size", "-np", "--parallel",
 		"--max-model-len", "--max-num-seqs", "--max-num-batched-tokens", "--tensor-parallel-size", "-tp", "--pipeline-parallel-size", "-pp":
 		if _, err := strconv.ParseInt(value, 10, 32); err == nil {
@@ -189,6 +194,10 @@ func (s Server) commandOption(args []string) int {
 		}
 	case "--gpu-memory-utilization", "--decode-share":
 		if f, err := strconv.ParseFloat(value, 64); err == nil && f >= 0 && f <= 100 {
+			return n
+		}
+	case "--backend":
+		if value == "cuda" || value == "mlx" || value == "auto" {
 			return n
 		}
 	case "--dtype":

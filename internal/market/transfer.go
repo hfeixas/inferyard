@@ -15,19 +15,23 @@ type Change struct {
 	Action  string `json:"action"`
 	Engine  string `json:"engine,omitempty"`
 	File    *File  `json:"file,omitempty"`
-	Model   string `json:"model,omitempty"` // SHA-256 of an installed GGUF
+	Model   string `json:"model,omitempty"` // digest of installed weights or a snapshot manifest
+	Draft   string `json:"draft,omitempty"`
 	Context int    `json:"context,omitempty"`
 	Run     string `json:"run,omitempty"` // the exact serving instance being replaced or stopped
+	Tuning  Tuning `json:"tuning,omitzero"`
 }
 
 type Run struct {
 	ID      string `json:"id"`
 	Engine  string `json:"engine"`
 	Model   string `json:"model"`
+	Draft   string `json:"draft,omitempty"`
 	Name    string `json:"name"`
 	Port    int    `json:"port"`
 	Context int    `json:"context"`
 	Command string `json:"command"`
+	Tuning  Tuning `json:"tuning,omitzero"`
 }
 
 type Device struct {
