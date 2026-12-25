@@ -230,8 +230,14 @@ func (e Engine) Command(dir, model, alias string, port, context int) []string {
 		}
 		return []string{filepath.Join(dir, bin), "--serve", "--model", model, "--host", "127.0.0.1", "--port", addr, "--ctx-size", length, "--no-plugins"}
 	case "mistral.rs":
-		return []string{filepath.Join(dir, "mistralrs"), "serve", "--quantized-file", model, "--host", "127.0.0.1", "--port", addr,
+		args := []string{filepath.Join(dir, "mistralrs"), "serve", "--quantized-file", model, "--host", "127.0.0.1", "--port", addr,
 			"--max-model-len", length, "--token-source", "none", "--no-ui"}
+		if e.Optimization == "Metal" {
+			// v0.9.5 otherwise fills available unified memory with paged KV
+			// for up to 32 sequences, regardless of the per-request limit.
+			args = append(args, "--max-seqs", "1", "--kv-cache", length+"tokens", "--prefix-cache-n", "0")
+		}
+		return args
 	case "Ollama":
 		bin := "ollama"
 		if e.OS == "linux" {

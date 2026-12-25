@@ -54,6 +54,7 @@ const shapes = {
   previous: 'M3 3v10M12 3 5 8l7 5z', next: 'M13 3v10M4 3l7 5-7 5z',
   pulse: 'M1 8h3l2.5-6 3 12L12 8h3',
   pause: 'M5 3v10M11 3v10', play: 'M4 2.5L13 8l-9 5.5z',
+  stop: 'M3 3h10v10H3z', restart: 'M2 2v4h4M2 6a6 6 0 1 1 .5 5',
   copy: 'M6 6V3.5A1.5 1.5 0 0 1 7.5 2h5A1.5 1.5 0 0 1 14 3.5v5a1.5 1.5 0 0 1-1.5 1.5H10M3.5 6h5A1.5 1.5 0 0 1 10 7.5v5A1.5 1.5 0 0 1 8.5 14h-5A1.5 1.5 0 0 1 2 12.5v-5A1.5 1.5 0 0 1 3.5 6z',
   limit: 'M2.5 12.5a6.5 6.5 0 1 1 11 0M8 9.5 11 6', person: 'M8 8a2.75 2.75 0 1 0 0-5.5A2.75 2.75 0 0 0 8 8zM2.8 13.8c.6-2.5 2.7-3.8 5.2-3.8s4.6 1.3 5.2 3.8',
   bell: 'M8 2a4 4 0 0 0-4 4c0 3.5-1.5 4.5-1.5 5.5h11c0-1-1.5-2-1.5-5.5a4 4 0 0 0-4-4zM6.5 13.8h3', save: 'M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10',
@@ -95,9 +96,9 @@ export function settle(old, fresh) {
   if (old.nodeName === 'SELECT' && document.activeElement !== old) old.value = fresh.value
 }
 
-export async function api(method, path, body) {
+export async function api(method, path, body, signal) {
   if (demo) return page.simulation.api(method, path, body)
-  const res = await fetch('/api' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) })
+  const res = await fetch('/api' + path, { method, signal, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) })
   if (res.status === 401 && path !== '/session') { page.door(); throw new Error('signed out') }
   if (!res.ok) throw new Error((await res.text()).trim() || 'That didn’t work.')
   return res.status === 204 ? null : res.json()

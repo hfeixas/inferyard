@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -38,6 +39,10 @@ func (d *device) stop() {
 	d.mu.Lock()
 	c := d.child
 	d.child = nil
+	if c != nil {
+		d.managed.State = "stopping"
+		d.managed.retryAt = time.Time{}
+	}
 	d.mu.Unlock()
 	if c == nil {
 		return
@@ -52,6 +57,10 @@ func (d *device) stop() {
 		syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 		<-c.done
 	}
+	d.mu.Lock()
+	d.managed.Active, d.managed.State, d.managed.Run = false, "stopped", rand.Text()
+	d.managed.Failure = ""
+	d.mu.Unlock()
 }
 
 func weightAlias(f market.File) string {
@@ -70,7 +79,7 @@ func weightPath(dir string, f market.File) string {
 	return filepath.Join(dir, weightAlias(f))
 }
 
-func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
+func (a *Agent) switchModel(ctx context.Context, in market.Change) (err error) {
 	stock, err := a.inventory()
 	if err != nil {
 		return err
@@ -81,6 +90,7 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 	}
 	if in.Action == "stop" {
 		a.yard.stop()
+		a.clearPort(old.Port)
 		return nil
 	}
 	if !slices.Contains(stock.Engines, in.Engine) {
@@ -108,6 +118,7 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 	if err := e.Preflight(ctx, root, model); err != nil {
 		return err
 	}
+	weights := f.Size
 	var draft string
 	if e.Name == "Splash" {
 		i := slices.IndexFunc(stock.Models, func(w market.File) bool { return w.SHA256 == in.Draft && w.Format == "DFlash2" })
@@ -115,6 +126,7 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 			return errors.New("download and select the matching DFlash2 draft for Splash")
 		}
 		draft = weightPath(filepath.Join(root, in.Draft), stock.Models[i])
+		weights += stock.Models[i].Size
 	} else if in.Draft != "" {
 		return errors.New("only Splash uses a separate DFlash2 draft")
 	}
@@ -123,16 +135,59 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Release memory only after the replacement has been staged and checked.
-	a.yard.mu.Lock()
-	previous := a.yard.child
-	a.yard.mu.Unlock()
-	a.yard.stop()
-	if err := a.start(ctx, next, e, model, alias, draft); err != nil {
-		if previous == nil {
+	d := &a.yard
+	d.mu.Lock()
+	previous := d.child
+	previousRAM := d.managed.MemoryGiB
+	if previous != nil && in.Run != previous.ID || previous == nil && in.Run != "" {
+		d.mu.Unlock()
+		return errors.New("the engine changed during preflight")
+	}
+	d.managed.busy = true
+	d.managed.retryAt = time.Time{}
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.managed.busy = false
+		if err != nil && d.child == nil {
+			d.managed.State, d.managed.Failure = "failed", err.Error()
+		}
+		d.mu.Unlock()
+	}()
+	required := requiredRAM(e, weights, in.Context, in.Tuning)
+	// Before interrupting a running model, reject changes that cannot fit
+	// even after reclaiming its estimated budget. Re-measure after stopping.
+	if previous != nil {
+		free, err := availableRAM(ctx)
+		if err != nil {
+			return err
+		}
+		if err := checkRAM(free+(int64(previousRAM)<<30), required); err != nil {
+			return err
+		}
+		d.stop()
+		a.clearPort(previous.Port)
+	}
+	if stock.Saved != nil && in.Service == "yard" {
+		next.Port = stock.Saved.Port
+	}
+	if err := a.start(ctx, next, e, model, alias, draft, required); err != nil {
+		if stock.Saved != nil {
+			d.mu.Lock()
+			d.managed.describe(*stock.Saved)
+			d.managed.MemoryGiB = previousRAM
+			d.mu.Unlock()
+		}
+		if previous == nil || in.Service == "yard" {
 			return err
 		}
 		// The previous command is known good and includes its original port.
+		if restore := admit(context.WithoutCancel(ctx), max(1, int64(previousRAM))<<30); restore != nil {
+			return fmt.Errorf("%w; unable to restore safely: %v", err, restore)
+		}
+		d.mu.Lock()
+		d.managed.MemoryGiB = previousRAM
+		d.mu.Unlock()
 		if restore := a.launch(previous.Run, previous.args); restore != nil {
 			return fmt.Errorf("%w; could not restart the previous model: %v", err, restore)
 		}
@@ -141,18 +196,42 @@ func (a *Agent) switchModel(ctx context.Context, in market.Change) error {
 				return fmt.Errorf("%w; could not reload the previous model: %v", err, restore)
 			}
 		}
+		d.mu.Lock()
+		if d.child != nil {
+			d.managed.State = "running"
+			d.managed.output.finish()
+		}
+		d.mu.Unlock()
 		return fmt.Errorf("%w; restarted the previous model", err)
 	}
 	return nil
 }
 
-func (a *Agent) start(ctx context.Context, run market.Run, e market.Engine, model, alias, draft string) error {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+func (a *Agent) start(ctx context.Context, run market.Run, e market.Engine, model, alias, draft string, required int64) error {
+	d := &a.yard
+	d.mu.Lock()
+	first := d.saved == nil
+	d.mu.Unlock()
+	l, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", run.Port))
 	if err != nil {
 		return err
 	}
 	run.Port = l.Addr().(*net.TCPAddr).Port
 	l.Close()
+	if first {
+		if err := a.saveLaunch(run); err != nil {
+			return err
+		}
+	}
+	d.mu.Lock()
+	d.managed.describe(run)
+	d.managed.MemoryGiB = int((required + (1 << 30) - 1) >> 30)
+	d.managed.State, d.managed.Run = "starting", rand.Text()
+	d.mu.Unlock()
+	if err := admit(ctx, required); err != nil {
+		return err
+	}
+	a.clearPort(run.Port)
 	args := e.Command(filepath.Join(a.o.MarketDir, e.ID), model, alias, run.Port, run.Context)
 	args = e.AppendTuning(args, run.Tuning)
 	if draft != "" {
@@ -161,7 +240,24 @@ func (a *Agent) start(ctx context.Context, run market.Run, e market.Engine, mode
 	if err := a.launch(run, args); err != nil {
 		return err
 	}
-	return a.waitForModel(ctx, run, e)
+	if err := a.waitForModel(ctx, run, e); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if d.child == nil {
+		d.mu.Unlock()
+		return errors.New("engine exited after loading")
+	}
+	run = d.child.Run
+	d.managed.Name, d.managed.State = run.Name, "ready"
+	d.managed.output.event("Ready")
+	d.managed.output.finish()
+	d.mu.Unlock()
+	if err := a.saveLaunch(run); err != nil {
+		d.stop()
+		return fmt.Errorf("could not save launch settings: %w", err)
+	}
+	return nil
 }
 
 func (a *Agent) waitForModel(ctx context.Context, run market.Run, e market.Engine) error {
@@ -178,20 +274,12 @@ func (a *Agent) waitForModel(ctx context.Context, run market.Run, e market.Engin
 	warmed := false
 	for {
 		a.yard.mu.Lock()
-		c, failure := a.yard.child, a.yard.failed
+		c, failure := a.yard.child, a.yard.managed.Failure
 		a.yard.mu.Unlock()
 		if c == nil {
 			return fmt.Errorf("engine stopped during startup: %s", failure)
 		}
-		a.mu.Lock()
-		var server detect.Server
-		for _, s := range a.servers {
-			if s.Port == run.Port {
-				server = s
-				break
-			}
-		}
-		a.mu.Unlock()
+		server, _ := a.serverAt(run.Port)
 		if server.State == detect.Ready {
 			// mlx-serve derives its API name from the weights.
 			if e.Name == "mlx-serve" && len(server.Models) == 1 {
@@ -254,7 +342,10 @@ func (a *Agent) launch(run market.Run, args []string) error {
 			cmd.Env = append(cmd.Env, name+"="+v)
 		}
 	}
-	cmd.Stderr = os.Stderr
+	output := &startupLog{}
+	output.event("Launching engine")
+	cmd.Stdout, cmd.Stderr = output, io.MultiWriter(os.Stderr, output)
+	cmd.WaitDelay = 2 * time.Second
 	d := &a.yard
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -271,7 +362,10 @@ func (a *Agent) launch(run market.Run, args []string) error {
 		return err
 	}
 	c := &child{Run: run, cmd: cmd, args: args, done: make(chan struct{})}
-	d.child, d.failed = c, ""
+	d.child = c
+	d.managed.describe(run)
+	d.managed.output, d.managed.Active, d.managed.Run = output, true, run.ID
+	d.managed.Failure, d.managed.State = "", "starting"
 	go func() {
 		err := cmd.Wait()
 		if cleanup != nil {
@@ -280,10 +374,11 @@ func (a *Agent) launch(run market.Run, args []string) error {
 		d.mu.Lock()
 		if d.child == c {
 			d.child = nil
-			d.failed = "Engine exited. Check the agent log, available memory and model compatibility."
+			reason := "Engine exited unexpectedly."
 			if err != nil {
-				d.failed = fmt.Sprintf("Engine exited (%v). Check the agent log, available memory and model compatibility.", err)
+				reason = fmt.Sprintf("Engine exited (%v). Check memory and the startup log.", err)
 			}
+			d.managed.exited(reason, time.Now())
 		}
 		d.mu.Unlock()
 		close(c.done)

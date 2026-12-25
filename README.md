@@ -112,6 +112,56 @@ a stopped one too. Programs that aren't model servers are asked once or twice, a
 **A server with an API key** is shown as needing it. Save the key in a file on that machine and add
 `--server-key PORT=FILE` to the agent.
 
+## Server controls
+
+On **Machines** or **Market**, use **Start**, **Stop** or **Restart** next to a registered server.
+Stopping the server ends active requests. **Stop using** instead changes routing without stopping anything.
+An offline server stays listed while its agent is connected. Expand **Startup log** for the latest startup
+output. Only administrators can see these controls and logs.
+
+For servers started in Market, Yard saves the last deployment on the device: engine, model, draft, port,
+context and tuning. Starting it again rechecks the installed files and rebuilds the command locally.
+For existing services the OS keeps the original command, working directory, environment and optimizations.
+Yard never replays a discovered command or takes ownership of an unregistered process.
+
+To allow control of a specific service **without** permitting marketplace installs, create a private JSON
+file on that machine, for example `~/.inferyard/services.json`:
+
+```json
+[
+  {
+    "unit": "org.example.models.chat",
+    "name": "DeepSeek V4.1 Flash",
+    "port": 8300,
+    "memoryGiB": 328,
+    "log": "/absolute/path/to/server.log"
+  }
+]
+```
+
+Use the actual service's port and peak additional RAM requirement. `log` is optional: only name a dedicated,
+non-sensitive regular file. Yard reads new output during startup, not historical logs. It keeps a bounded excerpt
+and omits common credential lines, but engines can print sensitive data. Keep the registration file writable
+only by the agent owner. Changes take effect when the agent starts.
+
+```sh
+chmod 600 "$HOME/.inferyard/services.json"
+inferyard install agent --gateway http://GATEWAY:4141 --token-file ~/.inferyard-join \
+  --services "$HOME/.inferyard/services.json"
+```
+
+Keep the agent's existing connection, identity and other flags. `--services` and `--manage` are independent;
+neither works with `--plain`. Register a loaded **LaunchAgent** in the same Mac user's GUI session with
+`KeepAlive` off, or the full name of a Linux **systemd user service** (for example `deepseek.service`).
+Use one restart policy, not both systemd's automatic restarts and Yard's. Stopping the agent does not
+stop these external services.
+
+**Restart after a crash** is off by default. While the agent is running, an unexpected exit schedules one
+restart after 30 seconds. A second crash within ten minutes needs attention. A deliberate Yard stop or an agent
+restart does not start the server again. Before launch, Yard checks available host RAM with room for the OS;
+for Market models it estimates weights, context and workspace. This is not a hard limit or a GPU VRAM check.
+If the check fails, free memory or reduce the workload before retrying.
+
 ## Market
 
 On **Models** or **Machines**, choose **Run commands** to see how a local engine started and, for a shared chat model,
@@ -185,7 +235,7 @@ the hardware and checkpoint support them. Tensor parallelism divides the model a
 a count that fits the visible GPUs and attention heads. SGLang's static memory fraction includes the weights and KV cache.
 A lower-precision KV cache can save memory but affect accuracy. Changing a setting restarts the server.
 
-**Stop engine** or shutting down the agent ends the managed process. Docker keeps loaded images in its own store.
+**Stop** or shutting down the agent ends the Yard-managed process. Docker keeps loaded images in its own store.
 Other installed files stay under `market/` in the agent
 data directory; select them to serve again. **Remove weights** frees space for a model not in use. Downloads continue
 when the browser closes, but not across gateway restarts. The gateway keeps engine archives under `engines/` in its data
@@ -285,8 +335,8 @@ The gateway stores only a hash of each of these keys. A cloud's key it has to se
 `accounts.json` in the gateway's folder, which only the user it runs as can read. It goes to that cloud alone, never along when
 a cloud sends a request elsewhere, and is in no page, log or answer. Leave that file out of backups that others can read. After ten different wrong keys from one address, it looks at fewer and fewer of them, down to one a minute.
 Keys that already work from there go on working. An agent forwards model requests only to servers it found itself.
-[Market](#market) uses a separate set of actions, not a remote shell. The agent accepts only built-in engine releases,
-not executable paths, arbitrary flags or download URLs.
+[Market](#market) uses a separate set of actions, not a remote shell. The agent accepts built-in engine releases and
+[locally registered services](#server-controls), not executable paths, arbitrary flags or download URLs from the gateway.
 
 ## Sign in with Microsoft Entra ID
 

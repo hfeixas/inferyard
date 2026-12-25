@@ -39,6 +39,7 @@ type Report struct {
 	MemoryGB int             `json:"memoryGB,omitempty"`
 	Version  string          `json:"version"`
 	Servers  []detect.Server `json:"servers"`
+	Controls bool            `json:"controls,omitempty"` // supports private service inspection
 }
 
 type Options struct {
@@ -51,8 +52,10 @@ type Options struct {
 	Version string
 	// Keys by port, for servers that want one.
 	Keys map[int]string
-	// MarketDir opts this machine into managed installations and serving. Empty means discovery only.
-	MarketDir string
+	// MarketDir opts into marketplace installations and serving, independently of registered services.
+	MarketDir  string
+	services   []hostService
+	serviceDir string
 	// Skip these ports: the gateway's own, when it is on this machine.
 	Skip map[int]bool
 	Log  *slog.Logger
@@ -140,6 +143,18 @@ func (a *Agent) Run(ctx context.Context) error {
 		return a.wrong
 	}
 	defer a.yard.shutdown()
+	if a.o.MarketDir != "" || len(a.o.services) != 0 {
+		if a.o.Plain {
+			return errors.New("service management requires a verified gateway")
+		}
+		if err := a.initServices(); err != nil {
+			return err
+		}
+		watch, cancel := context.WithCancel(ctx)
+		var workers sync.WaitGroup
+		workers.Go(func() { a.watchServices(watch) })
+		defer func() { cancel(); workers.Wait() }()
+	}
 	header := http.Header{"Authorization": {"Bearer " + a.key}, "X-Machine": {a.o.ID}}
 	a.scan(ctx)
 	connected := true
@@ -229,6 +244,25 @@ func (a *Agent) knock(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// A restarted unit can immediately reclaim its old port. Do not let the last
+// process's successful probe count as a health check of its replacement.
+func (a *Agent) clearPort(port int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	prefix := strconv.Itoa(port) + " "
+	for id := range a.checked {
+		if strings.HasPrefix(id, prefix) {
+			delete(a.checked, id)
+		}
+	}
+	a.servers = slices.DeleteFunc(a.servers, func(s detect.Server) bool { return s.Port == port })
+	delete(a.mute, port)
+	select {
+	case a.now <- struct{}{}:
+	default:
 	}
 }
 
@@ -424,6 +458,7 @@ func (a *Agent) send(ctx context.Context) error {
 	a.mu.Lock()
 	servers := append([]detect.Server{}, a.servers...)
 	r := Report{ID: a.o.ID, Name: a.o.Name, OS: runtime.GOOS, Arch: runtime.GOARCH, MemoryGB: memoryGB(), Version: a.o.Version, Servers: servers}
+	r.Controls = !a.o.Plain && (a.o.MarketDir != "" || len(a.o.services) != 0)
 	a.mu.Unlock()
 	if a.o.Describe != nil {
 		a.o.Describe(&r)

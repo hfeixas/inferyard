@@ -51,8 +51,9 @@ const usage = `Inferyard: one address for every model your machines are running.
   inferyard open
       On the gateway's machine: opens its web page, signed in.
 
-  inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]... [--manage]
+  inferyard agent --gateway URL --token-file FILE [--name NAME] [--server-key PORT=FILE]... [--manage] [--services FILE]
       Finds models and offers them to the gateway. --manage lets admins install and run marketplace builds here.
+      --services FILE allows control of only the user services registered in a local JSON file.
 
   inferyard scan [--server-key PORT=FILE]...
       Shows which model servers are running on this machine, and changes nothing.
@@ -341,6 +342,7 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 	plain := f.Bool("plain", false, "speak plain HTTP to the gateway, without checking who it is; only for a proxy on a network you trust")
 	debug := f.Bool("debug", false, "say more")
 	manage := f.Bool("manage", false, "allow the gateway administrator to install and run marketplace engines and models")
+	services := f.String("services", "", "absolute path to a local JSON list of controllable model services")
 	keys := keyFiles{}
 	f.Var(keys, "server-key", "PORT=FILE: the key a server here wants; repeat for more")
 	f.Parse(args)
@@ -377,8 +379,14 @@ func agentOptions(args []string) (o agent.Options, dataDirectory string, err err
 			return o, "", err
 		}
 	}
-	return agent.Options{Gateway: u, Token: token, Plain: *plain, Name: *name, Version: version, Keys: keys, Skip: skip,
-		MarketDir: o.MarketDir, Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}, *dir, nil
+	o = agent.Options{Gateway: u, Token: token, Plain: *plain, Name: *name, Version: version, Keys: keys, Skip: skip,
+		MarketDir: o.MarketDir, Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))}
+	if *services != "" {
+		if err := o.RegisterServices(*services, *dir); err != nil {
+			return o, "", err
+		}
+	}
+	return o, *dir, nil
 }
 
 // keptIn is something of this machine's own, made once: its id, so that its name can change, and the secret its keys are

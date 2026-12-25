@@ -21,7 +21,7 @@ import (
 
 func TestMarketAdminAndAgentConsent(t *testing.T) {
 	y := newYard(t)
-	for _, endpoint := range []string{"GET /api/market", "GET /api/market/command?machine=box&port=8080", "GET /api/market/hub", "POST /api/market", "DELETE /api/market"} {
+	for _, endpoint := range []string{"GET /api/market", "GET /api/market/services?machine=box", "GET /api/market/command?machine=box&port=8080", "GET /api/market/hub", "POST /api/market", "DELETE /api/market"} {
 		method, path, _ := strings.Cut(endpoint, " ")
 		if r, _ := y.send(method, path, "{}"); r.StatusCode != 401 {
 			t.Fatalf("client allowed to %s: %s", endpoint, r.Status)
@@ -45,6 +45,15 @@ func TestMarketAdminAndAgentConsent(t *testing.T) {
 	for _, body := range []string{`{"action":"download","engine":"../../local"}`, `{"action":"serve","argv":["bad"]}`, `{"action":"model","file":{"repo":"../local"}}`} {
 		if res, _ := y.post("/api/market?machine=box", body, y.admin()...); res.StatusCode != 400 {
 			t.Fatalf("accepted %s", body)
+		}
+	}
+	for _, action := range []string{"start", "restart", "recovery"} {
+		if res, _ := y.post("/api/market?machine=box", `{"action":"`+action+`","service":"yard"}`, y.admin()...); res.StatusCode != 400 {
+			t.Errorf("accepted %s without a service revision", action)
+		}
+		change := market.Change{Action: action, Service: "unit", Run: "unknown"}
+		if got := marketAction(t, y, "box", change); !strings.Contains(got, "--manage") {
+			t.Errorf("discovery-only agent accepted %s: %q", action, got)
 		}
 	}
 	if got := marketAction(t, y, "box", market.Change{Action: "stop"}); !strings.Contains(got, "--manage") {

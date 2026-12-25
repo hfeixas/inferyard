@@ -64,6 +64,18 @@ func (m *marketplace) close() {
 
 func (g *Gateway) marketRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/market", g.admin(g.marketView))
+	mux.HandleFunc("GET /api/market/services", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		id := r.URL.Query().Get("machine")
+		g.fleet.mu.RLock()
+		m := g.fleet.machines[id]
+		inspect := m != nil && m.Controls
+		g.fleet.mu.RUnlock()
+		services := []market.Service{}
+		if inspect && bad(w, g.inspect(r.Context(), id, "services", &services)) {
+			return
+		}
+		reply(w, map[string]any{"services": services, "operation": g.market.progress(id)})
+	}))
 	mux.HandleFunc("POST /api/market", g.admin(g.marketChange))
 	mux.HandleFunc("DELETE /api/market", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		m := &g.market
@@ -177,14 +189,20 @@ func (g *Gateway) marketView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["cached"] = cached
-	m.mu.Lock()
-	for key, target := range map[string]string{"download": "", "operation": id} {
-		if t := m.jobs[target]; t != nil && (key != "operation" || id != "") {
-			out[key] = map[string]any{"id": t.ID, "action": t.Action, "label": t.Label, "total": t.Total, "bytes": t.written.Load(), "done": t.Done, "error": t.Error}
-		}
+	out["download"] = m.progress("")
+	if id != "" {
+		out["operation"] = m.progress(id)
 	}
-	m.mu.Unlock()
 	reply(w, out)
+}
+
+func (m *marketplace) progress(id string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.jobs[id]; t != nil {
+		return map[string]any{"id": t.ID, "action": t.Action, "label": t.Label, "total": t.Total, "bytes": t.written.Load(), "done": t.Done, "error": t.Error}
+	}
+	return nil
 }
 
 func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +229,12 @@ func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.Label, t.Total = in.File.Name, in.File.Size
+	case "start", "restart", "recovery":
+		if in.Service == "" || in.Run == "" {
+			http.Error(w, "select a registered service and its current state", 400)
+			return
+		}
+		t.Label = map[string]string{"start": "Start server", "restart": "Restart server", "recovery": "Update recovery"}[in.Action]
 	case "serve", "stop", "remove":
 		t.Label = map[string]string{"serve": "Serve model", "stop": "Stop engine", "remove": "Remove model"}[in.Action]
 	default:

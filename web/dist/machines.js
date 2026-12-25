@@ -1,5 +1,5 @@
 // Machines: what each one runs, how to add one, and how to cut one off.
-import { $, api, code, demo, dialog, engine, h, icon, listed, offered, page, pane, plural, redraw, sheet, state, status, sure, toast, ago } from './ui.js'
+import { api, capital, code, demo, dialog, engine, h, icon, listed, offered, page, pane, plural, redraw, sheet, state, status, sure, toast, ago } from './ui.js'
 import { held, limitButton, rowOf } from './limits.js'
 import { how, share } from './models.js'
 import { cloudButton, clouds } from './clouds.js'
@@ -12,14 +12,15 @@ function joining() {
     h('li', h('h3', 'Make a join key'), state.join ? h('p.small.soft', 'It is filled in below. It is shown only now, and it replaced the last one.') : [h('div', h('button', { type: 'button', onclick: newJoin }, 'Make a new join key')), h('p.small.soft', 'It replaces the last one. Machines that have joined aren’t affected.')]),
     h('li', h('h3', 'Save it there, then install the agent'), code(`echo '${state.join || 'YOUR_JOIN_KEY'}' > ~/.inferyard-join && chmod 600 ~/.inferyard-join\n~/.local/bin/inferyard install agent --gateway ${location.origin} --token-file ~/.inferyard-join`),
       h('p.small.soft', 'It runs in the background, starts with the machine, and shows up here within a few seconds.'),
-      !demo && h('p.small.soft', 'To let administrators install and serve models here, add ', h('code', '--manage'), ' to the agent command. Otherwise it only discovers existing servers.'),
+      !demo && h('p.small.soft', 'Add ', h('code', '--manage'), ' to install and serve models with Yard. To control existing launchd or systemd user services, pass a local allowlist with ', h('code', '--services FILE'), '. This works without ', h('code', '--manage'), '.'),
       /^(127\.|localhost)/.test(location.hostname) && h('p.note', 'This page is open at an address only this computer can reach. For other machines, start the gateway with --listen 0.0.0.0:4141 and use its network address.')))
 }
 async function newJoin() { state.join = (await api('POST', '/join')).key; page.render() }
 
-const add = () => sheet(() => pane({ title: 'Add a machine', sub: 'Inferyard finds the model servers already running there. It never starts, stops or changes them.', body: joining() }), { live: true, wide: true })
+const discovery = 'Inferyard finds existing model servers. It can only start or stop services you explicitly register or deploy with Yard.'
+const add = () => sheet(() => pane({ title: 'Add a machine', sub: discovery, body: joining() }), { live: true, wide: true })
 
-export const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', 'Inferyard finds the model servers already running there. It never starts, stops or changes them.'), h('.panel', joining()), h('.or', h('p.soft', 'Or start with a cloud, if you have a key for one.'), cloudButton()))
+export const welcome = () => h('.empty', h('h1', 'Add the first machine that runs models'), h('p.soft', discovery), h('.panel', joining()), h('.or', h('p.soft', 'Or start with a cloud, if you have a key for one.'), cloudButton()))
 
 const drop = (m) => sure(`Remove ${m.name}?`, [(m.online ? 'It is cut off at once, with any answer it is in the middle of.' : 'It is away now, and won’t be let in when it returns.') + ' Your other machines stay.',
   'The join key ends too, so it can’t come back by itself. To add a machine later, this one included, make a new join key.'], 'Remove it',
@@ -62,14 +63,116 @@ function server(m, s) {
       idle ? h('button', { onclick: () => share(s.place, true), 'aria-label': `Use ${what(s)}` }, 'Use') : s.shared && offered(m, s) && h('button.plain', { onclick: () => share(s.place, false), 'aria-label': `Stop using ${what(s)}` }, 'Stop using')))
 }
 
+// A discovered port isn't a service identity. Keep the controls independent of
+// discovery so that they survive a crash and never target an unrelated listener.
+const serviceStates = { ready: 'ready', running: 'ready', starting: 'loading', stopping: 'loading', stopped: 'off', failed: 'failing' }
+export function serviceRow(m, s, locked, change, extra) {
+  if (demo) return null
+  const name = `${s.name} on ${m.name}, port ${s.port}`
+  const disabled = locked || s.state === 'stopping'
+  const act = action => {
+    const body = { service: s.id, run: s.run }
+    if (action === 'recovery') body.autoRestart = !s.autoRestart
+    if (action === 'stop' || action === 'restart') {
+      sure(`${capital(action)} ${s.name}?`, `This may interrupt active requests on ${m.name}, port ${s.port}. ${action === 'restart' ? 'The service will start with its saved settings.' : 'The saved settings stay on the device.'}`,
+        capital(action), () => { dialog.close(); change(action, body) }, 'Cancel')
+    } else change(action, body)
+  }
+  const button = (action, glyph) => h('button.only' + (action === 'stop' ? '.danger' : ''), {
+    type: 'button', title: capital(action), 'aria-label': `${capital(action)} ${name}`, disabled, onclick: () => act(action)
+  }, icon(glyph))
+  const recovery = 'Restart after a crash'
+  return h('.service', { 'data-key': 'service ' + s.id, role: 'group', 'aria-label': name },
+    h('.service-head', h('div', h('b', s.name),
+      h('.small.soft', [s.id === 'yard' && 'Yard', s.engine, `port ${s.port}`, s.memoryGiB > 0 && `${s.memoryGiB} GiB`].filter(Boolean).join(' · '))),
+    h('.acts', s.active ? button('stop', 'stop') : button('start', 'play'), button('restart', 'restart'))),
+    h('.service-state', status(serviceStates[s.state], capital(s.state)),
+      h('button.plain.small', { type: 'button', 'aria-label': `${recovery}: ${name}`, 'aria-pressed': String(s.autoRestart), disabled, onclick: () => act('recovery') },
+        s.autoRestart && icon('check'), recovery)),
+    s.failure && h('p.err', { role: 'alert' }, s.failure),
+    (s.log || s.state === 'starting') && h('details', { 'data-key': 'log' }, h('summary', 'Startup log'), h('pre', { tabindex: 0 }, s.log || 'Waiting for output…')),
+    extra)
+}
+
+const watched = new Map()
+let redrawServices
+function forget(w) {
+  clearTimeout(w.timer)
+  w.read?.abort()
+  watched.delete(w.id)
+}
+export function leaveMachines() {
+  for (const w of watched.values()) forget(w)
+  cancelAnimationFrame(redrawServices)
+  redrawServices = null
+}
+const pending = job => job && !job.done
+async function readServices(w) {
+  clearTimeout(w.timer)
+  if (document.hidden || w.sending || w.read) return
+  const read = w.read = new AbortController()
+  const hadRows = w.services.length || w.problem || w.operation
+  try {
+    const data = await api('GET', '/market/services' + w.query, undefined, read.signal)
+    if (read.signal.aborted) return
+    w.services = data.services || []
+    w.operation = data.operation
+    w.problem = ''
+  } catch (e) {
+    if (read.signal.aborted) return
+    w.problem = e.message
+  }
+  w.read = null
+  const live = pending(w.operation) || w.services.some(s => s.state === 'starting' || s.state === 'stopping')
+  w.timer = setTimeout(() => readServices(w), live ? 1000 : 8000)
+  // Requests finish independently. Draw at most once per frame for the fleet.
+  if (hadRows || w.services.length || w.problem || w.operation) {
+    redrawServices ??= requestAnimationFrame(() => { redrawServices = null; page.render() })
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) for (const w of watched.values()) readServices(w)
+})
+async function control(w, action, body) {
+  if (watched.get(w.id) !== w || w.sending || pending(w.operation) || w.problem) return
+  w.read?.abort(); w.read = null
+  w.sending = true; w.error = ''; page.render()
+  try {
+    const { id } = await api('POST', '/market' + w.query, { action, ...body })
+    w.operation = { id, action }
+  } catch (e) { w.error = e.message }
+  if (watched.get(w.id) !== w) return
+  w.sending = false
+  readServices(w)
+  page.render()
+}
+function services(m) {
+  if (demo || !m.online) return null
+  let w = watched.get(m.id)
+  if (!w) {
+    w = { id: m.id, query: '?machine=' + encodeURIComponent(m.id), services: [] }
+    watched.set(m.id, w)
+    readServices(w)
+  }
+  const job = w.operation, locked = w.sending || pending(job)
+  const error = w.error || (job?.error && !w.services.some(s => s.failure === job.error) && job.error)
+  return [w.services.map(s => serviceRow(m, s, locked || !!w.problem, (action, body) => control(w, action, body))),
+    (error || w.problem || locked) && h('.service-note', { 'data-key': 'operation' },
+      w.problem && h('p.err', { role: 'alert' }, `Can’t refresh services: ${w.problem} `, h('button.link', { onclick: () => readServices(w) }, 'Try again')),
+      error && h('p.err', { role: 'alert' }, error),
+      locked && h('p.small.soft', { role: 'status' }, w.sending ? 'Sending request…' : `${job.label || capital(job.action)} in progress…`))]
+}
+
 export function machines() {
-  if (!state.machines.length) return welcome()
   const own = state.machines.filter((m) => !m.account)
+  for (const w of watched.values()) if (!own.some(m => m.id === w.id && m.online)) forget(w)
+  if (!state.machines.length) return welcome()
   return h('div', h('.head', h('div', h('h1', 'Machines'), h('p', 'Each one runs the Inferyard agent, which finds its model servers and passes requests to them.')), h('.buttons', cloudButton(), h('button.main', { onclick: add }, icon('plus'), 'Add a machine'))),
     own.length ? h('.cards', { 'data-key': 'machines' }, own.map((m) => {
       const row = rowOf('machine ' + m.id)
       return h('section.panel.card', { 'data-key': 'machine ' + m.id, 'aria-label': m.name }, h('header', h('div', h('h2', m.name), h('p.small.soft', [m.os === 'darwin' ? 'Mac' : 'Linux', m.arch, m.memoryGB && m.memoryGB + ' GB'].filter(Boolean).join(', '))), m.online ? status('ready', 'Online') : status('away', 'Away')),
-        h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers are running.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet.')),
+        services(m),
+        h('ul', m.online && m.servers.length ? m.servers.filter((s) => !behind(m, s)).map((s) => server(m, s)) : h('li.soft', m.online ? 'No model servers discovered.' : m.seen ? 'Last seen ' + ago(m.seen) : 'Not seen yet.')),
         h('footer', h('span.small.soft', held(row) || `Agent ${m.version || 'unknown'}`), h('.acts', m.online && h('a.small', { href: marketLink(m) }, 'Marketplace'), limitButton(row), h('button.plain.danger', { 'aria-label': 'Remove ' + m.name, onclick: () => drop(m) }, 'Remove'))))
     })) : h('p.soft', 'No machine has joined yet.'), clouds())
 }

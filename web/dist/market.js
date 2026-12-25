@@ -1,6 +1,6 @@
 // The gateway caches engine builds; weights stream straight through to one machine.
-import { api, code, count, dialog, h, icon, offered, page, plural, state, status, sure } from './ui.js'
-import { marketLink } from './machines.js'
+import { api, code, count, demo, dialog, h, icon, offered, page, plural, state, status, sure } from './ui.js'
+import { marketLink, serviceRow } from './machines.js'
 import { useFor } from './models.js'
 
 const size = n => n >= 1e9 ? +(n / 1e9).toFixed(2) + ' GB' : +(n / 1e6).toFixed(1) + ' MB'
@@ -36,10 +36,11 @@ async function refresh(v) {
     v.data = data; v.problem = ''
     const d = data.device
     if (d?.enabled) {
-      if (!d.engines.includes(v.engine)) v.engine = d.run?.engine || d.engines[0] || ''
-      if (!d.models.some(f => f.sha256 === v.model)) v.model = d.run?.model || ''
-      if (!d.models.some(f => f.sha256 === v.draft)) v.draft = d.run?.draft || ''
-      if (!v.context) v.context = d.run?.context || 4096
+      const launch = d.run || d.saved
+      if (!d.engines.includes(v.engine)) v.engine = launch?.engine || d.engines[0] || ''
+      if (!d.models.some(f => f.sha256 === v.model)) v.model = launch?.model || ''
+      if (!d.models.some(f => f.sha256 === v.draft)) v.draft = launch?.draft || ''
+      if (!v.context) v.context = launch?.context || 4096
       if (v.pending && data.operation?.done && v.pending.id === data.operation.id) {
         if (!data.operation.error) {
           if (v.pending.file && v.pending.previous === v.model) selectWeights(v, d, v.pending.file)
@@ -52,7 +53,8 @@ async function refresh(v) {
     if (turn !== refreshID) return
     v.problem = e.message
   }
-  timer = setTimeout(() => refresh(v), busy(v.data?.download) || busy(v.data?.operation) ? 900 : 8000)
+  const starting = v.data?.device?.services?.some(s => s.state === 'starting' || s.state === 'stopping')
+  timer = setTimeout(() => refresh(v), busy(v.data?.download) || busy(v.data?.operation) || starting ? 900 : 8000)
   page.render()
 }
 
@@ -82,8 +84,8 @@ async function change(v, action, body = {}) {
   }
 }
 
-const jobWords = { download: 'Downloading to gateway', push: 'Pushing engine', model: 'Downloading to device', serve: 'Waiting for the model to answer', stop: 'Stopping engine', remove: 'Removing model' }
-const finished = { download: 'Verified on gateway', push: 'Engine installed', model: 'Model installed', serve: 'Model answered', stop: 'Engine stopped', remove: 'Model removed' }
+const jobWords = { download: 'Downloading to gateway', push: 'Pushing engine', model: 'Downloading to device', serve: 'Waiting for the model to answer', start: 'Starting service', stop: 'Stopping service', restart: 'Restarting service', recovery: 'Saving crash recovery settings', remove: 'Removing model' }
+const finished = { download: 'Verified on gateway', push: 'Engine installed', model: 'Model installed', serve: 'Model answered', start: 'Service started', stop: 'Service stopped', restart: 'Service restarted', recovery: 'Crash recovery settings saved', remove: 'Model removed' }
 function progress(v, job) {
   if (!job || v.hidden.has(job.id)) return null
   const installing = job.action === 'push' && job.bytes >= job.total
@@ -126,7 +128,7 @@ const engineIcons = {
 
 function engineRow(v, m, d, builds, all) {
   const { cached, download, operation } = v.data
-  const installed = e => d?.engines.includes(e.id)
+  const installed = e => d?.enabled && d.engines.includes(e.id)
   const local = builds.filter(e => matches(e, m))
   const preferred = local.length ? local : builds
   const name = builds[0].name
@@ -227,7 +229,7 @@ function weights(v, m, d) {
   return [h('.market-repo', h('button.link', { onclick: back }, 'Back to results'), h('h3', hub.repo), link(hubURL(hub.repo), 'Model card and license')),
     hub.files && (hub.files.length ? [h('p.small.soft', hub.format !== 'GGUF' ? 'Includes weights, configuration and tokenizer. ' : '', 'Check the license and allow extra RAM.'),
       h('.panel.market-list', hub.files.map(file => {
-        const installed = d?.models.some(f => f.sha256 === file.sha256)
+        const installed = d?.enabled && d.models.some(f => f.sha256 === file.sha256)
         const large = m?.memoryGB && file.size >= m.memoryGB * 2 ** 30
         const source = hubURL(file.repo) + (file.format ? '/tree/' + file.revision : '/blob/' + file.revision + '/' + file.name)
         return h('.weight', { 'data-key': file.name }, h('div', h('b', file.name), h('p.small.soft', file.format && file.format + ' · ', size(file.size), ' · ', link(source, `Revision ${file.revision.slice(0, 8)}`)), large && h('p.market-warn', 'Larger than device RAM')),
@@ -276,9 +278,30 @@ function tuningControls(engine, file, tuning) {
       count > 0 && h('button.link.small', { onclick: () => { for (const key of Object.keys(tuning)) delete tuning[key]; page.render() } }, 'Use engine defaults')))
 }
 
-function serving(v, m, d) {
-  const run = d.run, server = run && m.servers.find(s => s.port === run.port && s.models.some(x => x.id === run.name))
+function deployment(v, m, d) {
+  const run = d.run || d.saved
+  const server = d.run && m.servers.find(s => s.port === run.port && s.models.some(x => x.id === run.name))
   const ready = server && offered(m, server)
+  const yard = d.services?.find(s => s.id === 'yard')
+  const locked = v.sending || busy(v.data.operation) || !!v.problem
+  const controls = (action, body) => change(v, action, body)
+  const details = run && [
+    h('p.small.soft', label(v.data.engines.find(e => e.id === run.engine) || { name: run.engine, optimization: 'installed' }),
+      ` · ${run.context ? run.context.toLocaleString() : 'Automatic'} context`),
+    run.command && h('details', { 'data-key': 'command' }, h('summary', 'Run command'), code(run.command)),
+    ready && h('.buttons', h('a.button', { href: '#/try?with=' + encodeURIComponent(m.name + '/' + run.name) }, 'Try it'),
+      h('button', { onclick: e => useFor(e.currentTarget, m.name + '/' + run.name) }, 'Use for…')),
+    server?.state === 'ready' && !ready && status('off', 'Not shared')]
+  return [
+    yard ? serviceRow(m, yard, locked, controls, details) : d.run && h('.on-air', { 'data-key': run.id },
+      status(server?.state || 'loading', ready ? 'Serving' : undefined), h('h3', run.name), h('p.small.soft', `Port ${run.port}`), details,
+      !demo && h('button.plain.danger', { disabled: locked, onclick: () => confirm(v, `Stop ${run.name}?`, `This stops the Yard engine on ${m.name}, including active requests. The files stay on disk.`, 'Stop engine', 'stop', { service: 'yard', run: run.id }) }, 'Stop engine')),
+    d.services?.filter(s => s !== yard).map(s => serviceRow(m, s, locked, controls)),
+    d.failure !== yard?.failure && problem(d.failure)]
+}
+
+function serving(v, m, d) {
+  const run = d.run, launch = run || d.saved
   const installed = v.data.engines.filter(e => d.engines.includes(e.id))
   const engine = installed.find(e => e.id === v.engine)
   const choices = d.models.filter(f => f.format !== 'DFlash2' && supports(engine, f))
@@ -288,28 +311,25 @@ function serving(v, m, d) {
   const draft = splash && drafts.find(f => f.sha256 === v.draft)
   const locked = v.sending || busy(v.data.operation)
   const context = engine?.autoContext ? 0 : v.context
-  const current = run && run.engine === v.engine && run.model === file?.sha256
+  const current = launch && launch.engine === v.engine && launch.model === file?.sha256
   const selection = `${v.engine}/${file?.sha256}`
   if (v.selection !== selection) {
     v.selection = selection
-    v.tuning = current ? { ...run.tuning } : {}
+    v.tuning = current ? { ...launch.tuning } : {}
   }
-  const same = current && run.draft === draft?.sha256 && context === run.context &&
-    ['parallel', 'memory', 'quantization', 'kvCache'].every(key => run.tuning?.[key] === v.tuning[key])
+  const same = current && launch.draft === draft?.sha256 && context === launch.context &&
+    ['parallel', 'memory', 'quantization', 'kvCache'].every(key => launch.tuning?.[key] === v.tuning[key])
   const serve = () => {
     const body = { engine: v.engine, model: file.sha256, draft: draft?.sha256, context, run: run?.id }
     if (Object.keys(v.tuning).length) body.tuning = { ...v.tuning }
     if (run) confirm(v, `Switch the model on ${m.name}?`, [`Stop ${run.name} and start ${file.name} with ${label(engine)}.`, 'Active requests may be interrupted. Client names stay as configured.'], 'Switch model', 'serve', body)
+    else if (d.saved) confirm(v, `Replace the saved deployment on ${m.name}?`, `Start ${file.name} with ${label(engine)}. Yard will use these settings instead of the saved settings for ${d.saved.name} on future starts.`, 'Serve model', 'serve', body)
     else change(v, 'serve', body)
   }
-  const stop = () => confirm(v, `Stop ${run.name}?`, `This stops the Yard engine on ${m.name}, including active requests. The files stay on disk.`, 'Stop engine', 'stop', { run: run.id })
   const source = f => h('.file-note', link(hubURL(f.repo) + '/tree/' + f.revision, f.repo),
-    run?.model !== f.sha256 && run?.draft !== f.sha256 && h('button.link.small', { disabled: locked, onclick: () => confirm(v, `Remove ${f.name}?`, `Delete ${size(f.size)} of weights from ${m.name}. You’ll need to download them again to serve this model.`, 'Remove weights', 'remove', { model: f.sha256 }) }, 'Remove weights'))
-  return [run && h('.on-air', { 'data-key': run.id }, status(server?.state || 'loading', ready ? 'Serving' : server?.state === 'ready' ? 'Not shared' : undefined), h('h3', run.name),
-    h('p.small.soft', label(v.data.engines.find(e => e.id === run.engine) || { name: run.engine, optimization: 'installed' }), ` · port ${run.port} · ${run.context ? run.context.toLocaleString() : 'Automatic'} context`),
-    h('details', h('summary', 'Run command'), code(run.command)),
-    h('.buttons', ready && h('a.button', { href: '#/try?with=' + encodeURIComponent(m.name + '/' + run.name) }, 'Try it'), ready && h('button', { onclick: e => useFor(e.currentTarget, m.name + '/' + run.name) }, 'Use for…'), h('button.plain.danger', { disabled: locked, onclick: stop }, 'Stop engine'))),
-  problem(d.failure), h('div.launch', { 'data-key': 'launch' }, h('h3', run ? 'Switch deployment' : 'Serve a model'),
+    run?.model !== f.sha256 && run?.draft !== f.sha256 && h('button.link.small', { disabled: locked, onclick: () => confirm(v, `Remove ${f.name}?`, `Delete ${size(f.size)} of weights from ${m.name}. You’ll need to download them again to serve this model.` +
+      (d.saved?.model === f.sha256 || d.saved?.draft === f.sha256 ? ' The saved deployment depends on these weights.' : ''), 'Remove weights', 'remove', { model: f.sha256 }) }, 'Remove weights'))
+  return h('div.launch', { 'data-key': 'launch' }, h('h3', run ? 'Switch deployment' : d.saved ? 'Edit saved deployment' : 'Serve a model'),
     installed.length ? h('label', 'Installed engine', h('select', { onchange: e => { v.engine = e.target.value; page.render() } }, installed.map(e => option(e.id, label(e), v.engine)))) :
       h('div.need', icon('chip'), h('div', h('b', 'No engine installed'), h('p.small.soft', 'Download a build, then push it here.'),
         v.models && h('button.link', { onclick: () => { v.models = false; page.render(); jump('builds') } }, 'See engines'))),
@@ -324,14 +344,18 @@ function serving(v, m, d) {
     file && engine && [engine.autoContext ? h('p.small.soft', 'The engine chooses the context length.') :
       h('label', 'Context length', h('select', { onchange: e => { v.context = +e.target.value; page.render() } }, [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072].map(n => option(n, `${n.toLocaleString()} tokens`, v.context)))),
       engine.tuning && tuningControls(engine, file, v.tuning),
-      h('button.main', { disabled: same || locked || (splash && !draft), onclick: serve }, icon('play'), same ? 'Current configuration' : run ? 'Switch model' : 'Serve model')])]
+      h('button.main', { disabled: same || locked || (splash && !draft), onclick: serve }, icon('play'), same ? run ? 'Current configuration' : 'Saved configuration' : run ? 'Switch model' : 'Serve model')])
 }
 
 function device(v, m, d) {
   return h('aside.panel.device', { 'aria-label': 'Deployment' }, h('header', icon('server'), h('div', h('h2', { id: 'serve', tabindex: -1 }, m?.name || 'No device selected'), m && h('p', [platform(m), m.memoryGB && m.memoryGB + ' GB RAM'].filter(Boolean).join(' · '))), m && status(m.online ? 'ready' : 'away', m.online ? 'Online' : 'Offline')),
     !m ? h('.launch', h('p', 'Connect a machine to install an engine and serve a model.'), h('a.button', { href: '#/machines' }, 'Add a machine')) :
       !m.online ? h('.launch', 'Choose an online machine or restart this agent.') : v.data.problem ? h('.launch', problem(v.data.problem)) :
-        !d?.enabled ? h('.launch', h('h3', 'Discovery only'), h('p', 'Restart the agent with ', h('code', '--manage'), ' to allow administrators to install builds and serve models here.'), h('p.small.soft', 'Keep its existing gateway, identity and key file. Run it as an unprivileged user.'), h('a.small', { href: '#/machines' }, 'Machine settings')) : serving(v, m, d))
+        [d && deployment(v, m, d), d?.enabled ? serving(v, m, d) : h('.launch',
+          h('h3', d?.services?.length ? 'Install models with Yard' : 'Discovery only'),
+          h('p', 'Restart the agent with ', h('code', '--manage'), ' to install builds and serve models here.'),
+          !demo && !d?.services?.length && h('p.small.soft', 'For existing launchd or systemd user services, use ', h('code', '--services FILE'), ' with a local allowlist. No ', h('code', '--manage'), ' required.'),
+          h('p.small.soft', 'Keep its existing gateway, identity and key file. Run it as an unprivileged user.'), h('a.small', { href: '#/machines' }, 'Machine settings'))])
 }
 
 export function market() {

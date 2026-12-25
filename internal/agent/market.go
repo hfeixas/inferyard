@@ -18,11 +18,13 @@ import (
 // Only the authenticated tunnel can reach these endpoints. Inventory and command
 // inspection are never part of the report readable with a client's key.
 type device struct {
-	change sync.Mutex // serialize mutations, not inspection or inference
-	mu     sync.Mutex
-	child  *child
-	failed string
-	closed bool
+	change   sync.Mutex // serialize mutations, not inspection or inference
+	mu       sync.Mutex
+	child    *child
+	closed   bool
+	saved    *market.Run
+	managed  control
+	external []*control
 }
 
 func (a *Agent) market(w http.ResponseWriter, r *http.Request) {
@@ -48,21 +50,24 @@ func (a *Agent) market(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Unlock()
 		http.Error(w, "that server is no longer running", 409)
+	case r.Method == "GET" && r.URL.Path == "/yard/services":
+		json.NewEncoder(w).Encode(a.services())
 	case r.Method == "GET" && r.URL.Path == "/yard/device":
 		status, err := a.inventory()
+		status.Services = a.services()
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
 		json.NewEncoder(w).Encode(status)
 	case r.Method == "POST" && r.URL.Path == "/yard/change":
-		if a.o.MarketDir == "" {
-			http.Error(w, "restart this agent with --manage to allow installations and serving", 403)
-			return
-		}
 		var in market.Change
 		if err := json.Unmarshal([]byte(r.Header.Get("X-Yard-Change")), &in); err != nil {
 			http.Error(w, "invalid device action", 400)
+			return
+		}
+		if a.o.MarketDir == "" && (in.Service == "" || in.Service == "yard" || len(a.o.services) == 0) {
+			http.Error(w, "restart this agent with --manage to allow installations and serving", 403)
 			return
 		}
 		if !a.yard.change.TryLock() {
@@ -93,7 +98,8 @@ func (a *Agent) inventory() (market.Device, error) {
 		run := c.Run
 		out.Run = &run
 	}
-	out.Failure = a.yard.failed
+	out.Saved = a.yard.saved
+	out.Failure = a.yard.managed.Failure
 	a.yard.mu.Unlock()
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
@@ -118,6 +124,9 @@ func (a *Agent) inventory() (market.Device, error) {
 }
 
 func (a *Agent) apply(r *http.Request, in market.Change) error {
+	if in.Service != "" {
+		return a.controlService(r.Context(), in, false)
+	}
 	switch in.Action {
 	case "serve", "stop":
 		return a.switchModel(r.Context(), in)
@@ -132,6 +141,11 @@ func (a *Agent) apply(r *http.Request, in market.Change) error {
 			if f.SHA256 == in.Model {
 				if stock.Run != nil && (stock.Run.Model == in.Model || stock.Run.Draft == in.Model) {
 					return errors.New("stop this model before removing its weights")
+				}
+				if stock.Saved != nil && (stock.Saved.Model == f.SHA256 || stock.Saved.Draft == f.SHA256) {
+					if err := a.forgetLaunch(); err != nil {
+						return err
+					}
 				}
 				return os.RemoveAll(filepath.Join(a.o.MarketDir, f.SHA256))
 			}
