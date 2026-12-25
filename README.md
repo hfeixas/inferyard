@@ -128,12 +128,13 @@ This trusts gateway administrators to run the catalog's binaries and load third-
 Use a dedicated account, check model publishers and licenses, and use HTTPS for remote administration. `--plain` cannot
 be combined with `--manage`.
 
-1. In **Market**, choose a target device. **Download** saves a pinned build on the gateway. **Push to device** sends it
-   through the agent tunnel. Both sides verify its SHA-256. Check **Requirements and source** before installing:
-   the operating system, chip, model family and quantization must all be supported by the engine.
-2. In **Hugging Face models**, choose **GGUF** for a single file, **MLX** for an MLX conversion, or **Safetensors**
+1. In **Market**, choose a target device. Under **Engines**, each engine has one row. If it has several builds,
+   choose one from the dropdown. Open the info icon to check hardware requirements and source.
+   Click the download arrow beside the file size to cache the build on the gateway, then **Push** to send it
+   through the agent tunnel. Both sides verify its SHA-256.
+2. Under **Models**, search Hugging Face. Choose **GGUF** for a single file, **MLX** for an MLX conversion, or **Safetensors**
    for a standard Transformers checkpoint. The latter two include weights, tokenizer and configuration at one revision.
-   Search by name or `owner/repository`. **View files** shows sizes and revisions. **Download to device** streams
+   Search by name or `owner/repository`. **Files** shows sizes and revisions. **Download to device** streams
    weights through the gateway. The agent verifies the files before adding the model. Allow extra RAM for the context and engine.
 3. Pick an engine, compatible weights and context. **Serve model** starts a loopback server and waits for discovery.
    **Try it** sends a request; **Use for…** connects an existing client name. **Switch model** replaces only the one
@@ -154,7 +155,7 @@ Yard keeps its Ollama store separate from the one you use outside Yard.
 - **Splash** requires an M3 or newer with macOS 26.4 or later. Download a supported GGUF or MLX model, then use
   **Find a draft on Hugging Face** to get its matching DFlash2 draft. Select both before serving. Yard runs Splash in text-only mode.
 
-On Linux, filter by engine to compare builds. The list matches OS and CPU architecture, not the installed GPU or
+Use the filter icon to narrow the list by engine or model format. Yard matches OS and CPU architecture, not the installed GPU or
 driver. **All platforms** shows the other targets too. Check the build's requirements on the agent machine.
 
 - [**vLLM**](https://docs.vllm.ai/en/stable/deployment/docker/) and [**SGLang**](https://docs.sglang.io/docs/get-started/install)

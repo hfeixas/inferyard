@@ -110,43 +110,98 @@ function selectWeights(v, d, file) {
 }
 
 function findWeights(format, repo = '') {
+  view.models = true
   hub.format = format
   hub.query = repo
   browse()
   jump('hub-search')
 }
 
+const matches = (e, m) => e.os === m?.os && e.arch === m?.arch
+const platformID = e => `${e.os}/${e.arch}`
+const engineIcons = {
+  inferd: 'pulse', KoboldCpp: 'gem', 'llama.cpp': 'llama', 'mistral.rs': 'wind', 'mlx-serve': 'server',
+  Ollama: 'alpaca', oMLX: 'orbit', SGLang: 'branches', Splash: 'drop', TensorFold: 'fold', vLLM: 'peaks'
+}
+
+function engineRow(v, m, d, builds, all) {
+  const { cached, download, operation } = v.data
+  const installed = e => d?.engines.includes(e.id)
+  const local = builds.filter(e => matches(e, m))
+  const preferred = local.length ? local : builds
+  const name = builds[0].name
+  const e = builds.find(b => b.id === v.builds.get(name)) || preferred.find(b => b.id === v.engine) ||
+    preferred.find(installed) || preferred.find(b => cached.includes(b.id)) || preferred[0]
+  const ready = cached.includes(e.id), onDisk = installed(e)
+  const canPush = matches(e, m) && d?.enabled
+  const allowed = ready ? canPush && !busy(operation) : !busy(download)
+  const action = ready ? 'push' : 'download'
+  const apply = () => change(v, action, { engine: e.id })
+  const description = `${label(e)} for ${platform(e)}`
+  const title = !ready ? `Download ${description} to gateway · ${size(e.size)}` :
+    canPush ? `Push to device: ${description}` : `Cached on gateway: ${description}. Choose a compatible managed device.`
+  const expanded = v.info === name
+  const choose = ev => { v.builds.set(name, ev.target.value); page.render() }
+  const buildOption = b => option(b.id, b.optimization + (all ? ` · ${platform(b)}` : '') +
+    (installed(b) ? ' · Installed' : cached.includes(b.id) ? ' · Cached' : ''), e.id)
+  return h('.build', { 'data-key': name },
+    h('.engine-name', icon(engineIcons[name] || 'chip'), h('div', h('h3', name), h('span.small.soft', formats(e).join(' / '), e.image && ' · Docker'))),
+    h('.backend', builds.length === 1 ? h('span', e.optimization, all && ` · ${platform(e)}`) :
+      h('select', { 'aria-label': `Build for ${name}`, title: description, onchange: choose }, builds.map(buildOption))),
+    h('button.only.plain.build-info', { 'aria-label': `Requirements and source for ${name}`, title: 'Requirements and source', 'aria-expanded': String(expanded),
+      onclick: () => { v.info = expanded ? '' : name; page.render() } }, icon('info')),
+    onDisk ? h('button.plain.installed', { 'aria-label': `Use installed ${description}`, title: 'Select for serving',
+      onclick: () => { v.engine = e.id; page.render(); jump('serve') } }, icon('check'), 'Installed') :
+      h('button.build-action' + (ready && allowed ? '.main' : ''), { disabled: !allowed || v.sending, 'aria-label': title, title, onclick: apply },
+        !ready ? [icon('save'), size(e.size)] : canPush ? [icon('up'), 'Push'] : [icon('check'), 'Cached']),
+    expanded && h('.build-detail', h('b', e.optimization), ` · ${platform(e)} · ${e.version} · ${size(e.size)}`,
+      h('p', e.requirements || requirements(e)),
+      link(e.url, e.image ? 'Docker Hub' : 'GitHub release'),
+      h('details', h('summary', e.image ? 'Manifest SHA-256' : 'SHA-256'), h('code', e.sha256)),
+      onDisk && e.image && h('button.link', { disabled: !allowed || v.sending, onclick: apply }, ready ? 'Push image again' : 'Download image again')))
+}
+
 function engines(v, m, d) {
-  const { engines, cached, download, operation } = v.data
-  const matches = e => e.os === m?.os && e.arch === m?.arch
-  const here = engines.filter(matches)
-  const available = !here.length || v.all ? engines : here
-  const names = [...new Set(available.map(e => e.name))].sort((a, b) => a.localeCompare(b))
-  const builds = available.filter(e => (!v.buildName || e.name === v.buildName) && (!v.buildFormat || formats(e).includes(v.buildFormat)))
-  return h('section.market-source', { 'aria-labelledby': 'builds' }, h('.over2', h('h2', { id: 'builds', tabindex: -1 }, 'Inference engines'),
-    here.length > 0 && h('button.link.small', { onclick: () => {
-      v.all = !v.all
-      if (!v.all && !here.some(e => e.name === v.buildName)) v.buildName = ''
-      page.render()
-    } }, v.all ? `Only ${platform(m)}` : 'All platforms')),
-  h('.market-filters',
-    h('select', { 'aria-label': 'Filter builds by engine', onchange: e => { v.buildName = e.target.value; page.render() } },
-      option('', 'All engines', v.buildName || ''), names.map(name => option(name, name, v.buildName))),
-    h('select', { 'aria-label': 'Filter engines by model format', onchange: e => { v.buildFormat = e.target.value; page.render() } },
-      option('', 'All formats', v.buildFormat || ''), modelFormats.map(f => option(f, f, v.buildFormat))),
-    h('button.link', { onclick: () => jump('hub-title') }, 'Browse models', icon('down'))),
-  m && !here.length && h('p.note', `No published build for ${platform(m)}. You can still cache builds for other devices.`),
-  !builds.length ? h('p.note', 'No builds match these filters. Choose another engine or format.') : h('.panel.market-list', builds.map(e => {
-    const onDisk = d?.engines.includes(e.id), ready = cached.includes(e.id)
-    const action = ready ? 'push' : 'download'
-    const allowed = ready ? matches(e) && d?.enabled && !busy(operation) : !busy(download)
-    return h('.build', { 'data-key': e.id }, h('div', h('h3', e.name, h('span.soft', e.version)),
-      h('.small.soft', platform(e), ' · ', size(e.size), e.image && ' · Docker'),
-      h('details.build-info', h('summary', 'Requirements and source'), h('p', e.requirements || requirements(e)), link(e.url, e.image ? 'Image on Docker Hub' : 'Release on GitHub'), h('div', e.image ? 'Manifest SHA-256 ' : 'SHA-256 ', h('code', e.sha256)),
-        onDisk && e.image && h('button.link', { disabled: !allowed || v.sending, onclick: () => change(v, action, { engine: e.id }) }, ready ? 'Push image again' : 'Download image again'))),
-    h('.backend', h('b', e.optimization), h('span.small.soft', formats(e).join(' / '))),
-    h('.build-action', onDisk ? status('ready', 'Installed') : [h('button' + (ready && allowed ? '.main' : ''), { disabled: !allowed || v.sending, 'aria-label': `${ready ? 'Push to device' : 'Download'} ${label(e)} for ${platform(e)}`, onclick: () => change(v, action, { engine: e.id }) }, icon(ready ? 'up' : 'save'), ready ? 'Push to device' : 'Download'), ready && h('small.soft', 'On gateway')]))
-  })))
+  const platforms = new Map(v.data.engines.map(e => [platformID(e), platform(e)]))
+  const target = m && platforms.has(platformID(m)) ? platformID(m) : ''
+  const scope = v.platform ?? target
+  const available = v.data.engines.filter(e => !scope || platformID(e) === scope)
+  const groups = new Map()
+  for (const e of available) {
+    if (v.buildFormat && !formats(e).includes(v.buildFormat)) continue
+    if (!groups.has(e.name)) groups.set(e.name, [])
+    groups.get(e.name).push(e)
+  }
+  const names = [...groups.keys()].sort((a, b) => a.localeCompare(b))
+  const builds = v.buildName ? names.filter(name => name === v.buildName) : names
+  const filtered = v.buildName || v.buildFormat
+  return [
+    h('.build-tools', h('select', { 'aria-label': 'Platform', onchange: e => {
+      v.platform = e.target.value; v.buildName = ''; page.render()
+    } }, option('', 'All platforms', scope), [...platforms].map(([id, name]) => option(id, name, scope))),
+    h('button.only.plain', { title: 'Filter engines', 'aria-label': 'Filter engines', 'aria-expanded': String(!!v.filters), onclick: () => { v.filters = !v.filters; page.render() } }, icon('filter'))),
+    (v.filters || filtered) && h('.market-filters', v.filters && [
+      h('select', { 'aria-label': 'Filter builds by engine', onchange: e => { v.buildName = e.target.value; page.render() } },
+        option('', 'All engines', v.buildName || ''), names.map(name => option(name, name, v.buildName))),
+      h('select', { 'aria-label': 'Filter engines by model format', onchange: e => { v.buildFormat = e.target.value; v.buildName = ''; page.render() } },
+        option('', 'All formats', v.buildFormat || ''), modelFormats.map(f => option(f, f, v.buildFormat)))],
+      filtered && h('button.link', { onclick: () => { v.buildName = v.buildFormat = ''; page.render() } }, icon('close'), v.filters ? 'Clear' : [v.buildName, v.buildFormat].filter(Boolean).join(' · '))),
+    m && !target && h('p.note', `No builds for ${platform(m)}. You can cache builds for other devices.`),
+    m && target && scope !== target && h('button.link.small', { onclick: () => { v.platform = target; v.buildName = ''; page.render() } }, icon('server'), `Show only ${platform(m)}`),
+    !builds.length ? h('p.note', 'No matching builds. Change the platform or format.') :
+      h('.panel.market-list', builds.map(name => engineRow(v, m, d, groups.get(name), !scope)))]
+}
+
+function catalog(v, m, d) {
+  const tab = (models, glyph, name) => h('button', { 'aria-pressed': String(v.models === models), onclick: () => {
+    v.models = models
+    if (models && !hub.results && !hub.loading && !hub.repo) browse()
+    else page.render()
+  } }, icon(glyph), name)
+  return h('section.market-source', { 'aria-label': 'Catalog', id: 'builds', tabindex: -1 },
+    h('h2.sr', v.models ? 'Hugging Face models' : 'Inference engines'),
+    h('.seg', { role: 'group', 'aria-label': 'Browse' }, tab(false, 'chip', 'Engines'), tab(true, 'layers', 'Models')),
+    v.models ? models(v, m, d) : engines(v, m, d))
 }
 
 async function browse(repo = '') {
@@ -170,7 +225,7 @@ async function browse(repo = '') {
 function weights(v, m, d) {
   const back = () => { hub.turn++; hub.repo = ''; hub.error = ''; hub.loading = false; page.render(); jump('hub-search') }
   return [h('.market-repo', h('button.link', { onclick: back }, 'Back to results'), h('h3', hub.repo), link(hubURL(hub.repo), 'Model card and license')),
-    hub.files && (hub.files.length ? [h('p.small.soft', hub.format !== 'GGUF' ? 'Downloads the safetensors, configuration and tokenizer together at one revision. ' : 'Smallest files first. ', 'Check the publisher and license before downloading. Memory use exceeds the file size.'),
+    hub.files && (hub.files.length ? [h('p.small.soft', hub.format !== 'GGUF' ? 'Includes weights, configuration and tokenizer. ' : '', 'Check the license and allow extra RAM.'),
       h('.panel.market-list', hub.files.map(file => {
         const installed = d?.models.some(f => f.sha256 === file.sha256)
         const large = m?.memoryGB && file.size >= m.memoryGB * 2 ** 30
@@ -184,14 +239,15 @@ function weights(v, m, d) {
 function models(v, m, d) {
   const search = e => { e.preventDefault(); browse() }
   const what = `Search public ${hub.format} models`
-  return h('section.market-source', { 'aria-labelledby': 'hub-title' }, h('.over2', h('h2', { id: 'hub-title', tabindex: -1 }, 'Hugging Face models'), link('https://huggingface.co/models?library=' + hub.format.toLowerCase(), 'Open Hugging Face')),
+  return [h('div.hub-link', { id: 'hub-title', tabindex: -1 }, link('https://huggingface.co/models?library=' + hub.format.toLowerCase(), 'Hugging Face')),
     h('form.hub-search', { onsubmit: search, role: 'search' },
       h('select', { 'aria-label': 'Hugging Face model format', onchange: e => findWeights(e.target.value, hub.query) }, modelFormats.map(f => option(f, f, hub.format))),
       h('input', { id: 'hub-search', type: 'search', value: hub.query, maxlength: 200, 'aria-label': what, placeholder: 'Model name or owner/repository', oninput: e => { hub.query = e.target.value } }), h('button', { type: 'submit' }, icon('find'), 'Search')),
-    hub.repo ? weights(v, m, d) : hub.results && [h('p.small.soft', hub.searched ? `${plural(hub.results.length, 'repository', 'repositories')} for “${hub.searched}”` : `Popular public ${hub.format} repositories by downloads`),
-      hub.results.length ? h('.panel.market-list', hub.results.map(repo => h('.repository', { 'data-key': repo.id }, h('div', h('b', repo.id), h('p.small.soft', `${count(repo.downloads)} downloads · ${count(repo.likes)} likes`)),
-        h('button', { 'aria-label': `View files from ${repo.id}`, onclick: () => { browse(repo.id); jump('hub-title') } }, 'View files', icon('to'))))) : h('p.note', `No matching public ${hub.format} repositories. Try a shorter name or another publisher.`)],
-    hub.loading && h('p.soft', { role: 'status' }, hub.repo ? 'Reading file sizes and checksums…' : 'Searching Hugging Face…'), hub.error && h('.stack.tight', problem(hub.error), h('div', h('button', { onclick: () => browse(hub.repo) }, 'Try again'))))
+    hub.repo ? weights(v, m, d) : hub.results && [h('p.small.soft', hub.searched ? `${plural(hub.results.length, 'result', 'results')} for “${hub.searched}”` : `Popular ${hub.format} models`),
+      hub.results.length ? h('.panel.market-list', hub.results.map(repo => h('.repository', { 'data-key': repo.id }, h('div', h('b', repo.id),
+        h('p.small.soft.repo-stats', icon('save'), count(repo.downloads), h('span.sr', ' downloads'), icon('heart'), count(repo.likes), h('span.sr', ' likes'))),
+        h('button', { 'aria-label': `View files from ${repo.id}`, onclick: () => { browse(repo.id); jump('hub-title') } }, 'Files', icon('to'))))) : h('p.note', 'Try a shorter name or another publisher.')],
+    hub.loading && h('p.soft', { role: 'status' }, hub.repo ? 'Reading files…' : 'Searching Hugging Face…'), hub.error && h('.stack.tight', problem(hub.error), h('div', h('button', { onclick: () => browse(hub.repo) }, 'Try again')))]
 }
 
 function confirm(v, title, detail, yes, action, body) {
@@ -255,10 +311,12 @@ function serving(v, m, d) {
     h('.buttons', ready && h('a.button', { href: '#/try?with=' + encodeURIComponent(m.name + '/' + run.name) }, 'Try it'), ready && h('button', { onclick: e => useFor(e.currentTarget, m.name + '/' + run.name) }, 'Use for…'), h('button.plain.danger', { disabled: locked, onclick: stop }, 'Stop engine'))),
   problem(d.failure), h('div.launch', { 'data-key': 'launch' }, h('h3', run ? 'Switch deployment' : 'Serve a model'),
     installed.length ? h('label', 'Installed engine', h('select', { onchange: e => { v.engine = e.target.value; page.render() } }, installed.map(e => option(e.id, label(e), v.engine)))) :
-      h('div.need', icon('server'), h('div', h('b', 'No engine installed'), h('p.small.soft', 'Download a matching build, then push it here.'), h('button.link', { onclick: () => jump('builds') }, 'See engines'))),
-    engine?.requirements && h('p.small.soft.engine-hint', engine.requirements),
+      h('div.need', icon('chip'), h('div', h('b', 'No engine installed'), h('p.small.soft', 'Download a build, then push it here.'),
+        v.models && h('button.link', { onclick: () => { v.models = false; page.render(); jump('builds') } }, 'See engines'))),
+    engine?.requirements && h('details.engine-hint', h('summary', 'Requirements'), h('p.small.soft', engine.requirements)),
     file ? [h('label', 'Weights on device', h('select', { onchange: e => { v.model = e.target.value; page.render() } }, choices.map(f => option(f.sha256, f.name + ' · ' + size(f.size), file.sha256)))), source(file)] :
-      h('div.need', icon('save'), h('div', h('b', d.models.length && engine ? 'No matching weights' : 'No weights installed'), h('p.small.soft', `Choose ${engine ? formats(engine).join(' or ') : 'GGUF, MLX or Safetensors'} weights from Hugging Face.`), h('button.link', { onclick: () => findWeights(engine ? formats(engine)[0] : hub.format) }, 'Find a model'))),
+      h('div.need', icon('layers'), h('div', h('b', d.models.length && engine ? 'No matching models' : 'No models installed'),
+        h('button.link', { onclick: () => findWeights(engine ? formats(engine)[0] : hub.format) }, 'Find a model on Hugging Face'))),
     splash && [h('label', 'DFlash2 draft', h('select', { onchange: e => { v.draft = e.target.value; page.render() } }, option('', 'Choose a matching draft', v.draft), drafts.map(f => option(f.sha256, f.name, v.draft)))),
       draft && source(draft),
       h('select.draft-search', { 'aria-label': 'Find a Splash draft on Hugging Face', onchange: e => { const repo = e.target.value; e.target.value = ''; if (repo) findWeights('MLX', repo) } },
@@ -266,7 +324,6 @@ function serving(v, m, d) {
     file && engine && [engine.autoContext ? h('p.small.soft', 'The engine chooses the context length.') :
       h('label', 'Context length', h('select', { onchange: e => { v.context = +e.target.value; page.render() } }, [1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072].map(n => option(n, `${n.toLocaleString()} tokens`, v.context)))),
       engine.tuning && tuningControls(engine, file, v.tuning),
-      h('p.small.soft', 'Runs on loopback and joins Yard after discovery.'),
       h('button.main', { disabled: same || locked || (splash && !draft), onclick: serve }, icon('play'), same ? 'Current configuration' : run ? 'Switch model' : 'Serve model')])]
 }
 
@@ -281,14 +338,14 @@ export function market() {
   const machines = state.machines.filter(m => !m.account)
   if (!view) {
     const id = new URLSearchParams(location.hash.split('?')[1]).get('machine') || machines.find(m => m.online)?.id || machines[0]?.id || ''
-    view = { id, hidden: new Set() }
+    view = { id, hidden: new Set(), models: false, builds: new Map() }
     refresh(view)
-    if (!hub) { hub = { query: '', format: 'GGUF', turn: 0 }; queueMicrotask(() => browse()) }
+    if (!hub) hub = { query: '', format: 'GGUF', turn: 0 }
   }
   const v = view, m = machines.find(m => m.id === v.id), data = v.data
   const d = m?.online ? data?.device : null
-  return h('div.market', h('.head', h('div', h('h1', 'Marketplace'), h('p', 'Install an engine and serve Hugging Face models on your machines.')),
-    machines.length > 0 && h('div.target', h('label', 'Target device', h('select', { onchange: e => { location.hash = marketLink({ id: e.target.value }) } }, !m && option('', 'Choose a device', ''), machines.map(x => option(x.id, x.name + (x.online ? '' : ' · offline'), v.id)))), h('button.browse-market', { onclick: () => jump('builds') }, 'Browse builds'))),
+  return h('div.market', h('.head', h('h1', 'Marketplace'),
+    machines.length > 0 && h('div.target', h('label', 'Target device', h('select', { onchange: e => { location.hash = marketLink({ id: e.target.value }) } }, !m && option('', 'Choose a device', ''), machines.map(x => option(x.id, x.name + (x.online ? '' : ' · offline'), v.id)))), h('button.browse-market', { onclick: () => jump('builds') }, 'Browse'))),
   problem(v.error || v.problem), !data ? h('p.soft', { role: 'status' }, 'Reading the gateway and device…') : [progress(v, data.download), progress(v, data.operation),
-    h('.market-grid', h('div', engines(v, m, d), models(v, m, d)), device(v, m, d))])
+    h('.market-grid', catalog(v, m, d), device(v, m, d))])
 }
