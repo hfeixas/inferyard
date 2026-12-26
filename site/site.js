@@ -22,6 +22,26 @@ header.addEventListener('focusout', (event) => {
   if (event.relatedTarget && !header.contains(event.relatedTarget)) showMenu(false)
 })
 
+// Defer even the poster and captions until the visitor opens the tour.
+const player = document.querySelector('#tour')
+if (player?.showModal) {
+  const watch = document.querySelector('#watch')
+  const template = player.querySelector('template')
+  const video = template.content.querySelector('video')
+  watch.setAttribute('aria-haspopup', 'dialog')
+  watch.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (template.isConnected) {
+      template.replaceWith(video)
+      video.src = watch.href
+    }
+    player.showModal()
+  })
+  video.addEventListener('error', () => { player.querySelector('[role=status]').hidden = false })
+  player.addEventListener('close', () => video.pause())
+}
+
 const motion = matchMedia('(prefers-reduced-motion: no-preference)')
 const ease = 'cubic-bezier(.23,1,.32,1)'
 function enter(el, duration = 220, distance = 6) {

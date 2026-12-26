@@ -16,7 +16,8 @@ async function check(width, reducedMotion) {
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('request', r => {
-    if (['xhr', 'fetch', 'eventsource', 'ping'].includes(r.resourceType()) || /\/api\//.test(r.url())) errors.push(r.url())
+    // Opening the interactive demo should not fetch the separate video tour.
+    if (['xhr', 'fetch', 'eventsource', 'ping'].includes(r.resourceType()) || /\/(?:api|media)\//.test(r.url())) errors.push(r.url())
   })
   page.on('websocket', ws => errors.push(ws.url()))
   page.setDefaultTimeout(6000)

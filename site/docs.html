@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Getting started · Inferyard Docs</title>
   <link rel="canonical" href="https://inferyard.dev/docs.html">
-  <meta name="description" content="Connect a local model to Inferyard, give it a name, and point your clients at the gateway. Includes the list of supported engines, APIs, and providers.">
+  <meta name="description" content="Set up a local Inferyard gateway, switch models behind an alias, opt into Market or service controls, and configure access for your team.">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="assets/icon.svg">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/public-sans.woff2">
@@ -28,11 +28,11 @@
       <a class="brand" href="index.html" rel="home"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
       <nav id="menu" aria-label="Main navigation">
         <a href="index.html#demo">How it works</a>
-        <a href="index.html#features">Features</a>
-        <a href="index.html#integrations">Integrations</a>
-        <a href="index.html#faq">FAQ</a>
+        <a href="index.html#features">Dashboard</a>
+        <a href="#market">Market</a>
+        <a href="demo.html">Try the demo</a>
       </nav>
-      <a class="ts-button dark" href="demo.html">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a class="ts-button dark" href="https://github.com/hfeixas/inferyard">GitHub<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><span></span><span></span></button>
     </div>
   </header>
@@ -43,47 +43,85 @@
       <a href="#gateway">Start the gateway</a>
       <a href="#agent">Connect the agent</a>
       <a href="#tools">Set up your client</a>
-      <a href="#routing">Route requests</a>
+      <a href="#routing">Switch models</a>
+      <a href="#market">Market</a>
+      <a href="#services">Server controls</a>
+      <a href="#teams">Safe deployment</a>
       <a href="#compatibility">Integrations</a>
     </nav>
     <article>
       <section id="start">
         <h1>Getting started</h1>
-        <p>Connect a model running on your Mac or Linux machine. The gateway gives your clients one address. The agent finds your models and tells the gateway when they’re ready.</p>
-        <p>Install Inferyard with one command. It picks the right build for your machine, verifies its SHA-256 checksum, and installs <code>inferyard</code> to <code>~/.local/bin</code> (or <code>/usr/local/bin</code> when piped to <code>sudo sh</code>).</p>
+        <p>Give your client one endpoint and one model name, such as <code>coding</code>. You can then change the model behind that name without editing the client.</p>
+        <p>Start on a single Mac or Linux machine. The gateway accepts requests and the agent finds local model servers. Use a running server such as Ollama, or follow the <a href="#market">Market steps</a> after connecting the agent.</p>
+        <p>Review the <a href="install.sh">installer</a> and run it as your regular user. It selects the build for your machine, checks its SHA-256 checksum and installs <code>inferyard</code> to <code>~/.local/bin</code>.</p>
         <pre><code>curl -fsSL https://inferyard.dev/install.sh | sh</code></pre>
-        <p>You’ll also need a running model server, such as Ollama, to connect next. If <code>~/.local/bin</code> isn’t in your <code>PATH</code>, the installer prints the line to add. Prefer building from source? With Go 1.26 or later, run <code>go build -o inferyard .</code> from a checkout.</p>
-        <p>Just exploring? <a href="demo.html">Try the dashboard</a> in your browser. You don’t need to install anything.</p>
+        <p>If needed, add that directory to your <code>PATH</code> as the installer suggests. To build from source instead, run <code>go build -o inferyard .</code> in a <a href="https://github.com/hfeixas/inferyard">checkout from GitHub</a> with Go 1.26 or later. Use <code>./inferyard</code> for the commands below.</p>
+        <p>Just exploring? <a href="demo.html">Try the dashboard</a> with simulated traffic or <a href="/media/inferyard-quick.mp4">watch the silent walkthrough</a>.</p>
       </section>
       <section id="gateway">
         <h2>Start the gateway</h2>
         <p>Run the gateway in a terminal. By default it listens on this machine at <code>127.0.0.1:4141</code>.</p>
         <pre><code>inferyard gateway</code></pre>
-        <p>On first start, the gateway prints two keys. Save both somewhere private. The <strong>admin key</strong> signs you into the dashboard. The <strong>join key</strong> lets an agent add a machine.</p>
+        <p>On first start, save both keys privately. The <strong>admin key</strong> gives full dashboard access. The <strong>join key</strong> lets an agent register a machine that can receive requests, including prompts. Don’t use either as a client key.</p>
       </section>
       <section id="agent">
         <h2>Connect the agent</h2>
-        <p>Leave the gateway running. Save just the join key in a file named <code>~/.inferyard-join</code> that only you can read. In a second terminal, start the agent.</p>
-        <pre><code>inferyard agent --gateway http://127.0.0.1:4141 \
+        <p>Leave the gateway running. Use a text editor to save just the join key in a private file named <code>~/.inferyard-join</code>. In a second terminal, restrict access and start the agent.</p>
+        <pre><code>chmod 600 ~/.inferyard-join
+inferyard agent --gateway http://127.0.0.1:4141 \
   --token-file ~/.inferyard-join</code></pre>
-        <p>Open <a href="http://127.0.0.1:4141/" rel="noreferrer">the local dashboard</a> and sign in with the admin key. On the Models page, check that the model you want is ready.</p>
+        <p>Open <a href="http://127.0.0.1:4141/" rel="noreferrer">the local dashboard</a> and sign in with the admin key. On <strong>Models</strong>, check that the model you want is ready. Discovery sends short test requests but doesn’t install or restart servers.</p>
         <p>If you don’t see the model, run <code>inferyard scan</code> in a new terminal to see what the agent can find. For a server that needs a key, restart the agent with <code>--server-key PORT=FILE</code>, using the server’s port and the path to its key file.</p>
       </section>
       <section id="tools">
         <h2>Set up your client</h2>
         <ol>
-          <li>On <strong>Models</strong>, select <strong>Add a name</strong>. Enter <code>coding</code>, select your model, and save.</li>
-          <li>On <strong>Clients</strong>, select <strong>Connect a client</strong>. Choose your client and the name <code>coding</code>.</li>
-          <li>Create a key for the client and copy the settings into your client. This is the only time Inferyard shows the full key.</li>
+          <li>On <strong>Models</strong>, select <strong>Add a name</strong>. Enter <code>coding</code>, select your model and save. This name is your alias.</li>
+          <li>On <strong>Clients</strong>, select <strong>Connect a client</strong>. Enter a client name such as Codex or Python and pick <code>coding</code> as the model.</li>
+          <li>Select <strong>Make the key</strong> and copy the settings into your client. Inferyard shows the full key only once. For an OpenAI client, use <code>http://127.0.0.1:4141/v1</code> as the base URL.</li>
           <li>Send a request from the client. The connection panel shows which model answered it or what went wrong.</li>
         </ol>
-        <p>To add a client without a key, choose <strong>No API key</strong> in the same dialog. Requests without a key, or with <code>no-key</code> as a placeholder, count as that client. Anyone who can reach the gateway can use it.</p>
+        <p>Leave <strong>No API key</strong> unchecked. Enabling it lets anyone who can reach the gateway use that client’s access, including through requests with <code>no-key</code> as a placeholder.</p>
         <p>To end this session, press Ctrl+C in each terminal. To run Inferyard in the background, use <code>inferyard install gateway</code> and <code>inferyard install agent</code> with the same agent options.</p>
       </section>
       <section id="routing">
-        <h2>Route requests</h2>
-        <p>On Models, change the model behind <code>coding</code>. Your next request uses the new model. Add other models to the same name to set fallbacks in order.</p>
-        <p>You can also ask for <code>auto</code>. Inferyard picks a local model based on the task, context size, and available capacity. You can give each kind of work an ordered list of machines or models to try first, including a cloud model; otherwise automatic routing only chooses local models. To use a cloud provider, add its key on Machines and choose its model explicitly, include it in a named route, or put it in that list.</p>
+        <h2>Switch models behind an alias</h2>
+        <p>On <strong>Try</strong>, ask up to four models the same question. Compare their replies and time to first token. Then on <strong>Models</strong>, select the model beside <code>coding</code> and choose a different ready model.</p>
+        <p>Repeat the <a href="index.html#example">same request</a> with the same URL, client key and alias. Open <strong>Requests</strong> to see which model and machine answered. An alias change doesn’t interrupt a reply already streaming.</p>
+        <p>Set ordered fallbacks for <code>coding</code> if you want another model to take over before a reply starts. To route by task instead, request <code>auto</code>. It chooses local models unless you explicitly include a cloud model in its preferences.</p>
+      </section>
+      <section id="market">
+        <h2>Install and serve with Market</h2>
+        <p>Market is optional. Enabling <code>--manage</code> lets gateway administrators run catalog binaries and load third-party weights as the agent user. Use a dedicated, unprivileged account and only trust known admins. Docker access is equivalent to root. Check sources, hardware requirements and licenses first.</p>
+        <p>Restart the target agent with its existing options plus <code>--manage</code>. For the local setup above, stop the agent with Ctrl+C and run:</p>
+        <pre><code>inferyard agent --manage \
+  --gateway http://127.0.0.1:4141 \
+  --token-file ~/.inferyard-join</code></pre>
+        <ol>
+          <li>On <strong>Market</strong>, select the machine. Under <strong>Engines</strong>, choose a build, download it to the gateway and select <strong>Push</strong> to install it on the machine.</li>
+          <li>Under <strong>Models</strong>, search Hugging Face for compatible GGUF, MLX or Safetensors weights. Inspect file sizes and revisions, then select <strong>Download to device</strong>.</li>
+          <li>Choose the engine, weights and context. Select <strong>Serve model</strong> to start a loopback server. When it’s ready, use <strong>Try it</strong> to test it or <strong>Use for…</strong> to assign an existing alias.</li>
+        </ol>
+        <p><strong>Switch model</strong> in Market replaces the server started by this agent. It interrupts active requests and doesn’t rewrite aliases. For an uninterrupted reply, <a href="#routing">change the alias</a> between running models instead.</p>
+        <p>See <a href="https://github.com/hfeixas/inferyard#market">engine requirements and tuning</a>. To inspect a running server, admins can open <strong>Run commands</strong> on Models or Machines. Some commands are unavailable or omit private or unknown arguments.</p>
+      </section>
+      <section id="services">
+        <h2>Control registered servers</h2>
+        <p>To control an existing service without enabling Market, create a private <a href="https://github.com/hfeixas/inferyard#server-controls">service registration file</a> on the machine and add <code>--services FILE</code> to the agent command. Register only the user’s loaded macOS LaunchAgents or Linux systemd user services. Neither <code>--services</code> nor <code>--manage</code> works with <code>--plain</code>.</p>
+        <p>Admins can start, stop or restart registered servers from <strong>Machines</strong> or <strong>Market</strong>. Stopping ends active requests. Use <strong>Stop using</strong> to change routing without stopping the process. Keep sensitive output out of startup logs.</p>
+        <p><strong>Restart after a crash</strong> is off by default. When enabled, a running agent schedules one restart after 30 seconds. A second crash within ten minutes needs attention. A deliberate stop won’t trigger a restart. Use only one restart policy, not both Inferyard and the service manager.</p>
+      </section>
+      <section id="teams">
+        <h2>Deploy safely for a team</h2>
+        <h3>Protect the gateway</h3>
+        <p>Keep the default loopback address for personal use. For other machines, restrict network access and use HTTPS with a trusted certificate and <code>--cert</code> and <code>--cert-key</code>, or put the gateway behind a TLS reverse proxy. Don’t expose a plain HTTP listener to the internet. Client keys and prompts can travel in clear text over HTTP.</p>
+        <p>Give each client a separate key. On <strong>Clients</strong>, restrict models and set expiry dates. An unrestricted client can ask for any offered model and read gateway-wide usage. Protect the gateway’s data directory and backups, especially stored cloud keys.</p>
+        <h3>Manage access and spending</h3>
+        <p>Configure <a href="https://github.com/hfeixas/inferyard#sign-in-with-microsoft-entra-id">Microsoft Entra ID</a> for dashboard sign-in with an assigned admin role. Keep the admin key private: it still works for emergency access.</p>
+        <p>Limits are unset by default. Set request rates, concurrency, daily tokens or cloud budgets on <strong>Limits</strong>. Set a client’s daily cloud tokens to zero to block direct cloud use. Verify model prices before relying on cost estimates.</p>
+        <h3>Monitor requests</h3>
+        <p>Use <strong>Live</strong> for traffic and replay, or inspect individual attempts on <strong>Requests</strong>. Request history records metadata, not prompts or replies. Configure alerts, scrape Prometheus metrics with an unrestricted client key, or opt into <a href="https://github.com/hfeixas/inferyard#watching-it">OpenTelemetry trace export</a>.</p>
       </section>
       <section id="compatibility">
         <h2>Integrations</h2>
@@ -93,7 +131,7 @@
           <li>Aphrodite</li><li>Azure AI Foundry</li><li>Docker Model Runner</li><li>exo</li><li>GPT4All</li><li>inferd</li><li>Infinity</li><li>Jan</li><li>KoboldCpp</li><li>Kokoro</li><li>Lemonade</li><li>llama.cpp</li><li>llama-swap</li><li>LM Studio</li><li>LMDeploy</li><li>LocalAI</li><li>MAX</li><li>mistral.rs</li><li>MLX</li><li>mlx-serve</li><li>mlx-vlm</li><li>Ollama</li><li>oMLX</li><li>SGLang</li><li>Speaches</li><li>Splash</li><li>TabbyAPI</li><li>TEI</li><li>TensorFold</li><li>TensorRT-LLM</li><li>TGI</li><li>Triton</li><li>vLLM</li><li>vllm-mlx</li><li>Xinference</li>
         </ul>
         <h3>Clients and APIs</h3>
-        <p>The dashboard provides settings for Claude Code, Codex, opencode, Python, curl, and Ollama clients. Connect other clients through OpenAI Chat Completions, Responses, Anthropic Messages, or Ollama’s native API.</p>
+        <p>The dashboard provides settings for Claude Code, Codex, opencode, Python, curl and Ollama clients. Connect other clients through OpenAI Chat Completions or Responses, Anthropic Messages, Gemini generateContent or Ollama’s native API. Check the <a href="https://github.com/hfeixas/inferyard#what-can-be-asked">API reference</a> for supported endpoints.</p>
         <h3>Cloud providers</h3>
         <p>Add OpenAI, Anthropic, OpenRouter, Azure AI Foundry, Google Gemini, Mistral, DeepSeek, xAI, Moonshot, Groq, Cerebras, Together, or Fireworks. You can also supply a custom endpoint that accepts OpenAI or Claude requests.</p>
       </section>
@@ -103,6 +141,7 @@
     <div class="wrap footer-links">
       <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
       <a href="#top">Back to top</a>
+      <a href="https://github.com/hfeixas/inferyard">GitHub</a>
       <a href="assets/LICENSE.txt">Apache 2.0</a>
     </div>
   </footer>

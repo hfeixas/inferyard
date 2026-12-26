@@ -3,9 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Inferyard — One address for every model</title>
+  <title>Inferyard — One endpoint for your local models</title>
   <link rel="canonical" href="https://inferyard.dev/">
-  <meta name="description" content="A self-hosted AI gateway that finds models across your machines. Route requests, switch models and set fallbacks without reconfiguring your clients.">
+  <meta name="description" content="Point your client at Inferyard once. Compare local models, switch the model behind an alias and follow requests across machines with this open-source AI gateway.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://inferyard.dev/">
+  <meta property="og:title" content="Inferyard — Switch models. Keep your endpoint.">
+  <meta property="og:description" content="Compare local models and switch what answers your apps without changing their settings. Try the interactive demo.">
+  <meta property="og:image" content="https://inferyard.dev/media/inferyard-tour.jpg">
+  <meta property="og:image:width" content="1920">
+  <meta property="og:image:height" content="1080">
+  <meta property="og:image:alt" content="Inferyard gateway: Switch models. Same endpoint.">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="assets/icon.svg">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="assets/fonts/public-sans.woff2">
@@ -21,7 +30,7 @@
       <g fill="currentColor"><circle cx="3" cy="15" r="2.7"/><circle cx="26" cy="5" r="2.7"/><circle cx="29" cy="15" r="2.7"/></g>
     </symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
-    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C10 4 5 3.5 2 4.5v15c3-1 8-.5 10 1.5 2-2 7-2.5 10-1.5v-15C19 3.5 14 4 12 6v15"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M10 8l6 4-6 4Z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
     <symbol id="reset-icon" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1.4 7M4 4v6h6"/></symbol>
     <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
@@ -32,11 +41,11 @@
       <a class="brand" href="#top" rel="home"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
       <nav id="menu" aria-label="Main navigation">
         <a href="#demo">How it works</a>
-        <a href="#features">Features</a>
-        <a href="#integrations">Integrations</a>
-        <a href="#faq">FAQ</a>
+        <a href="#features">Dashboard</a>
+        <a href="#market">Market</a>
+        <a href="docs.html">Docs</a>
       </nav>
-      <a class="ts-button dark" href="docs.html">Get started<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a class="ts-button dark" href="https://github.com/hfeixas/inferyard">GitHub<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu" hidden><span></span><span></span></button>
     </div>
   </header>
@@ -45,11 +54,11 @@
     <section class="hero">
       <div class="wrap hero-inner">
         <div class="intro">
-          <h1>One address for<br><span>every model.</span></h1>
-          <p>Inferyard is a self-hosted AI gateway that finds models across your machines. Switch models, route requests, and set fallbacks without reconfiguring your clients.</p>
+          <h1>One endpoint.<br><span>Switch models.</span></h1>
+          <p>Point your client at Inferyard’s self-hosted AI gateway once. As you test local models, switch the model behind an alias like <code>coding</code> without changing your client settings.</p>
           <div class="actions">
             <a href="demo.html" class="ts-button primary">Try the demo<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
-            <a href="docs.html" class="ts-button secondary"><svg class="icon" aria-hidden="true"><use href="#book"/></svg>Read the docs</a>
+            <a id="watch" href="/media/inferyard-tour.mp4" class="ts-button secondary"><svg class="icon" aria-hidden="true"><use href="#play"/></svg>Video tour</a>
           </div>
         </div>
         <div class="art" aria-hidden="true">
@@ -58,6 +67,24 @@
         </div>
       </div>
     </section>
+
+    <dialog id="tour" aria-labelledby="tour-title">
+      <form method="dialog">
+        <h2 id="tour-title">Inferyard video tour</h2>
+        <button type="submit" aria-label="Close tour" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+      </form>
+      <template>
+        <video controls playsinline preload="none" width="1280" height="720" aria-labelledby="tour-title" aria-describedby="tour-info"
+          poster="/media/inferyard-tour.jpg">
+          <track kind="captions" label="English" srclang="en" src="/media/inferyard-tour.vtt">
+        </video>
+      </template>
+      <div class="tour-notes">
+        <p id="tour-info">Gateway setup, model switching and team controls. English narration and captions.</p>
+        <p role="status" hidden>Video unavailable. Try the <a href="demo.html">interactive demo</a> or <a href="docs.html">setup guide</a>.</p>
+        <div><a href="/media/inferyard-tour.mp4">Open MP4</a><a href="/media/inferyard-tour.vtt" download>English captions</a><a href="/media/inferyard-quick.mp4">Quick tour (silent)</a></div>
+      </div>
+    </dialog>
 
     <section class="compatibility">
       <div class="wrap brands">
@@ -75,10 +102,10 @@
 
     <section id="demo" class="wrap section">
       <div class="section-heading">
-        <h2>Switch models.<br>Keep your setup.</h2>
+        <h2>Which model<br>answers next?</h2>
         <div>
-          <p>Your client asks for <code>coding</code>. Pick the model that answers, then take its machine offline to see the fallback take over.</p>
-          <a class="inline-link" id="open-route" href="demo.html">Open this route in the demo <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <p>In this simulation, Codex asks for an alias called <code>coding</code>. Choose a model, then take its machine offline to see the fallback take over.</p>
+          <a class="inline-link" id="open-route" href="demo.html#/?primary=spark-01">Open this route in the demo <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
       </div>
       <div class="demo-panel" data-active="0">
@@ -120,24 +147,25 @@
         </div>
       </div>
       <noscript>The diagram shows a sample route. Enable JavaScript to change it.</noscript>
+      <p class="quick-tour">Prefer to watch? <a href="/media/inferyard-quick.mp4">See the short walkthrough without sound</a>.</p>
     </section>
 
     <section id="features" class="tour">
       <div class="wrap section">
-        <h2>See where every request goes.</h2>
+        <h2>See where requests go.</h2>
         <div class="tour-layout">
           <div class="views" role="group" aria-label="Dashboard preview">
             <div>
               <h3><button type="button" data-page="requests" aria-pressed="true">Trace a request</button></h3>
-              <p>See which machine answered, how long it took, and why a request failed. Inferyard keeps the counts without storing prompts or replies.</p>
+              <p>See which machine answered, how long it took and why a request failed. Request history records timings and counts, not prompts or replies.</p>
             </div>
             <div>
               <h3><button type="button" data-page="usage" aria-pressed="false">Track usage</button></h3>
-              <p>Break down tokens, cache hits, and cloud costs by client, model, or conversation. Export the request history as a CSV file.</p>
+              <p>Compare token counts, cache use and estimated cloud costs by client or model. Download the request history as a CSV file.</p>
             </div>
             <div>
               <h3><button type="button" data-page="limits" aria-pressed="false">Set limits</button></h3>
-              <p>Set daily token caps and monthly cloud budgets. Give each client its own allowance or set one limit for the entire gateway.</p>
+              <p>Set token caps, request rates and cloud budgets. Give each client its own allowance or set one limit for the entire gateway.</p>
             </div>
           </div>
           <figure>
@@ -158,16 +186,38 @@
       </div>
     </section>
 
+    <section class="wrap section info" id="market">
+      <div>
+        <h2>Try a new model on your hardware.</h2>
+        <p>By default, the agent finds and checks running servers. It won’t install software or restart a server just because it found one.</p>
+        <a class="inline-link" href="docs.html#market">Set up Market <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <dl class="stack">
+        <div>
+          <dt>Install with Market</dt>
+          <dd>Opt a machine in with <code>--manage</code>. Choose an engine build, push it to that machine and download compatible weights from Hugging Face.</dd>
+        </div>
+        <div>
+          <dt>Compare before switching</dt>
+          <dd>Serve the model and send the same prompt to up to four models in Try. Compare answers and speed, then point <code>coding</code> at your choice.</dd>
+        </div>
+        <div>
+          <dt>Keep your existing services</dt>
+          <dd><a href="docs.html#services">Register specific services</a> for admin start, stop and restart controls without enabling Market installs. Restart after a crash is off by default.</dd>
+        </div>
+      </dl>
+    </section>
+
     <section class="wrap section info" id="integrations">
       <div>
         <h2>Keep the clients<br>you use today.</h2>
-        <p>Run an agent on each machine. It finds model servers already running there and checks that they can answer before offering them to your clients.</p>
+        <p>Run one gateway and an agent on each machine that serves models. Agents connect out to the gateway, so model servers can keep listening on localhost.</p>
         <a class="inline-link" href="docs.html#compatibility">See all integrations <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <dl class="stack">
         <div>
           <dt><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Clients</dt>
-          <dd>Use Claude Code, Codex, opencode, or any client that speaks OpenAI Chat, Responses, Anthropic Messages, or Ollama.</dd>
+          <dd>Connect Claude Code, Codex or opencode. Inferyard supports OpenAI Chat Completions and Responses, Anthropic Messages, Gemini and Ollama APIs.</dd>
         </div>
         <div>
           <dt><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h1m-1 11h1"/></svg>35 engines</dt>
@@ -183,21 +233,21 @@
     <section class="wrap example" id="example">
       <div>
         <h2>Send a request</h2>
-        <p>Once you’ve <a href="docs.html#tools">connected a client</a>, set <code>INFERYARD_KEY</code> to its key. This example asks your local gateway for the model named <code>coding</code>.</p>
+        <p>After <a href="docs.html#tools">setting up your client</a>, set <code>INFERYARD_KEY</code> to its key. Send this request, switch the model behind <code>coding</code> and send it again unchanged.</p>
       </div>
       <div class="sample">
         <div class="languages" role="group" aria-label="Request example">
           <button type="button" aria-pressed="true" aria-controls="curl">curl</button>
           <button type="button" aria-pressed="false" aria-controls="python">Python</button>
         </div>
-        <pre id="curl"><code tabindex="0">curl http://127.0.0.1:4141/v1/chat/completions \
+        <pre id="curl"><code>curl http://127.0.0.1:4141/v1/chat/completions \
   -H "Authorization: Bearer $INFERYARD_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": <b>"coding"</b>,
     "messages": [{"role": "user", "content": "Hello"}]
   }'</code></pre>
-        <pre id="python" hidden><code tabindex="0">import os
+        <pre id="python" hidden><code>import os
 from openai import OpenAI
 
 client = OpenAI(
@@ -218,27 +268,35 @@ print(reply.choices[0].message.content)</code></pre>
     </section>
 
     <section class="wrap section info" id="faq">
-      <h2>Common questions</h2>
+      <div>
+        <h2>Common questions</h2>
+        <p>Sharing a gateway? Set up HTTPS, Microsoft Entra ID sign-in and separate keys for each client.</p>
+        <a class="inline-link" href="docs.html#teams">Deploy safely for a team <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
       <div class="questions">
         <details>
           <summary>Can I keep everything local?</summary>
-          <p>Yes. A gateway and an agent can run on the same machine. You can also connect other machines on your network. Cloud providers are optional, and automatic routing only chooses local models.</p>
+          <p>Yes. Run the gateway, agent and model server on one machine. Cloud providers are optional. Automatic routing stays local unless you add a cloud model to its preferences.</p>
         </details>
         <details>
-          <summary>Will Inferyard start or stop my models?</summary>
-          <p>No. You manage your servers as usual. The agent discovers them and checks whether they can answer requests. When a server stops, its models disappear from the list.</p>
+          <summary>Does switching interrupt a reply?</summary>
+          <p>Changing an alias affects new requests. A reply already streaming stays with its model. Replacing the running server in Market is different: that stops active requests.</p>
         </details>
         <details>
-          <summary>What if a model fails halfway through an answer?</summary>
-          <p>If the model fails before it starts answering, the gateway tries the next model you configured. Once a reply starts streaming, Inferyard never restarts it on another model.</p>
+          <summary>What if the model fails?</summary>
+          <p>If the model fails before it starts answering, the gateway tries the next model you configured. It won’t restart a partial reply on another model.</p>
         </details>
         <details>
-          <summary>Can I compare two models before switching?</summary>
-          <p>Yes. Send one prompt to up to four models on the Try page. Compare their answers, speed, and cost side by side. You can also give a new model a share of real conversations in a trial.</p>
+          <summary>What controls are available for teams?</summary>
+          <p>Restrict each client’s model access, set key expiry dates and cap cloud spending. Monitor usage with Prometheus, export OpenTelemetry traces or get alerts when a route goes down.</p>
         </details>
         <details>
           <summary>Where can I run Inferyard?</summary>
-          <p>The gateway and agent run on macOS and Linux on x86-64 and ARM64 machines. Both are part of the same binary. You don’t need a separate runtime or database.</p>
+          <p>The gateway and agent share one binary for macOS and Linux on x86-64 and ARM64. Model engines have their own hardware and software requirements.</p>
+        </details>
+        <details>
+          <summary>What does Inferyard cost?</summary>
+          <p>Inferyard is open source under the <a href="assets/LICENSE.txt">Apache 2.0 license</a>, including the team controls. You provide the hardware and pay for any cloud models you use. Engines and weights have their own licenses.</p>
         </details>
       </div>
     </section>
@@ -246,6 +304,7 @@ print(reply.choices[0].message.content)</code></pre>
     <section class="start">
       <div class="wrap">
         <h2>Connect your first model.</h2>
+        <p>Start on localhost with the <a href="install.sh">installer</a> or build from <a href="https://github.com/hfeixas/inferyard">source on GitHub</a>.</p>
         <pre class="install"><code>curl -fsSL https://inferyard.dev/install.sh | sh</code></pre>
         <a class="ts-button primary" href="docs.html">Get started<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
@@ -255,6 +314,7 @@ print(reply.choices[0].message.content)</code></pre>
     <div class="wrap footer-links">
       <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Inferyard</a>
       <a href="docs.html">Documentation</a>
+      <a href="https://github.com/hfeixas/inferyard">GitHub</a>
       <a href="assets/LICENSE.txt">Apache 2.0</a>
     </div>
   </footer>

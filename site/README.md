@@ -10,17 +10,29 @@ python3 -m http.server 4271 --bind 127.0.0.1 --directory site
 
 With the preview server running, run `node dev/page/public.mjs` using Playwright and Chromium as described in `dev/page/test.mjs`. The test exercises the dashboard offline on desktop and mobile, checks storage and verifies the routing diagram opens the chosen route. Pass the deployed base URL as the first argument to test the live site.
 
-Dashboard previews use sample data. The setup guide installs the binary with the one-line script at [install.sh](https://inferyard.dev/install.sh) and also explains how to build from source.
+Dashboard previews use sample data. The [setup guide](docs.html) covers a loopback gateway, switching aliases, optional Market and service controls, and team deployments. The browser demo simulates routing; it does not install engines or control real servers.
+
+## Video tours
+
+The video files are published separately. To preview them locally, serve these paths from the same origin as the site:
+
+- `/media/inferyard-tour.mp4` — narrated 16:9 walkthrough (`video/mp4`)
+- `/media/inferyard-tour.jpg` — matching 16:9 poster (`image/jpeg`)
+- `/media/inferyard-tour.vtt` — English captions (`text/vtt`)
+- `/media/inferyard-quick.mp4` — silent 16:9 walkthrough (`video/mp4`)
+- `/media/inferyard-feed.mp4` — silent 4:5 feed cut (`video/mp4`)
+
+Use a server with byte-range support to check seeking. The homepage should make no media requests until someone opens **Video tour**. Check that the player starts paused, captions can be enabled, Escape stops playback and returns focus, and the silent link opens the short version.
 
 ## Publishing
 
-[inferyard.dev](https://inferyard.dev/) and [www.inferyard.dev](https://www.inferyard.dev/) use Route 53 IPv4 and IPv6 aliases to one CloudFront distribution. CloudFront redirects HTTP to HTTPS, applies the managed security headers policy, and serves `404.html` for missing objects. An origin access control signs reads from the private, encrypted S3 bucket in `us-east-1`. Keep the two ACM validation CNAME records in Route 53 for certificate renewal.
+[inferyard.dev](https://inferyard.dev/) serves the static site over HTTPS. Missing pages use `404.html`. Publish the media files before updating the homepage.
 
-Run `scripts/deploy-site.sh` from the repository root with AWS CLI access to the site account. It reads `INFERYARD_SITE_BUCKET` and `INFERYARD_SITE_DISTRIBUTION` from the environment or the ignored `site/.deploy.env`. On a new checkout, find the distribution with the `inferyard.dev` alias and take the bucket name from its S3 origin.
+Run `scripts/deploy-site.sh` from the repository root with authorized AWS CLI access. It reads `INFERYARD_SITE_BUCKET` and `INFERYARD_SITE_DISTRIBUTION` from the environment or the ignored `site/.deploy.env`. Never publish the settings file.
 
 The script checks the origin, syncs assets with a one-week cache and the listed pages, scripts, dashboard modules and styles with a five-minute cache, then waits for CloudFront to refresh. Add new public files and any new dashboard imports to the appropriate include list. It leaves removed files in S3, so retire obsolete objects explicitly. The README and deployment settings stay local.
 
-`install.sh` downloads release assets from `/releases/latest/`. While GitHub releases are private, mirror a build with `scripts/mirror-release.sh 0.1.0`: it runs `scripts/build.sh`, uploads the four platform tarballs and `checksums.txt` to `/releases/latest/` and `/releases/v0.1.0/`, and refreshes CloudFront.
+The [installer](install.sh) checks the platform archive against `checksums.txt`. Publish matching archives and checksums together.
 
 ## Assets
 
