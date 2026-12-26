@@ -8,3 +8,15 @@ node_modules/
 package-lock.json
 package.json
 /site/.deploy.env
+.env
+.env.*
+!*.example
+*.pem
+*.key
+/.omp/
+/.claude/
+/.impeccable/
+/.taste-skill/
+/screenshots/
+/.inferyard/
+/.inferyard-join

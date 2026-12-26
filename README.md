@@ -2,6 +2,8 @@
 
 One address for every model your machines are running.
 
+[Try the interactive demo](https://inferyard.dev/demo.html) · [Watch the walkthrough](https://inferyard.dev/media/inferyard-tour.mp4) · [Quick start](https://inferyard.dev/docs.html)
+
 You start a model on one machine, stop it on another, and then every client that used it has to be told. Inferyard ends
 that. A small agent on each machine finds the model servers already running there. Your clients connect to one gateway, ask
 for a name like `coding`, and get whichever model you have pointed that name at.
@@ -131,9 +133,9 @@ file on that machine, for example `~/.inferyard/services.json`:
 [
   {
     "unit": "org.example.models.chat",
-    "name": "DeepSeek V4.1 Flash",
-    "port": 8300,
-    "memoryGiB": 328,
+    "name": "Local chat",
+    "port": 8080,
+    "memoryGiB": 16,
     "log": "/absolute/path/to/server.log"
   }
 ]

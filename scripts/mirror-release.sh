@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and mirrors release assets on inferyard.dev while GitHub releases are private:
+# Builds and mirrors release assets for the installer on inferyard.dev:
 #   scripts/mirror-release.sh 0.1.0
 # The public installer reads https://inferyard.dev/releases/latest/.
 set -eu
