@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +88,7 @@ func TestMarketOnlyManagesItsChild(t *testing.T) {
 		{Action: "serve", Run: before.Run.ID, Context: -1, Engine: e.ID, Model: f.SHA256},
 		{Action: "serve", Run: before.Run.ID, Context: 4096, Engine: e.ID, Model: f.SHA256, Tuning: market.Tuning{Parallel: 2}},
 		{Action: "remove", Model: f.SHA256},
+		{Action: "remove-engine", Engine: e.ID},
 	} {
 		if err := a.apply(httptest.NewRequest("POST", "/yard/change", nil), change); err == nil {
 			t.Fatalf("accepted %+v", change)
@@ -105,5 +107,14 @@ func TestMarketOnlyManagesItsChild(t *testing.T) {
 	}
 	if now, _ := a.inventory(); now.Run != nil || len(now.Models) != 1 {
 		t.Fatal("stop should leave installed weights but no process")
+	}
+	if err := a.saveLaunch(market.Run{Engine: e.ID, Model: f.SHA256, Name: "saved", Port: 8123, Context: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.apply(httptest.NewRequest("POST", "/yard/change", nil), market.Change{Action: "remove-engine", Engine: e.ID}); err != nil {
+		t.Fatalf("remove-engine failed after stop: %v", err)
+	}
+	if now, _ := a.inventory(); slices.Contains(now.Engines, e.ID) || now.Saved != nil {
+		t.Fatalf("remove-engine left engine or stale saved launch: %+v", now)
 	}
 }

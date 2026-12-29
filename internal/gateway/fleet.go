@@ -286,7 +286,10 @@ func (f *fleet) choices(all []backend, name string, needs func() need, prioritie
 // request needs, for when auto must choose. whole is the conversation, or the session it is part of: a model on trial gets
 // all of one or nothing.
 func (f *fleet) route(name string, conversation, whole uint64, needs func() need) (order []backend, alias string) {
-	all := f.backends()
+	return f.routeFrom(f.backends(), name, conversation, whole, needs)
+}
+
+func (f *fleet) routeFrom(all []backend, name string, conversation, whole uint64, needs func() need) (order []backend, alias string) {
 	f.mu.RLock()
 	home := f.stuck[conversation]
 	f.mu.RUnlock()
@@ -361,12 +364,15 @@ func nearest(t []backend, home string) []backend {
 
 // passed says what was in the way of the choices of a name that come before the one a request goes to.
 func (f *fleet) passed(alias string, to backend) []Step {
+	return f.passedFrom(f.backends(), alias, to)
+}
+
+func (f *fleet) passedFrom(all []backend, alias string, to backend) []Step {
 	a, ok := aliasFor(f.store.Aliases(), alias)
 	if !ok || to.trial {
 		return nil
 	}
 	var steps []Step
-	all := f.backends()
 	for _, t := range a.Targets {
 		if _, auto := autoKind(t); auto {
 			return steps

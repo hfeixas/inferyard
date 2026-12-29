@@ -110,9 +110,11 @@ type state struct {
 
 // Store keeps the gateway's settings in one file.
 type Store struct {
-	mu   sync.RWMutex
-	path string
-	s    state
+	mu         sync.RWMutex
+	path       string
+	s          state
+	dirty      bool
+	touchTimer *time.Timer
 }
 
 func hash(key string) string { h := sha256.Sum256([]byte(key)); return hex.EncodeToString(h[:]) }
@@ -151,11 +153,30 @@ func Open(dir string) (*Store, *Fresh, error) {
 }
 
 func (st *Store) save() error {
+	if st.touchTimer != nil {
+		st.touchTimer.Stop()
+		st.touchTimer = nil
+	}
+	st.dirty = false
 	data, err := json.MarshalIndent(st.s, "", "  ")
 	if err != nil {
 		return err
 	}
 	return replace(st.path, data)
+}
+
+// Flush writes any pending key-usage timestamp update to disk immediately.
+func (st *Store) Flush() error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.dirty {
+		if st.touchTimer != nil {
+			st.touchTimer.Stop()
+			st.touchTimer = nil
+		}
+		return nil
+	}
+	return st.save()
 }
 
 // replace writes a file whole or not at all.
@@ -306,31 +327,59 @@ func (st *Store) knows(key string) bool {
 // Client is the key a request came with, if it is one of ours. A keyless client
 // answers requests that carry no key or the no-key placeholder; a wrong key is still wrong.
 func (st *Store) Client(key string) (Key, bool) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if key == "" || key == "no-key" {
-		for i := range st.s.Keys {
-			if st.s.Keys[i].Keyless {
-				st.touch(&st.s.Keys[i])
-				return st.s.Keys[i], true
+	keyless := key == "" || key == "no-key"
+	var hb []byte
+	if !keyless {
+		hb = []byte(hash(key))
+	}
+	now := time.Now()
+	st.mu.RLock()
+	matched, id, stale := -1, "", false
+	for i := range st.s.Keys {
+		k := &st.s.Keys[i]
+		ok := false
+		if keyless {
+			ok = k.Keyless
+		} else if len(k.Hash) == len(hb) {
+			ok = subtle.ConstantTimeCompare(hb, []byte(k.Hash)) == 1
+		}
+		if ok && matched < 0 {
+			matched, id, stale = i, k.ID, now.Sub(k.Used) > time.Minute
+			if keyless {
+				break
 			}
 		}
+	}
+	if matched < 0 {
+		st.mu.RUnlock()
 		return Key{}, false
 	}
-	h := hash(key)
+	if !stale {
+		out := st.s.Keys[matched]
+		st.mu.RUnlock()
+		return out, true
+	}
+	st.mu.RUnlock()
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	for i := range st.s.Keys {
-		if subtle.ConstantTimeCompare([]byte(h), []byte(st.s.Keys[i].Hash)) == 1 {
-			st.touch(&st.s.Keys[i])
+		if st.s.Keys[i].ID == id {
+			st.touch(&st.s.Keys[i], now)
 			return st.s.Keys[i], true
 		}
 	}
 	return Key{}, false
 }
 
-func (st *Store) touch(k *Key) {
-	if now := time.Now(); now.Sub(k.Used) > time.Minute {
-		k.Used = now.UTC()
-		st.save()
+func (st *Store) touch(k *Key, now time.Time) {
+	if now.Sub(k.Used) <= time.Minute {
+		return
+	}
+	k.Used = now.UTC()
+	st.dirty = true
+	if st.touchTimer == nil {
+		st.touchTimer = time.AfterFunc(2*time.Second, func() { _ = st.Flush() })
 	}
 }
 

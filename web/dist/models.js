@@ -95,7 +95,14 @@ export function palette() {
     ...byName().map((a) => ({ group: 'Switch', id: 'name ' + a.name, text: a.name, note: `now ${a.model || a.targets[0]}`, act: () => swap(button(a), a) })),
     ...(typed ? byName().map((a) => ({ group: 'Trial', id: 'trial ' + a.name, text: a.trial ? `The trial for ${a.name}` : `Try another model for ${a.name}`, note: a.trial ? a.trial.model : 'on some of its conversations', act: () => trial(button(a), a.name) })) : []),
     ...(typed ? byName().flatMap((a) => choices((id) => use(id, a.name), a).filter((c) => !c.quiet && !same(c.id, a.targets[0])).map((c) => ({ ...c, group: 'Switch', id: a.name + ' to ' + c.id, text: `${a.name} to ${c.text}`, end: null, still: false }))) : []),
-    ...[['Live traffic', '#/live'], ['Models', '#/'], ...demo ? [] : [['Marketplace · engines and Hugging Face models', '#/market']], ['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
+    ...(typed ? [
+      { group: 'Actions', id: 'act-policy', text: 'Edit routing policy', note: 'Fallbacks, spill and route simulation', act: () => policy() },
+      { group: 'Actions', id: 'act-alias', text: 'Add a name', note: 'Create an alias for clients to ask for', act: () => edit() },
+      { group: 'Actions', id: 'act-auto', text: 'Configure auto routing', note: 'Code, reasoning, vision and quick jobs', act: () => autos() },
+    ] : []),
+    ...(typed ? [...live()].filter((l) => l.x.kind === 'chat' && !l.s.cloud).map(({ m, x }) => ({ group: 'Try', id: `try ${m.name}/${x.id}`, text: `Try ${x.id}`, note: `on ${m.name}`, find: m.name, act: go(tryIt(m, x)) })) : []),
+    ...(typed && !demo ? state.machines.filter((m) => !m.account).map((m) => ({ group: 'Marketplace', id: `market ${m.id}`, text: `Marketplace · ${m.name}`, note: m.online ? kind(m) : 'Offline', act: go('#/market?machine=' + encodeURIComponent(m.id)) })) : []),
+    ...[['Live traffic', '#/live'], ['Models', '#/'], ...demo ? [] : [['Marketplace · engines and Hugging Face models', '#/market']], ['Try models side by side', '#/try'], ['Requests', '#/requests'], ['Failed requests', '#/requests?failed=1'], ['Conversations', '#/requests?by=talk'], ['Usage', '#/usage'], ['Limits', '#/limits'], ['Clients', '#/tools'], ['Machines', '#/machines']].map(([text, to]) => ({ group: 'Go to', id: to, text, act: go(to) }))] })
 }
 
 // What needs a look ------------------------------------------------------------------------------------------------------

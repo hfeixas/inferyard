@@ -433,3 +433,68 @@ func TestNotTheseModels(t *testing.T) {
 		t.Error("nothing is left, and it should say so:", res.StatusCode, text)
 	}
 }
+
+func TestBoundedLineReaderAndRequestSorting(t *testing.T) {
+	// readBoundedLine handles normal lines, lines crossing buffer boundaries, and rejects oversized lines.
+	r := bufio.NewReaderSize(strings.NewReader("short\n"+strings.Repeat("a", 200)+"\n"), 32)
+	line1, err := readBoundedLine(r, 1024)
+	if err != nil || string(line1) != "short\n" {
+		t.Fatalf("short line = %q, %v", line1, err)
+	}
+	line2, err := readBoundedLine(r, 1024)
+	if err != nil || len(line2) != 201 {
+		t.Fatalf("multi-chunk line len = %d, %v", len(line2), err)
+	}
+	big := bufio.NewReaderSize(strings.NewReader(strings.Repeat("x", 300)+"\n"), 32)
+	if _, err := readBoundedLine(big, 128); err == nil {
+		t.Fatal("accepted oversized SSE line")
+	}
+
+	// Store.Client updates Used under RLock/debounced Flush and persists on Flush.
+	dir := t.TempDir()
+	st, _, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, secret, err := st.AddKey("fast-auth", Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := st.Client(secret)
+	if !ok || got.ID != created.ID || got.Used.IsZero() {
+		t.Fatalf("Client lookup failed or missed Used timestamp: %+v, %v", got, ok)
+	}
+	if err := st.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, _, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := reopened.Keys(); len(keys) != 1 || keys[0].Used.IsZero() {
+		t.Fatalf("Flush did not persist Used timestamp: %+v", keys)
+	}
+
+	// Request sorting by input/output tokens and single-pass usage breakdowns.
+	y := newYard(t)
+	now := time.Now().UTC()
+	y.g.ledger.add(Record{At: now.Add(-2 * time.Minute), Client: "c1", Asked: "m1", Model: "m1", Status: 200, In: 100, Out: 900, Ms: 200, FirstMs: 50, Run: "r1"})
+	y.g.ledger.add(Record{At: now.Add(-time.Minute), Client: "c2", Asked: "m2", Model: "m2", Status: 200, In: 5000, Out: 40, Ms: 400, FirstMs: 80, Run: "r2"})
+
+	_, byIn := y.send("GET", "/api/requests?sort=in", "", y.admin()...)
+	var inResp struct{ Requests []Record }
+	_ = json.Unmarshal([]byte(byIn), &inResp)
+	if len(inResp.Requests) < 2 || inResp.Requests[0].In != 5000 {
+		t.Fatalf("sort=in failed: %+v", inResp.Requests)
+	}
+	_, byOut := y.send("GET", "/api/requests?sort=out", "", y.admin()...)
+	var outResp struct{ Requests []Record }
+	_ = json.Unmarshal([]byte(byOut), &outResp)
+	if len(outResp.Requests) < 2 || outResp.Requests[0].Out != 900 {
+		t.Fatalf("sort=out failed: %+v", outResp.Requests)
+	}
+	_, usageBody := y.send("GET", "/api/usage?hours=24", "", y.admin()...)
+	if !strings.Contains(usageBody, `"name":"m1"`) || !strings.Contains(usageBody, `"name":"r2"`) {
+		t.Fatalf("usage breakdown missing dimensions: %s", usageBody)
+	}
+}

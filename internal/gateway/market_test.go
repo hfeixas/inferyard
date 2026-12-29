@@ -21,7 +21,7 @@ import (
 
 func TestMarketAdminAndAgentConsent(t *testing.T) {
 	y := newYard(t)
-	for _, endpoint := range []string{"GET /api/market", "GET /api/market/services?machine=box", "GET /api/market/command?machine=box&port=8080", "GET /api/market/hub", "POST /api/market", "DELETE /api/market"} {
+	for _, endpoint := range []string{"GET /api/market", "GET /api/market/services?machine=box", "GET /api/market/command?machine=box&port=8080", "GET /api/market/hub", "POST /api/market", "DELETE /api/market", "DELETE /api/market/cache?engine=x"} {
 		method, path, _ := strings.Cut(endpoint, " ")
 		if r, _ := y.send(method, path, "{}"); r.StatusCode != 401 {
 			t.Fatalf("client allowed to %s: %s", endpoint, r.Status)
@@ -132,5 +132,90 @@ func TestMarketTransferIntegrity(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("model not removed: %v", err)
+	}
+}
+
+func TestMarketCacheCleanupAndDecoupledControl(t *testing.T) {
+	y := newYard(t)
+	root := t.TempDir()
+	u, _ := url.Parse(y.url)
+	a := agent.New(agent.Options{Gateway: u, Token: y.own.Join, ID: "box", Name: "box", MarketDir: root, Log: slog.New(slog.DiscardHandler),
+		Find: func(context.Context, detect.Options) ([]detect.Server, error) { return nil, nil }})
+	go a.Run(t.Context())
+	within(t, 3*time.Second, "agent connected", func() bool { return y.online("box") })
+
+	// Seed a cached archive matching Engines[0] size and test cacheBytes + DELETE /api/market/cache.
+	e := market.Engines[0]
+	if err := os.MkdirAll(y.g.market.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cachedPath := filepath.Join(y.g.market.dir, e.SHA256)
+	cf, err := os.Create(cachedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cf.Truncate(e.Size); err != nil {
+		cf.Close()
+		t.Fatal(err)
+	}
+	cf.Close()
+
+	res, body := y.send("GET", "/api/market?machine=box", "", y.admin()...)
+	if res.StatusCode != 200 || !strings.Contains(body, fmt.Sprintf(`"cacheBytes":%d`, e.Size)) {
+		t.Fatalf("expected cacheBytes %d: %s", e.Size, body)
+	}
+	if res, _ := y.send("DELETE", "/api/market/cache?engine=unknown-build", "", y.admin()...); res.StatusCode != 400 {
+		t.Fatalf("accepted unknown engine cache delete: %d", res.StatusCode)
+	}
+	if res, _ := y.send("DELETE", "/api/market/cache?engine="+url.QueryEscape(e.ID), "", y.admin()...); res.StatusCode != 204 {
+		t.Fatalf("failed to delete cached engine: %d", res.StatusCode)
+	}
+	if _, err := os.Stat(cachedPath); !os.IsNotExist(err) {
+		t.Fatalf("cached archive still on disk: %v", err)
+	}
+
+	// Start a slow streaming model transfer and verify service control lane is NOT blocked.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	const weights = "GGUF-slow-stream-weights"
+	f := market.File{Repo: "org/repo", Name: "slow.gguf", Size: int64(len(weights)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(weights))), Revision: strings.Repeat("2", 40)}
+	y.g.market.download = func(ctx context.Context, _ string) (io.ReadCloser, error) {
+		pr, pw := io.Pipe()
+		go func() {
+			defer pw.Close()
+			_, _ = pw.Write([]byte(weights[:4]))
+			close(started)
+			select {
+			case <-release:
+				_, _ = pw.Write([]byte(weights[4:]))
+			case <-ctx.Done():
+			}
+		}()
+		return pr, nil
+	}
+	data, _ := json.Marshal(market.Change{Action: "model", File: &f})
+	res, text := y.post("/api/market?machine=box", string(data), y.admin()...)
+	if res.StatusCode != 200 {
+		t.Fatalf("model download start: %s %s", res.Status, text)
+	}
+	var job struct{ ID string }
+	_ = json.Unmarshal([]byte(text), &job)
+	<-started
+
+	// Services endpoint must not report a blocking control operation while transfer streams.
+	_, svcBody := y.send("GET", "/api/market/services?machine=box", "", y.admin()...)
+	if !strings.Contains(svcBody, `"operation":null`) {
+		t.Fatalf("transfer leaked into service control operation: %s", svcBody)
+	}
+	// Control lane action runs independently without 409 conflict against the active download.
+	stopRes, stopBody := y.post("/api/market?machine=box", `{"action":"stop","run":"none"}`, y.admin()...)
+	if stopRes.StatusCode != 200 {
+		t.Fatalf("control lane blocked by active transfer: %s %s", stopRes.Status, stopBody)
+	}
+	// Cancel the streaming transfer cleanly.
+	delRes, _ := y.send("DELETE", "/api/market?machine=box&id="+url.QueryEscape(job.ID), "", y.admin()...)
+	if delRes.StatusCode != 204 {
+		t.Fatalf("cancel active transfer: %d", delRes.StatusCode)
 	}
 }

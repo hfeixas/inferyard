@@ -99,11 +99,12 @@ inferyard agent --gateway http://127.0.0.1:4141 \
   --gateway http://127.0.0.1:4141 \
   --token-file ~/.inferyard-join</code></pre>
         <ol>
-          <li>On <strong>Market</strong>, select the machine. Under <strong>Engines</strong>, choose a build, download it to the gateway and select <strong>Push</strong> to install it on the machine.</li>
-          <li>Under <strong>Models</strong>, search Hugging Face for compatible GGUF, MLX or Safetensors weights. Inspect file sizes and revisions, then select <strong>Download to device</strong>.</li>
+          <li>On <strong>Market</strong>, select the machine. Under <strong>Engines</strong>, search or filter across 60 verified builds grouped by engine, choose a backend build, download it to the gateway cache and select <strong>Push</strong> to install it on the machine.</li>
+          <li>Under <strong>Models</strong>, search Hugging Face for compatible GGUF, MLX or Safetensors weights. Filter repository quantizations, check memory-fit notes and revisions, then select <strong>Download to device</strong>.</li>
           <li>Choose the engine, weights and context. Select <strong>Serve model</strong> to start a loopback server. When it’s ready, use <strong>Try it</strong> to test it or <strong>Use for…</strong> to assign an existing alias.</li>
         </ol>
-        <p><strong>Switch model</strong> in Market replaces the server started by this agent. It interrupts active requests and doesn’t rewrite aliases. For an uninterrupted reply, <a href="#routing">change the alias</a> between running models instead.</p>
+        <p><strong>Saved deployments:</strong> Yard persists the chosen engine ID, weight digests, port, context and tuning locally on the machine—never raw shell commands—and reconstructs the launch command from verified artifacts on restart. Expand <strong>Installed on device</strong> or an engine’s details to remove unused weights, engines, or cached gateway archives.</p>
+        <p><strong>Switch model</strong> in Market replaces the server started by this agent. It interrupts active requests and doesn’t rewrite aliases. Long weight downloads run separately from service controls, so you can still stop or restart servers while transfers stream. For an uninterrupted reply, <a href="#routing">change the alias</a> between running models instead.</p>
         <p>See <a href="https://github.com/hfeixas/inferyard#market">engine requirements and tuning</a>. To inspect a running server, admins can open <strong>Run commands</strong> on Models or Machines. Some commands are unavailable or omit private or unknown arguments.</p>
       </section>
       <section id="services">
@@ -120,8 +121,9 @@ inferyard agent --gateway http://127.0.0.1:4141 \
         <h3>Manage access and spending</h3>
         <p>Configure <a href="https://github.com/hfeixas/inferyard#sign-in-with-microsoft-entra-id">Microsoft Entra ID</a> for dashboard sign-in with an assigned admin role. Keep the admin key private: it still works for emergency access.</p>
         <p>Limits are unset by default. Set request rates, concurrency, daily tokens or cloud budgets on <strong>Limits</strong>. Set a client’s daily cloud tokens to zero to block direct cloud use. Verify model prices before relying on cost estimates.</p>
-        <h3>Monitor requests</h3>
-        <p>Use <strong>Live</strong> for traffic and replay, or inspect individual attempts on <strong>Requests</strong>. Request history records metadata, not prompts or replies. Configure alerts, scrape Prometheus metrics with an unrestricted client key, or opt into <a href="https://github.com/hfeixas/inferyard#watching-it">OpenTelemetry trace export</a>.</p>
+        <h3>Monitor, replay and simulate routing</h3>
+        <p>Use <strong>Live</strong> to watch active traffic across clients, aliases and servers, pause updates, or scrub back through the last 30 minutes decision by decision without hiding incoming events. Select any client, route or server node to filter paths, or open <strong>Edit routing</strong> to simulate load and slot limits on a private draft before selecting <strong>Save policy</strong>.</p>
+        <p>On <strong>Requests</strong>, sort by duration, first-token wait, or tokens read/written, expand multi-hop server attempts, copy a trace as JSON, or pin two requests to compare timings and deltas side by side. Request history records metadata only—never prompts or replies. Configure alerts, scrape Prometheus metrics with an unrestricted client key, or opt into <a href="https://github.com/hfeixas/inferyard#watching-it">OpenTelemetry trace export</a>.</p>
       </section>
       <section id="compatibility">
         <h2>Integrations</h2>

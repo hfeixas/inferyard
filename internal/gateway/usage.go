@@ -126,6 +126,7 @@ const kept = 20000
 
 // ledger keeps the latest requests in memory and all of them in a file.
 type ledger struct {
+	writeMu sync.Mutex // serializes disk appends and handover retirement outside mu
 	mu      sync.Mutex
 	all     []Record
 	used    map[string]bool     // models seen using a tool, by place and name
@@ -199,17 +200,20 @@ func (l *ledger) add(r Record) { l.finish(r, nil) }
 func (l *ledger) finish(r Record, active *activeRoutes) {
 	line, _ := json.Marshal(r)
 	l.tallies.add(r)
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if active != nil {
 		delete(*active, r.TraceID)
 	}
 	l.keep(r)
-	if l.retired {
-		l.leave(line)
+	retired := l.retired
+	l.mu.Unlock()
+	if retired {
+		_ = l.leave(line)
 		return
 	}
-	l.file.Write(append(line, '\n'))
+	_, _ = l.file.Write(append(line, '\n'))
 }
 
 func (l *ledger) latest(n int, keep func(Record) bool) []Record {
@@ -281,38 +285,85 @@ type Total struct {
 	Write    float64 `json:"write"`
 }
 
-func totals(all []Record, by func(Record) string) []Total {
-	groups := map[string][]Record{}
-	for _, r := range all {
-		if name := by(r); name != "" {
-			groups[name] = append(groups[name], r)
+type totalAcc struct {
+	Total
+	first []float64
+	write []float64
+}
+
+func (a *totalAcc) add(r *Record) {
+	a.Requests++
+	a.In, a.Cached, a.Out = a.In+r.In, a.Cached+r.Cached, a.Out+r.Out
+	a.Cost, a.Unpriced = a.Cost+r.Cost, a.Unpriced+r.unpriced()
+	if r.failed() {
+		a.Failed++
+	}
+	if r.Status == 200 && r.Error == "" && r.FirstMs > 0 {
+		a.first = append(a.first, float64(r.FirstMs))
+		if r.Out >= 24 && r.Ms > r.FirstMs {
+			a.write = append(a.write, float64(r.Out-1)*1000/float64(r.Ms-r.FirstMs))
 		}
 	}
-	out := []Total{}
-	for name, rs := range groups {
-		t := Total{Name: name, Requests: len(rs)}
-		var first, write []float64
-		for _, r := range rs {
-			t.In, t.Cached, t.Out = t.In+r.In, t.Cached+r.Cached, t.Out+r.Out
-			t.Cost, t.Unpriced = t.Cost+r.Cost, t.Unpriced+r.unpriced()
-			if r.failed() {
-				t.Failed++
-			}
-			if r.Status != 200 || r.Error != "" {
-				continue
-			}
-			if r.FirstMs > 0 {
-				first = append(first, float64(r.FirstMs))
-				if r.Out >= 24 && r.Ms > r.FirstMs {
-					write = append(write, float64(r.Out-1)*1000/float64(r.Ms-r.FirstMs))
-				}
-			}
-		}
-		t.FirstMs, t.Write = int(middle(first)), middle(write)
-		out = append(out, t)
+}
+
+func finishTotals(groups map[string]*totalAcc) []Total {
+	out := make([]Total, 0, len(groups))
+	for _, a := range groups {
+		a.FirstMs, a.Write = int(middle(a.first)), middle(a.write)
+		out = append(out, a.Total)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Requests > out[j].Requests })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Requests != out[j].Requests {
+			return out[i].Requests > out[j].Requests
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
+}
+
+func totals(all []Record, by func(Record) string) []Total {
+	groups := map[string]*totalAcc{}
+	for i := range all {
+		if name := by(all[i]); name != "" {
+			a := groups[name]
+			if a == nil {
+				a = &totalAcc{Total: Total{Name: name}}
+				groups[name] = a
+			}
+			a.add(&all[i])
+		}
+	}
+	return finishTotals(groups)
+}
+
+func usageBreakdowns(all []Record) (cost Money, unpriced int, models, clients, runs, tasks, agents []Total) {
+	mMap := map[string]*totalAcc{}
+	cMap := map[string]*totalAcc{}
+	rMap := map[string]*totalAcc{}
+	tMap := map[string]*totalAcc{}
+	aMap := map[string]*totalAcc{}
+	put := func(m map[string]*totalAcc, name string, r *Record) {
+		if name == "" {
+			return
+		}
+		acc := m[name]
+		if acc == nil {
+			acc = &totalAcc{Total: Total{Name: name}}
+			m[name] = acc
+		}
+		acc.add(r)
+	}
+	for i := range all {
+		r := &all[i]
+		cost += r.Cost
+		unpriced += r.unpriced()
+		put(mMap, r.Model, r)
+		put(cMap, r.Client, r)
+		put(rMap, r.Run, r)
+		put(tMap, r.Task, r)
+		put(aMap, r.Agent, r)
+	}
+	return cost, unpriced, finishTotals(mMap), finishTotals(cMap), finishTotals(rMap), finishTotals(tMap), finishTotals(aMap)
 }
 
 // Stretch is what one stretch of time used.

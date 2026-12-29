@@ -16,7 +16,7 @@ const set = (wish) => {
   history.replaceState(null, '', '#/requests' + (q.size ? '?' + q : '')); most = 50; page.render()
 }
 
-let most = 50, wanted = '', turn = 0, searchTimer
+let most = 50, wanted = '', turn = 0, searchTimer, loadingMore = false
 export async function readRequests() {
   const q = asked(), whole = q.get('by') === 'talk'; q.set('limit', Math.min(200, most)); if (!q.has('hours')) q.set('hours', 24)
   const mine = ++turn, at = location.hash
@@ -24,7 +24,30 @@ export async function readRequests() {
   try { got = await api('GET', (whole ? '/conversations?' : '/requests?') + q) } catch { /* the next try will do */ }
   if (mine !== turn) return
   wanted = ''
+  loadingMore = false
   if (got) { state.requests = { ...got, key: at }; page.render() }
+}
+async function loadMoreRequests() {
+  const r = state.requests, q = asked(), whole = q.get('by') === 'talk', kind = whole ? 'conversations' : 'requests'
+  const current = r?.[kind] || []
+  if (!r || loadingMore || current.length >= r.total) return
+  if (!whole && current.length >= 200) {
+    loadingMore = true; page.render()
+    const mine = turn, at = location.hash
+    q.set('from', current.length); q.set('limit', 100); if (!q.has('hours')) q.set('hours', 24)
+    let got
+    try { got = await api('GET', '/requests?' + q) } catch { /* retry on next click */ }
+    loadingMore = false
+    if (mine !== turn || location.hash !== at) return
+    if (got?.requests?.length) {
+      most = current.length + got.requests.length
+      state.requests = { ...r, total: got.total, failed: got.failed, requests: [...current, ...got.requests] }
+    }
+    page.render()
+    return
+  }
+  most += 75
+  readRequests()
 }
 /** More came in. They wait behind a button, so that what is being read stays where it is. */
 export async function newer() {
@@ -69,11 +92,11 @@ export function requests() {
       (pinned.length > 0 || (!whole && r.total > 0)) && pins(),
       r.total ? (whole ? talks(all) : list(all, sort)) : h('div.nothing', h('p', shown === 'failed' ? 'Nothing failed in this period.' : shown === 'again' ? 'Nothing was read again in this period, as far as the servers say what comes from their caches.' : `No ${whole ? 'conversation' : 'request'}${filtersOn ? ' matches these filters' : ' in this period'}.`),
         h('.buttons', filtersOn && h('button', { type: 'button', onclick: clear }, 'Clear filters'), h('a.button', { href: '#/try' }, 'Try models'), h('a.button', { href: '#/machines' }, 'Machines'))),
-      all.length < r.total && most < 200 && h('.foot', h('button.plain', { onclick: () => { most += 75; readRequests() } }, 'Show more'))))
+      all.length < r.total && (!whole || most < 200) && h('.foot', h('button.plain', { disabled: loadingMore, onclick: loadMoreRequests }, loadingMore ? 'Reading more…' : `Show more (${count(r.total - all.length)} left)`))))
 }
 
 /** The columns that can be sorted say so in their heading. */
-const sorts = { 'First token': 'first', Took: 'slow' }
+const sorts = { Read: 'in', Written: 'out', 'First token': 'first', Took: 'slow' }
 function list(all, by) {
   const longest = Math.max(1, ...all.map((r) => r.ms))
   const at = (r, time = when(r.at)) => h('.trace-when', pinButton(r, null, time),
@@ -233,7 +256,8 @@ function pinButton(r, reopen, time) {
 
 function actions(r, reopen) {
   return h('.buttons.trace-actions', pinButton(r, reopen),
-    pinned.length === 2 && h('button', { onclick: () => compare(reopen) }, 'View comparison'),
+    pinned.length === 2 && h('button', { type: 'button', onclick: () => compare(reopen) }, 'View comparison'),
+    h('button', { type: 'button', onclick: () => copy(JSON.stringify(r, null, 2)) }, icon('copy'), 'Copy JSON'),
     pinned.length === 1 && h('span.small.soft', { role: 'status' }, pinIndex(r) === 0 ? 'Pinned as A. Choose another request to compare.' : `A: ${pinned[0].asked} at ${when(pinned[0].at)}`))
 }
 

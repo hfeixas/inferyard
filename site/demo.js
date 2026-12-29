@@ -193,19 +193,28 @@ $('send').onclick = () => send($('client').value)
 $('route').onchange = () => { away = ''; report(''); controls() }
 $('jump').append(icon('find'), 'Jump to…', h('kbd', mac ? '⌘ K' : 'Ctrl K'))
 $('jump').onclick = palette
-$('theme').append(icon(matchMedia('(prefers-color-scheme: dark)').matches ? 'moon' : 'sun'))
+const isDarkTheme = () => getComputedStyle(document.documentElement).colorScheme === 'dark' ||
+  (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
+function syncThemeButton() {
+  const dark = isDarkTheme(), label = dark ? 'Switch to light theme' : 'Switch to dark theme'
+  $('theme').replaceChildren(icon(dark ? 'moon' : 'sun'))
+  $('theme').setAttribute('aria-label', label)
+  $('theme').title = label
+}
+syncThemeButton()
 $('theme').onclick = () => {
-  const dark = getComputedStyle(document.documentElement).colorScheme === 'dark' ||
-    (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches)
-  document.documentElement.dataset.theme = dark ? 'light' : 'dark'
-  $('theme').replaceChildren(icon(dark ? 'sun' : 'moon'))
+  document.documentElement.dataset.theme = isDarkTheme() ? 'light' : 'dark'
+  syncThemeButton()
 }
 addEventListener('keydown', e => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || dialog.open) return
   if (e.key.toLowerCase() === 'k') { e.preventDefault(); palette() }
   if (e.key.toLowerCase() === 'z' && !e.target.matches('input,textarea,[contenteditable]') && takeBack()) e.preventDefault()
 })
-addEventListener('resize', lines)
+let resizeFrame = 0
+addEventListener('resize', () => {
+  if (!resizeFrame) resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; lines() })
+})
 document.fonts.ready.then(lines)
 addEventListener('hashchange', () => { arrived = true; navigate() })
 navigate()

@@ -27,10 +27,28 @@
 .backend select:hover{border-color:var(--edge)}
 .build .build-action,.build .installed{padding-inline:6px;font-size:13px;font-variant-numeric:tabular-nums}
 .build .installed{color:var(--good)}
-.build-detail{grid-column:1/-1;padding:10px 14px;background:var(--raise);border-radius:4px;color:var(--soft);font-size:13px}
+.build-detail{grid-column:1/-1;padding:10px 14px;background:var(--raise);border-radius:4px;color:var(--soft);font-size:13px;display:grid;gap:4px}
 .build-detail b{color:var(--ink)}
-.build-detail p{margin:4px 0;max-width:72ch}
+.build-detail p{margin:2px 0;max-width:72ch}
 .build-detail code{font-size:12px}
+.build-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+.build-links .link{font-size:13px}
+.market-toolbar{display:grid;gap:10px}
+.market label.market-search{display:flex;align-items:center;gap:7px;font-weight:450;flex:none}
+.market-chips button{font-size:13px;padding:3px 10px}
+.market-meta{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 14px}
+.weight-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.quant{font:600 11.5px/1.2 var(--mono);padding:2px 6px;border-radius:3px;background:var(--raise);border:1px solid var(--rule);color:var(--ink)}
+.market-fit{display:inline-block;font-size:12.5px;color:var(--good);margin-top:2px}
+.device-stock{border-top:1px solid var(--rule);padding-top:4px;min-width:0}
+.market .device-stock summary{min-height:40px;font-size:14px;color:inherit}
+.device-stock summary span{margin-left:auto;color:var(--soft);font-size:12.5px}
+.stock-list{display:grid;gap:8px;padding:4px 0 6px}
+.stock-row{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;padding:7px 10px;border:1px solid var(--rule);border-radius:4px;background:var(--raise)}
+.stock-row>div:first-child{min-width:0;display:grid;gap:1px}
+.stock-row b{font:550 13px/1.4 var(--mono);overflow-wrap:anywhere}
+.stock-row .acts{gap:10px}
+.stock-row .link{font-size:12.5px}
 .market summary{font-size:13px;font-weight:500;cursor:pointer;color:var(--soft);min-height:26px;display:flex;align-items:center;gap:6px;list-style:none}
 .market summary::-webkit-details-marker{display:none}
 .market summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin-right:2px}

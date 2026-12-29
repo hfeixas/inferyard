@@ -1,5 +1,5 @@
 // Try: ask up to four models the same thing, side by side, and put the better one behind a name. What is asked stays in this page.
-import { demo, $, copy, COSTS, count, h, icon, live, money, page, plural, rate, span, state, status } from './ui.js'
+import { demo, $, copy, COSTS, count, h, icon, live, money, page, plural, rate, span, state, status, toast } from './ui.js'
 import { bill } from './prices.js'
 import { menu } from './menu.js'
 import { how, mac, room, useFor } from './models.js'
@@ -57,7 +57,9 @@ export function compare() {
       h('textarea', { id: 'prompt', rows: 3, placeholder: `Something you would really ask. ${mac ? '⌘' : 'Ctrl'} Enter sends it.`, oninput: (e) => { t.prompt = e.target.value; saveTry(); page.render() }, onkeydown: (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ask() } } }, t.prompt),
       (!t.prompt || demo) && h('.chips', { role: 'group', 'aria-label': 'Examples' }, examples.map(([name, text]) => h('button', { type: 'button', title: text, disabled: demo && !!t.run, onclick: () => { $('prompt').value = t.prompt = text; saveTry(); page.render(); $('prompt').focus() } }, name))),
       h('.buttons', h('button.main', { type: 'submit', disabled: !t.run && (!t.prompt.trim() || !ready.length) }, t.run ? 'Stop' : ready.length > 1 ? `Ask ${ready.length} models` : ready.length ? 'Ask' : 'All used up'), // one button, so that it keeps the focus
-        h('button', { type: 'button', disabled: !!t.run || picks.length >= MOST, onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model'), h('p.small.soft', bound(ready.map((to) => all.get(to))))),
+        h('button', { type: 'button', disabled: !!t.run || picks.length >= MOST, onclick: (e) => add(e.currentTarget, all) }, icon('plus'), 'Add a model'),
+        !t.run && (t.prompt || t.cards.size > 0) && h('button.plain', { type: 'button', onclick: clearTry }, 'Clear'),
+        h('p.small.soft', bound(ready.map((to) => all.get(to))))),
       !demo && h('details.more', h('summary', 'Instructions and length'), h('.stack',
         h('label', 'Instructions for the model', h('textarea', { rows: 2, placeholder: 'None', oninput: (e) => { t.system = e.target.value; saveTry() } }, t.system)),
         h('label.short', 'Longest answer', h('select', { onchange: (e) => { t.most = +e.target.value; saveTry(); page.render() } }, [[1000, '1,000 tokens'], [4000, '4,000 tokens'], [16000, '16,000 tokens'], [0, 'As long as it likes']].map(([n, text]) => h('option', { value: n, selected: n === t.most }, text))))))),
@@ -88,6 +90,39 @@ const add = (from, all) => menu(from, 'Add a model', { placeholder: 'Find a mode
 let drawing
 /** Drawn a few times a second while answers come in, and not at all while another page is open. */
 const draw = () => { drawing ||= setTimeout(() => { drawing = 0; if (location.hash.startsWith('#/try')) page.render() }, 90) }
+
+function clearTry() {
+  if (t.run || (!t.prompt && !t.cards.size)) return
+  const wasPrompt = t.prompt, wasCards = new Map(t.cards)
+  t.prompt = ''
+  t.cards.clear()
+  if ($('prompt')) $('prompt').value = ''
+  saveTry()
+  page.render()
+  $('prompt')?.focus()
+  toast('Cleared', () => {
+    t.prompt = wasPrompt
+    t.cards = wasCards
+    if ($('prompt')) $('prompt').value = wasPrompt
+    saveTry()
+    page.render()
+  })
+}
+
+async function retryOne(to) {
+  if (t.run || !t.prompt.trim()) return
+  const all = pickable(), p = all.get(to)
+  if (usedUp(p)) return
+  const run = t.run = new AbortController()
+  const cardState = { is: 'waits', text: '', thought: '' }
+  t.cards.set(to, cardState)
+  t.began = performance.now()
+  saveTry()
+  const clock = setInterval(draw, 100)
+  page.render()
+  await one(to, cardState, p, run.signal)
+  clearInterval(clock); t.run = null; saveTry(); page.render()
+}
 
 async function ask() {
   if (t.run || !t.prompt.trim() || !t.picks?.length) return
@@ -171,8 +206,11 @@ function card(to, p, done) {
     c?.is === 'failed' && h('p.pad.failing', c.why, /\b(used|spent|limit|quota|tokens)\b/i.test(c.why || '') && [' ', limitAction(p)]),
     c?.text ? h('.said', written(c.text)) : !c ? h('p.pad.soft', 'Its answer comes here.') : c.is === 'done' && h('p.pad.soft', c.end === 'length' ? 'It used up its length before it said anything.' : 'It said nothing.'),
     c?.text && c.end === 'length' && h('p.pad.small.busy', 'Cut off at the longest answer you allow.'),
-    over && (c.text || c.is === 'done') && h('footer', c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'), c.is === 'done' && [h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…'),
-      triable(id).length > 0 && h('button', { type: 'button', 'aria-label': `Trial for… ${id}`, title: 'Give it a share of a name’s real conversations', onclick: (e) => trialOf(e.currentTarget, id) }, 'Trial for…')]))
+    over && (c.text || c.is === 'done' || (!t.run && t.prompt.trim() && (c.is === 'failed' || c.is === 'stopped') && !usedUp(p))) && h('footer',
+      c.text && h('button', { type: 'button', onclick: () => copy(c.text) }, icon('copy'), 'Copy'),
+      !t.run && t.prompt.trim() && (c.is === 'failed' || c.is === 'stopped') && !usedUp(p) && h('button', { type: 'button', 'aria-label': `Retry ${id} on ${on}`, onclick: () => retryOne(to) }, icon('restart'), 'Retry'),
+      c.is === 'done' && [h('button', { type: 'button', 'aria-label': `Use for… ${id}`, onclick: (e) => useFor(e.currentTarget, id) }, 'Use for…'),
+        triable(id).length > 0 && h('button', { type: 'button', 'aria-label': `Trial for… ${id}`, title: 'Give it a share of a name’s real conversations', onclick: (e) => trialOf(e.currentTarget, id) }, 'Trial for…')]))
 }
 
 /** An answer with its code set apart. It stays text: nothing a model writes becomes part of the page. */

@@ -1,6 +1,6 @@
 // Demo runs a gateway with pretend machines and pretend traffic, to work on its pages and to take pictures of them.
-// Nothing in it is a measurement. Run it with: go run ./dev/demo [address] [trouble]
-// With trouble, one machine starts to fail after a few seconds.
+// Nothing in it is a measurement. Run it with: go run ./dev/demo [address] [trouble] [market]
+// With trouble, one machine starts to fail after a few seconds. With market, studio gets seeded Marketplace fixtures.
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/hfeixas/inferyard/internal/agent"
 	"github.com/hfeixas/inferyard/internal/detect"
 	"github.com/hfeixas/inferyard/internal/gateway"
+	"github.com/hfeixas/inferyard/internal/market"
 )
 
 type pretend struct {
@@ -45,13 +47,59 @@ const late = "Gemma-5-27B-it-Q6_K"
 // spent is what the pretend past of this month cost, for a limit that is nearly reached.
 var spent float64
 
+func seedDemoMarket(gatewayDir, dataDir string) string {
+	var compatible []market.Engine
+	for _, e := range market.Engines {
+		if e.OS == runtime.GOOS && e.Arch == runtime.GOARCH && e.Image == "" {
+			compatible = append(compatible, e)
+		}
+	}
+	if len(compatible) == 0 {
+		return ""
+	}
+	// Seed one sparse cached build archive on the gateway.
+	cacheDir := filepath.Join(gatewayDir, "engines")
+	if os.MkdirAll(cacheDir, 0o700) == nil {
+		if f, err := os.Create(filepath.Join(cacheDir, compatible[0].SHA256)); err == nil {
+			_ = f.Truncate(compatible[0].Size)
+			_ = f.Close()
+		}
+	}
+	deviceDir := filepath.Join(dataDir, "market-studio")
+	if os.MkdirAll(deviceDir, 0o700) != nil {
+		return ""
+	}
+	for i := range min(2, len(compatible)) {
+		_ = os.MkdirAll(filepath.Join(deviceDir, compatible[i].ID), 0o700)
+	}
+	weights := []market.File{
+		{Repo: "Qwen/Qwen3-30B-A3B-GGUF", Name: "Qwen3-30B-A3B-Q4_K_M.gguf", Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("1", 64), Size: 18_420_000_000},
+		{Repo: "bartowski/Mistral-Small-24B-Instruct-GGUF", Name: "Mistral-Small-24B-Instruct-Q5_K_M.gguf", Revision: strings.Repeat("b", 40), SHA256: strings.Repeat("2", 64), Size: 16_850_000_000},
+	}
+	for _, w := range weights {
+		wDir := filepath.Join(deviceDir, w.SHA256)
+		if os.MkdirAll(wDir, 0o700) == nil {
+			raw, _ := json.Marshal(w)
+			_ = os.WriteFile(filepath.Join(wDir, "source.json"), raw, 0o600)
+		}
+	}
+	saved, _ := json.Marshal(market.Run{Engine: compatible[0].ID, Model: weights[0].SHA256, Name: "Qwen3-30B-A3B-Q4_K_M-11111111", Port: 8421, Context: 32768})
+	_ = os.WriteFile(filepath.Join(deviceDir, "last-run.json"), saved, 0o600)
+	return deviceDir
+}
+
 func main() {
 	at := "127.0.0.1:4142"
-	if len(os.Args) > 2 && os.Args[2] == "trouble" {
-		time.AfterFunc(8*time.Second, func() { trouble.Store(true) })
-	}
-	if len(os.Args) > 1 {
-		at = os.Args[1]
+	withMarket := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "trouble":
+			time.AfterFunc(8*time.Second, func() { trouble.Store(true) })
+		case "market":
+			withMarket = true
+		default:
+			at = arg
+		}
 	}
 	data, err := os.MkdirTemp("", "inferyard-demo")
 	if err != nil {
@@ -68,6 +116,10 @@ func main() {
 		log.Fatal(err)
 	}
 	tools := past(dir, g, fresh.Admin)
+	var studioMarket string
+	if withMarket {
+		studioMarket = seedDemoMarket(dir, data)
+	}
 	if g, _, err = gateway.New(dir, "demo", quiet); err != nil { // again, now that it has a past
 		log.Fatal(err)
 	}
@@ -110,16 +162,32 @@ func main() {
 			found = append(found, detect.Server{Port: 8899, Engine: "azure", State: detect.Ready, Cloud: true, APIs: []string{"chat"}, Base: httptest.NewServer(http.HandlerFunc(cloud)).URL, Models: catalogue()},
 				detect.Server{Port: 8301, Engine: "openai-compatible", State: detect.Failing, Why: "It lists old-model but answered a test request with 502: connection refused", APIs: []string{"chat"}, Models: []detect.Model{{ID: "old-model", Loaded: true, Kind: "chat"}}})
 		}
-		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", Log: quiet, Describe: func(r *agent.Report) {
-			r.OS, r.Arch, r.MemoryGB = servers[0].os, "arm64", map[string]int{"studio": 512, "spark-01": 121, "tower": 192}[name]
+		busyByPort := map[int]*atomic.Int32{}
+		for i, n := range busy {
+			busyByPort[found[i].Port] = n
+		}
+		marketDir := ""
+		if name == "studio" {
+			marketDir = studioMarket
+		}
+		go agent.New(agent.Options{Gateway: u, Token: fresh.Join, ID: name, Name: name, Version: "demo", MarketDir: marketDir, Log: quiet, Describe: func(r *agent.Report) {
+			osName, archName := servers[0].os, "arm64"
+			if marketDir != "" {
+				osName, archName = runtime.GOOS, runtime.GOARCH
+			}
+			r.OS, r.Arch, r.MemoryGB = osName, archName, map[string]int{"studio": 512, "spark-01": 121, "tower": 192}[name]
 		}, Find: func(context.Context, detect.Options) ([]detect.Server, error) {
 			now := slices.DeleteFunc(slices.Clone(found), func(s detect.Server) bool { return s.Models[0].ID == late && time.Since(began) < 6*time.Second })
 			for i := range now {
 				detect.Refresh(context.Background(), &now[i])
+				if n := busyByPort[now[i].Port]; n != nil && now[i].Load != nil {
+					load := *now[i].Load
+					load.Running = int(n.Load())
+					now[i].Load = &load
+				}
 			}
 			return now, nil
 		}}).Run(context.Background())
-		_ = busy
 	}
 	time.Sleep(2 * time.Second)
 	admin := func(method, path string, body any) []byte {

@@ -24,7 +24,31 @@ import (
 // many minutes to read; nothing between here and the client should take that for a dead connection.
 var quietFor = 15 * time.Second
 
-const mostBody = 256 << 20
+const (
+	mostBody         = 256 << 20
+	mostUpstreamBody = 64 << 20
+	mostSSELine      = 16 << 20
+)
+
+// readBoundedLine reads up to and including '\n', failing cleanly if a single line exceeds limit.
+func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
+	frag, err := r.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return slices.Clone(frag), err
+	}
+	out := slices.Clone(frag)
+	for err == bufio.ErrBufferFull {
+		if len(out) > limit {
+			return nil, errors.New("upstream event line is too large")
+		}
+		frag, err = r.ReadSlice('\n')
+		out = append(out, frag...)
+	}
+	if len(out) > limit {
+		return nil, errors.New("upstream event line is too large")
+	}
+	return out, err
+}
 
 // keyOf is the key a request carries, however its client sends one.
 func keyOf(r *http.Request) string {
@@ -114,7 +138,9 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			}
 		}()
 		finish := func(keep bool) {
-			rec.Ms = int(time.Since(started).Milliseconds())
+			if rec.Ms == 0 {
+				rec.Ms = int(time.Since(started).Milliseconds())
+			}
 			g.completed(rec, keep)
 			completed = true
 		}
@@ -139,7 +165,8 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			finish(true)
 			return
 		}
-		if !client.may(name, g.fleet.backends()) {
+		backends := g.fleet.backends()
+		if !client.may(name, backends) {
 			limited(&refusal{status: 403, kind: "models", on: keyScope(client.ID), short: "Its key may not ask for that.", message: fmt.Sprintf("This key can't be used for %q. It may ask for %s.", name, listed(client.Models))})
 			return
 		}
@@ -158,8 +185,11 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			return
 		}
 		defer func() { pass.leave(rec) }()
+		if rec.Queued {
+			backends = g.fleet.backends()
+		}
 		talk, whole := conversation(client, name, r.Header, top)
-		order, alias := g.fleet.route(name, talk, whole, needs)
+		order, alias := g.fleet.routeFrom(backends, name, talk, whole, needs)
 		if alias != "" {
 			rec.Route = alias
 		}
@@ -170,8 +200,8 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			}
 			rec.Why = n.kind + ": " + routeReason(n.why)
 			if len(order) == 0 {
-				why, status := n.noneFor(g.fleet.backends()), 400
-				if len(g.fleet.backends()) == 0 {
+				why, status := n.noneFor(backends), 400
+				if len(backends) == 0 {
 					status = 503
 				}
 				nobody(status, why, why)
@@ -238,7 +268,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			if why := g.fleet.why(name); why != "" { // it will be back: worth asking again
 				nobody(503, why, why)
 			} else {
-				nobody(404, fmt.Sprintf("Nothing is serving %q.", name), g.notHere(name, client.Limits))
+				nobody(404, fmt.Sprintf("Nothing is serving %q.", name), g.notHereFrom(backends, name, client.Limits))
 			}
 			return
 		}
@@ -250,7 +280,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			x.effort = needs().effort
 		}
 		if x.path = alias; alias != "" {
-			rec.Path = g.fleet.passed(alias, order[0])
+			rec.Path = g.fleet.passedFrom(backends, alias, order[0])
 		} else if g.goesByAuto(name, "") {
 			x.path = Auto
 		}
@@ -272,6 +302,7 @@ func (g *Gateway) askAs(api string, who func(*http.Request) (Key, string)) http.
 			turned(x.stop)
 			return
 		}
+		rec.Ms = int(time.Since(started).Milliseconds())
 		x.tally()
 		rec.Again = said(x.m.tells)
 		finish(true)
@@ -341,13 +372,17 @@ func begins(top map[string]json.RawMessage) (out [][]byte, more bool) {
 
 // notHere says that nobody has a model, and what there is instead that the key may ask for.
 func (g *Gateway) notHere(name string, l Limits) string {
+	return g.notHereFrom(g.fleet.backends(), name, l)
+}
+
+func (g *Gateway) notHereFrom(backends []backend, name string, l Limits) string {
 	var have []string
 	for _, a := range g.store.Aliases() {
 		if l.may(a.Name, nil) {
 			have = append(have, a.Name)
 		}
 	}
-	for _, b := range g.fleet.backends() {
+	for _, b := range backends {
 		if !slices.Contains(have, b.model.ID) && l.may(b.model.ID, nil) {
 			have = append(have, b.model.ID)
 		}
@@ -826,13 +861,19 @@ func (a *attempt) receive(res *http.Response, err error) {
 	}
 	if kind != "text/event-stream" {
 		defer res.Body.Close()
-		a.body, a.err = io.ReadAll(res.Body)
+		a.body, a.err = io.ReadAll(io.LimitReader(res.Body, mostUpstreamBody+1))
+		if a.err == nil && len(a.body) > mostUpstreamBody {
+			a.body, a.err = nil, errors.New("upstream response is too large")
+		}
 		return
 	}
 	lines := bufio.NewReaderSize(res.Body, 64<<10)
 	var lead []byte
 	for {
-		line, err := lines.ReadBytes('\n')
+		line, err := readBoundedLine(lines, mostSSELine)
+		if len(lead)+len(line) > mostUpstreamBody {
+			err = errors.New("upstream stream preamble is too large")
+		}
 		if lead = append(lead, line...); err != nil {
 			a.err = err
 			res.Body.Close()
@@ -1173,7 +1214,7 @@ func (x *exchange) pour(a *attempt) {
 	go func() {
 		lines := bufio.NewReaderSize(a.stream, 64<<10)
 		for {
-			line, err := lines.ReadBytes('\n')
+			line, err := readBoundedLine(lines, mostSSELine)
 			here, _ := lines.Peek(lines.Buffered())
 			select {
 			case pieces <- piece{line, bytes.IndexByte(here, '\n') >= 0, err}:

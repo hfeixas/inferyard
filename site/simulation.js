@@ -96,8 +96,12 @@ function history(rows, q, whole) {
   const result = q.get('failed') ? failed : items
   if (q.get('sort') === 'first') result.sort((a, b) => b.firstMs - a.firstMs)
   if (q.get('sort') === 'slow') result.sort((a, b) => b.ms - a.ms)
+  if (q.get('sort') === 'in') result.sort((a, b) => b.in - a.in)
+  if (q.get('sort') === 'out') result.sort((a, b) => b.out - a.out)
+  if (q.get('sort') === 'cost') result.sort((a, b) => (b.cost || 0) - (a.cost || 0))
+  const from = Math.max(0, +(q.get('from') || 0)), limit = +(q.get('limit') || 50)
   return {
-    [whole ? 'conversations' : 'requests']: result.slice(0, +(q.get('limit') || 50)), total: result.length, failed: failed.length,
+    [whole ? 'conversations' : 'requests']: result.slice(from, from + limit), total: result.length, failed: failed.length,
     names: unique(rows.map(r => r.asked)), tools: unique(rows.map(r => r.client)), models: unique(rows.map(r => r.model)),
   }
 }
@@ -140,11 +144,13 @@ export function createSimulation(start = {}) {
   let sequence = 0
 
   function limits() {
-    const midnight = new Date().setHours(0, 0, 0, 0), today = log.filter(r => Date.parse(r.at) >= midnight)
+    const nowMs = Date.now(), midnight = new Date().setHours(0, 0, 0, 0), today = log.filter(r => Date.parse(r.at) >= midnight)
     const row = (id, match, attrs = {}) => {
-      const rows = today.filter(match), ok = rows.filter(r => !r.error)
+      const rows = today.filter(match), ok = rows.filter(r => !r.error), running = [...pending].filter(match)
+      const admitted = rows.filter(r => r.status !== 429 && r.status !== 403)
       const use = {
-        now: [...pending].filter(match).length, minute: ok.filter(r => Date.parse(r.at) > Date.now() - 60000).length,
+        now: running.length,
+        minute: admitted.filter(r => Date.parse(r.at) > nowMs - 60000).length + running.filter(r => Date.parse(r.at) > nowMs - 60000).length,
         tokens: ok.reduce((n, r) => n + r.in - r.cached + r.out, 0), refused: rows.filter(r => r.status === 429).length,
         cloud: 0, money: 0, month: 0,
       }

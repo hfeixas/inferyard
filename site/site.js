@@ -161,6 +161,17 @@ if (tour) {
   const open = tour.querySelector('#open-view')
   const dialog = tour.querySelector('dialog')
   onView(enlarge, () => enter(enlarge, 500, 18))
+  const prefetched = new Set()
+  const warmPreview = page => {
+    if (!page || prefetched.has(page)) return
+    prefetched.add(page)
+    const img = new Image()
+    img.src = `assets/preview/${page}.png`
+  }
+  choices.forEach(choice => {
+    choice.addEventListener('pointerenter', () => warmPreview(choice.dataset.page), { passive: true })
+    choice.addEventListener('focus', () => warmPreview(choice.dataset.page))
+  })
   choices.forEach(choice => choice.addEventListener('click', event => {
     const page = choice.dataset.page
     if (choice.getAttribute('aria-pressed') === 'true') return
@@ -209,7 +220,10 @@ languages.forEach(button => button.addEventListener('click', event => {
 document.querySelectorAll('pre').forEach(block => {
   const command = block.querySelector('code')
   const copy = document.createElement('button')
+  copy.type = 'button'
   copy.textContent = 'Copy'
+  const heading = block.closest('section')?.querySelector('h1, h2, h3')?.textContent?.trim()
+  if (heading) copy.setAttribute('aria-label', `Copy ${heading} command`)
   copy.setAttribute('aria-live', 'polite')
   let feedback
   copy.addEventListener('click', async () => {

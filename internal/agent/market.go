@@ -18,7 +18,8 @@ import (
 // Only the authenticated tunnel can reach these endpoints. Inventory and command
 // inspection are never part of the report readable with a client's key.
 type device struct {
-	change   sync.Mutex // serialize mutations, not inspection or inference
+	change   sync.Mutex // serialize service and launch mutations, not inspection or inference
+	transfer sync.Mutex // serialize streaming installs so long downloads do not block service stops
 	mu       sync.Mutex
 	child    *child
 	closed   bool
@@ -70,11 +71,15 @@ func (a *Agent) market(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "restart this agent with --manage to allow installations and serving", 403)
 			return
 		}
-		if !a.yard.change.TryLock() {
+		lock := &a.yard.change
+		if in.Service == "" && (in.Action == "push" || in.Action == "model") {
+			lock = &a.yard.transfer
+		}
+		if !lock.TryLock() {
 			http.Error(w, "another change is already in progress on this machine", 409)
 			return
 		}
-		defer a.yard.change.Unlock()
+		defer lock.Unlock()
 		if err := a.apply(r, in); err != nil {
 			http.Error(w, err.Error(), 400)
 			return
@@ -151,6 +156,25 @@ func (a *Agent) apply(r *http.Request, in market.Change) error {
 			}
 		}
 		return errors.New("that model isn't installed here")
+	case "remove-engine":
+		stock, err := a.inventory()
+		if err != nil {
+			return err
+		}
+		for _, id := range stock.Engines {
+			if id == in.Engine {
+				if stock.Run != nil && stock.Run.Engine == id {
+					return errors.New("stop this engine before removing it")
+				}
+				if stock.Saved != nil && stock.Saved.Engine == id {
+					if err := a.forgetLaunch(); err != nil {
+						return err
+					}
+				}
+				return os.RemoveAll(filepath.Join(a.o.MarketDir, id))
+			}
+		}
+		return errors.New("that engine isn't installed here")
 	default:
 		return errors.New("unknown device action")
 	}

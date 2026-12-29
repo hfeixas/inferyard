@@ -19,12 +19,14 @@ import (
 	"github.com/hfeixas/inferyard/internal/market"
 )
 
-// One engine download at the gateway and one change per device. Transfers
-// outlive the browser tab, not the gateway. Keep just the latest result per target.
+// One engine download at the gateway, plus decoupled transfer and service-control
+// lanes per device so a long weight download never blocks stopping or restarting a server.
 type marketplace struct {
 	dir      string
 	mu       sync.Mutex
+	seq      uint64
 	jobs     map[string]*transfer
+	controls map[string]*transfer
 	closed   bool
 	wg       sync.WaitGroup
 	download func(context.Context, string) (io.ReadCloser, error)
@@ -37,6 +39,10 @@ type transfer struct {
 	Total   int64  `json:"total"`
 	Done    bool   `json:"done"`
 	Error   string `json:"error,omitempty"`
+	engine  string
+	seq     uint64
+	began   time.Time
+	ended   time.Time
 	cancel  context.CancelFunc
 	written atomic.Int64
 }
@@ -49,6 +55,7 @@ func (t *transfer) Write(p []byte) (int, error) {
 func (m *marketplace) init(dir string) {
 	m.dir = filepath.Join(dir, "engines")
 	m.jobs = make(map[string]*transfer)
+	m.controls = make(map[string]*transfer)
 	m.download = market.Download
 }
 
@@ -56,6 +63,9 @@ func (m *marketplace) close() {
 	m.mu.Lock()
 	m.closed = true
 	for _, t := range m.jobs {
+		t.cancel()
+	}
+	for _, t := range m.controls {
 		t.cancel()
 	}
 	m.mu.Unlock()
@@ -74,19 +84,45 @@ func (g *Gateway) marketRoutes(mux *http.ServeMux) {
 		if inspect && bad(w, g.inspect(r.Context(), id, "services", &services)) {
 			return
 		}
-		reply(w, map[string]any{"services": services, "operation": g.market.progress(id)})
+		reply(w, map[string]any{"services": services, "operation": g.market.controlProgress(id)})
 	}))
 	mux.HandleFunc("POST /api/market", g.admin(g.marketChange))
 	mux.HandleFunc("DELETE /api/market", g.admin(func(w http.ResponseWriter, r *http.Request) {
 		m := &g.market
+		machine, jobID := r.URL.Query().Get("machine"), r.URL.Query().Get("id")
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		t := m.jobs[r.URL.Query().Get("machine")]
-		if t == nil || t.ID != r.URL.Query().Get("id") || t.Done {
-			http.Error(w, "this operation is no longer active", 409)
+		for _, lane := range []map[string]*transfer{m.jobs, m.controls} {
+			if t := lane[machine]; t != nil && t.ID == jobID && !t.Done {
+				t.cancel()
+				w.WriteHeader(204)
+				return
+			}
+		}
+		http.Error(w, "this operation is no longer active", 409)
+	}))
+	mux.HandleFunc("DELETE /api/market/cache", g.admin(func(w http.ResponseWriter, r *http.Request) {
+		e, found := market.FindEngine(r.URL.Query().Get("engine"))
+		if !found {
+			http.Error(w, "choose a published engine build", 400)
 			return
 		}
-		t.cancel()
+		m := &g.market
+		m.mu.Lock()
+		for _, t := range m.jobs {
+			if t != nil && !t.Done && t.engine == e.ID {
+				m.mu.Unlock()
+				http.Error(w, "this build is currently transferring; cancel or wait for it first", 409)
+				return
+			}
+		}
+		path := filepath.Join(m.dir, e.SHA256)
+		err := os.Remove(path)
+		m.mu.Unlock()
+		if err != nil && !os.IsNotExist(err) {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 		w.WriteHeader(204)
 	}))
 	mux.HandleFunc("GET /api/market/hub", g.admin(func(w http.ResponseWriter, r *http.Request) {
@@ -183,26 +219,85 @@ func (g *Gateway) marketView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cached := []string{}
+	var cacheBytes int64
+	seenDigest := map[string]bool{}
 	for _, e := range market.Engines {
 		if info, err := os.Stat(filepath.Join(m.dir, e.SHA256)); err == nil && info.Size() == e.Size {
 			cached = append(cached, e.ID)
+			if !seenDigest[e.SHA256] {
+				seenDigest[e.SHA256] = true
+				cacheBytes += e.Size
+			}
 		}
 	}
 	out["cached"] = cached
-	out["download"] = m.progress("")
+	out["cacheBytes"] = cacheBytes
+	out["download"] = m.jobProgress("")
 	if id != "" {
-		out["operation"] = m.progress(id)
+		out["operation"] = m.deviceProgress(id)
+		out["transfer"] = m.jobProgress(id)
+		out["control"] = m.controlProgress(id)
 	}
 	reply(w, out)
 }
 
-func (m *marketplace) progress(id string) map[string]any {
+func progressSnapshot(t *transfer) map[string]any {
+	if t == nil {
+		return nil
+	}
+	bytes := t.written.Load()
+	end := time.Now()
+	if t.Done && !t.ended.IsZero() {
+		end = t.ended
+	}
+	elapsed := max(time.Duration(0), end.Sub(t.began))
+	var bps int64
+	if !t.Done && bytes > 0 && elapsed >= 250*time.Millisecond {
+		bps = int64(float64(bytes) / elapsed.Seconds())
+	}
+	return map[string]any{
+		"id":        t.ID,
+		"action":    t.Action,
+		"label":     t.Label,
+		"total":     t.Total,
+		"bytes":     bytes,
+		"bps":       bps,
+		"elapsedMs": elapsed.Milliseconds(),
+		"done":      t.Done,
+		"error":     t.Error,
+	}
+}
+
+func (m *marketplace) jobProgress(id string) map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if t := m.jobs[id]; t != nil {
-		return map[string]any{"id": t.ID, "action": t.Action, "label": t.Label, "total": t.Total, "bytes": t.written.Load(), "done": t.Done, "error": t.Error}
+	return progressSnapshot(m.jobs[id])
+}
+
+func (m *marketplace) controlProgress(id string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return progressSnapshot(m.controls[id])
+}
+
+func (m *marketplace) deviceProgress(id string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, c := m.jobs[id], m.controls[id]
+	switch {
+	case j == nil:
+		return progressSnapshot(c)
+	case c == nil:
+		return progressSnapshot(j)
+	case !c.Done && j.Done:
+		return progressSnapshot(c)
+	case !j.Done && c.Done:
+		return progressSnapshot(j)
+	case c.seq > j.seq:
+		return progressSnapshot(c)
+	default:
+		return progressSnapshot(j)
 	}
-	return nil
 }
 
 func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
@@ -214,21 +309,32 @@ func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.URL.Query().Get("machine")
-	t := &transfer{ID: rand.Text(), Action: in.Action}
+	t := &transfer{ID: rand.Text(), Action: in.Action, began: time.Now()}
 	e, found := market.FindEngine(in.Engine)
+	isTransfer := false
 	switch in.Action {
 	case "download", "push":
 		if !found {
 			http.Error(w, "choose a published engine build", 400)
 			return
 		}
+		isTransfer = true
+		t.engine = e.ID
 		t.Label, t.Total = e.Name+" · "+e.Optimization+" · "+e.OS+"/"+e.Arch, e.Size
 	case "model":
 		if in.File == nil || !in.File.Valid() {
 			http.Error(w, "choose GGUF, MLX or Safetensors weights from Hugging Face", 400)
 			return
 		}
+		isTransfer = true
 		t.Label, t.Total = in.File.Name, in.File.Size
+	case "remove-engine":
+		if !found {
+			http.Error(w, "choose a published engine build", 400)
+			return
+		}
+		t.engine = e.ID
+		t.Label = "Remove " + e.Name
 	case "start", "restart", "recovery":
 		if in.Service == "" || in.Run == "" {
 			http.Error(w, "select a registered service and its current state", 400)
@@ -253,20 +359,26 @@ func (g *Gateway) marketChange(w http.ResponseWriter, r *http.Request) {
 	}
 	m := &g.market
 	m.mu.Lock()
-	if last := m.jobs[id]; m.closed || last != nil && !last.Done {
+	lane := m.controls
+	if isTransfer {
+		lane = m.jobs
+	}
+	if last := lane[id]; m.closed || last != nil && !last.Done {
 		m.mu.Unlock()
 		http.Error(w, "another change is in progress; wait for it to finish", 409)
 		return
 	}
+	m.seq++
+	t.seq = m.seq
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
 	t.cancel = cancel
-	m.jobs[id] = t
+	lane[id] = t
 	m.wg.Go(func() {
 		defer cancel()
 		err := m.apply(ctx, tr, t, in, e)
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		t.Done = true
+		t.Done, t.ended = true, time.Now()
 		if err != nil {
 			t.Error = err.Error()
 			if ctx.Err() == context.Canceled {

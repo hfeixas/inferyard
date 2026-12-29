@@ -3,6 +3,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -629,6 +630,12 @@ func (g *Gateway) requests(w http.ResponseWriter, r *http.Request) {
 		slices.SortStableFunc(found, func(a, b Record) int { return b.Ms - a.Ms })
 	case "first": // by how long each took to begin
 		slices.SortStableFunc(found, func(a, b Record) int { return b.waited() - a.waited() })
+	case "in":
+		slices.SortStableFunc(found, func(a, b Record) int { return b.In - a.In })
+	case "out":
+		slices.SortStableFunc(found, func(a, b Record) int { return b.Out - a.Out })
+	case "cost":
+		slices.SortStableFunc(found, func(a, b Record) int { return cmp.Compare(b.Cost, a.Cost) })
 	}
 	seen.into(out)
 	from := min(number(q, "from", 0, 0), len(found))
@@ -654,21 +661,12 @@ func (g *Gateway) usage(w http.ResponseWriter, r *http.Request) {
 		return x.At.After(since) && (only == "" || x.Key == only) && (run == "" || x.Run == run) && (task == "" || x.Task == task)
 	})
 	out["hours"], out["requests"], out["latest"] = hours, len(all), all[:min(60, len(all))]
-	var cost Money
-	unpriced := 0
-	for i := range all {
-		cost += all[i].Cost
-		unpriced += all[i].unpriced()
-	}
+	cost, unpriced, models, clients, runs, tasks, agents := usageBreakdowns(all)
 	out["cost"], out["unpriced"] = cost, unpriced
 	if run == "" && task == "" {
 		out["series"] = overTime(all, hours, time.Now())
 	}
-	out["models"] = totals(all, func(x Record) string { return x.Model })
-	out["clients"] = totals(all, func(x Record) string { return x.Client })
-	out["runs"] = totals(all, func(x Record) string { return x.Run })
-	out["tasks"] = totals(all, func(x Record) string { return x.Task })
-	out["agents"] = totals(all, func(x Record) string { return x.Agent })
+	out["models"], out["clients"], out["runs"], out["tasks"], out["agents"] = models, clients, runs, tasks, agents
 	reply(w, out)
 }
 

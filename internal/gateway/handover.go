@@ -18,15 +18,20 @@ import (
 // retire hands over, and until ctx ends gives back connections to the machines as they come free. The channel it returns is
 // closed when nothing more is written.
 func (g *Gateway) retire(ctx context.Context) <-chan struct{} {
+	if err := g.store.Flush(); err != nil {
+		g.log.Warn("the settings can't be flushed on shutdown", "err", err)
+	}
 	if err := g.fleet.remember(); err != nil {
 		g.log.Warn("the machines can't be written down for the next start", "err", err)
 	}
 	g.fleet.writing.Lock()
 	g.fleet.retired = true
 	g.fleet.writing.Unlock()
+	g.ledger.writeMu.Lock()
 	g.ledger.mu.Lock()
 	g.ledger.retired = true
 	g.ledger.mu.Unlock()
+	g.ledger.writeMu.Unlock()
 	g.gate.elsewhere(nil) // an even older one is the next one's to follow
 	began := time.Now()
 	g.giveBack(began)
