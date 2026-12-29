@@ -33,6 +33,8 @@ type File struct {
 	Format   string `json:"format,omitempty"`
 }
 
+const maxModelSize = 1 << 40 // 1 TiB covers 512 GB+ unified-memory and SSD-offloaded checkpoints
+
 var (
 	repoPart   = regexp.MustCompile(`^\w[\w.-]{0,95}$`)
 	filePart   = regexp.MustCompile(`^\w[\w.+-]*$`)
@@ -68,7 +70,7 @@ func singleGGUF(name string) bool {
 
 // Valid checks the complete descriptor, including when it came over the tunnel.
 func (f File) Valid() bool {
-	if f.Size <= 0 || f.Size > 256<<30 || !validRepo(f.Repo) ||
+	if f.Size <= 0 || f.Size > maxModelSize || !validRepo(f.Repo) ||
 		!commitID.MatchString(f.Revision) || !contentSHA.MatchString(f.SHA256) {
 		return false
 	}

@@ -23,8 +23,8 @@ import (
 // then exactly Size bytes per member in manifest order. No archive paths,
 // permissions or links are interpreted. Only payload bytes count as progress.
 const (
-	maxManifest = 64 << 10
-	maxMembers  = 256
+	maxManifest = 128 << 10
+	maxMembers  = 512
 )
 
 type snapshot struct {
@@ -119,7 +119,10 @@ func lookupSnapshot(ctx context.Context, repo, format string) (*hubModel, File, 
 	return m, f, nil
 }
 
-var shardName = regexp.MustCompile(`^model-(\d{5})-of-(\d{5})\.safetensors$`)
+var (
+	shardName     = regexp.MustCompile(`^model-(\d{5})-of-(\d{5})\.safetensors$`)
+	mlxWeightName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.safetensors$`)
+)
 
 func (s snapshot) allows(name string) bool {
 	if name == "config.json" || name == "model.safetensors" {
@@ -129,12 +132,32 @@ func (s snapshot) allows(name string) bool {
 		return false
 	}
 	switch name {
-	case "model.safetensors.index.json", "generation_config.json", "tokenizer.json", "tokenizer.model",
-		"tokenizer_config.json", "special_tokens_map.json", "added_tokens.json", "vocab.json", "merges.txt",
-		"chat_template.jinja", "processor_config.json", "preprocessor_config.json":
+	case "model.safetensors.index.json", "generation_config.json", "quantization_config.json", "engram_config.json",
+		"tokenizer.json", "tokenizer.model", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json",
+		"vocab.json", "merges.txt", "chat_template.jinja", "processor_config.json", "preprocessor_config.json",
+		"video_preprocessor_config.json":
 		return true
 	}
-	return shardName.MatchString(name)
+	if shardName.MatchString(name) {
+		return true
+	}
+	if s.Format == "MLX" {
+		if sub, ok := strings.CutPrefix(name, "engram/"); ok {
+			return mlxWeightName.MatchString(sub)
+		}
+		return mlxWeightName.MatchString(name)
+	}
+	return false
+}
+
+func (s snapshot) hasCustomShards() bool {
+	for _, m := range s.Members {
+		if strings.HasSuffix(m.Name, ".safetensors") && !strings.HasPrefix(m.Name, "engram/") &&
+			m.Name != "model.safetensors" && !shardName.MatchString(m.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *hubModel) snapshot() snapshot {
@@ -174,9 +197,9 @@ func (s snapshot) describe() (File, []byte) {
 	f := File{Repo: s.Repo, Name: name, Revision: s.Revision, Format: s.Format}
 	var previous string
 	var config, tokenizer, vocab, merges, single, index bool
-	var shards, total int
+	var shards, total, customShards int
 	for _, part := range s.Members {
-		if part.Name <= previous || !s.allows(part.Name) || part.Size <= 0 || part.Size > 256<<30-f.Size {
+		if part.Name <= previous || !s.allows(part.Name) || part.Size <= 0 || part.Size > maxModelSize-f.Size {
 			return File{}, nil
 		}
 		previous = part.Name
@@ -185,24 +208,33 @@ func (s snapshot) describe() (File, []byte) {
 			if !contentSHA.MatchString(part.Digest) {
 				return File{}, nil
 			}
+			if strings.HasPrefix(part.Name, "engram/") {
+				continue
+			}
 			if part.Name == "model.safetensors" {
 				single = true
 				continue
 			}
-			match := shardName.FindStringSubmatch(part.Name)
-			n, _ := strconv.Atoi(match[1])
-			count, _ := strconv.Atoi(match[2])
-			shards++
-			if n != shards || (shards > 1 && count != total) {
-				return File{}, nil
+			if match := shardName.FindStringSubmatch(part.Name); match != nil {
+				n, _ := strconv.Atoi(match[1])
+				count, _ := strconv.Atoi(match[2])
+				shards++
+				if n != shards || (shards > 1 && count != total) {
+					return File{}, nil
+				}
+				total = count
+				continue
 			}
-			total = count
+			customShards++
 			continue
 		}
 		if part.Size > 64<<20 || (!commitID.MatchString(part.Digest) && !contentSHA.MatchString(part.Digest)) {
 			return File{}, nil
 		}
-		if part.Size > 8<<20 && (strings.HasSuffix(part.Name, "config.json") || part.Name == "model.safetensors.index.json") {
+		if part.Size > 8<<20 && strings.HasSuffix(part.Name, "config.json") {
+			return File{}, nil
+		}
+		if part.Size > 32<<20 && part.Name == "model.safetensors.index.json" {
 			return File{}, nil
 		}
 		switch part.Name {
@@ -219,7 +251,9 @@ func (s snapshot) describe() (File, []byte) {
 		}
 	}
 	hasTokenizer := tokenizer || (vocab && merges)
-	completeWeights := (single && shards == 0) || (!single && shards > 0 && shards == total)
+	completeWeights := (single && shards == 0 && customShards == 0) ||
+		(!single && shards > 0 && shards == total && customShards == 0) ||
+		(s.Format == "MLX" && !single && customShards > 0 && (shards == 0 || shards == total) && index)
 	if !config || !completeWeights || (s.Format != "DFlash2" && !hasTokenizer) ||
 		(s.Format == "Safetensors" && shards > 0 && !index) {
 		return File{}, nil
@@ -363,6 +397,11 @@ func ReceiveSnapshot(dir string, src io.Reader, f File) error {
 	defer root.Close()
 	buf := make([]byte, 64<<10)
 	for _, part := range s.Members {
+		if subDir, _, ok := strings.Cut(part.Name, "/"); ok {
+			if err := root.MkdirAll(subDir, 0700); err != nil {
+				return err
+			}
+		}
 		file, err := root.OpenFile(part.Name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if err != nil {
 			return err
@@ -420,6 +459,12 @@ func (s snapshot) receiveMember(file *os.File, src io.Reader, part member, buf [
 			TrustRemoteCode bool              `json:"trust_remote_code"`
 			AutoMap         json.RawMessage   `json:"auto_map"`
 			WeightMap       map[string]string `json:"weight_map"`
+			OMLXDeepSeekV41 *struct {
+				EngramTables map[string]struct {
+					WeightFile string `json:"weight_file"`
+					ScaleFile  string `json:"scale_file"`
+				} `json:"engram_tables"`
+			} `json:"omlx_deepseek_v41"`
 		}
 		data := slices.Grow(buf[:0], int(n))[:n]
 		if _, err := file.ReadAt(data, 0); err != nil {
@@ -429,6 +474,19 @@ func (s snapshot) receiveMember(file *os.File, src io.Reader, part member, buf [
 			(s.Format == "Safetensors" && config.AutoMap != nil) {
 			return errors.New("invalid configuration or custom code requested")
 		}
+		if config.OMLXDeepSeekV41 != nil {
+			for _, entry := range config.OMLXDeepSeekV41.EngramTables {
+				for _, ef := range []string{entry.WeightFile, entry.ScaleFile} {
+					if ef == "" {
+						continue
+					}
+					_, ok := slices.BinarySearchFunc(s.Members, ef, func(m member, name string) int { return strings.Compare(m.Name, name) })
+					if !ok || !strings.HasSuffix(ef, ".safetensors") {
+						return errors.New("configuration refers to engram weights outside this snapshot")
+					}
+				}
+			}
+		}
 		var indexed [maxMembers]bool
 		for _, name := range config.WeightMap {
 			i, ok := slices.BinarySearchFunc(s.Members, name, func(m member, name string) int { return strings.Compare(m.Name, name) })
@@ -437,9 +495,9 @@ func (s snapshot) receiveMember(file *os.File, src io.Reader, part member, buf [
 			}
 			indexed[i] = true
 		}
-		if s.Format == "Safetensors" && part.Name == "model.safetensors.index.json" {
+		if (s.Format == "Safetensors" || s.hasCustomShards()) && part.Name == "model.safetensors.index.json" {
 			for i, m := range s.Members {
-				if strings.HasSuffix(m.Name, ".safetensors") && !indexed[i] {
+				if strings.HasSuffix(m.Name, ".safetensors") && !strings.HasPrefix(m.Name, "engram/") && !indexed[i] {
 					return errors.New("index does not cover all weights in this snapshot")
 				}
 			}

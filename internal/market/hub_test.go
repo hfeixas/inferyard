@@ -127,7 +127,7 @@ func TestHubFileValidation(t *testing.T) {
 		f.Repo = repo
 		reject(f)
 	}
-	for _, size := range []int64{-1, 0, (256 << 30) + 1} {
+	for _, size := range []int64{-1, 0, maxModelSize + 1} {
 		f := base
 		f.Size = size
 		reject(f)

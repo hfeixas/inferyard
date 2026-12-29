@@ -278,11 +278,12 @@ async function browse(repo = '') {
   if (view) page.render()
 }
 
-function memoryFit(m, bytes) {
+function memoryFit(m, bytes, file) {
   if (!m?.memoryGB) return null
   const ram = m.memoryGB * 2 ** 30
-  if (bytes >= ram) return h('p.market-warn', `Larger than ${m.memoryGB} GB device RAM`)
-  if (bytes >= ram * 0.78) return h('p.market-warn', `Tight fit on ${m.memoryGB} GB RAM · leave headroom for context`)
+  const engram = file?.format === 'MLX' && /deepseek[-_.]?v?4\.?1/i.test(file.repo) && bytes > 260 * 2 ** 30
+  if (bytes >= ram) return h('p.market-warn', engram ? `${size(bytes)} on disk (includes SSD Engram tables) · check resident RAM fit for ${m.memoryGB} GB` : `Larger than ${m.memoryGB} GB device RAM`)
+  if (bytes >= ram * 0.78) return h('p.market-warn', engram ? `Fits ${m.memoryGB} GB RAM (includes SSD Engram tables)` : `Tight fit on ${m.memoryGB} GB RAM · leave headroom for context`)
   return h('span.market-fit', `Fits ${m.memoryGB} GB RAM`)
 }
 
@@ -299,7 +300,7 @@ function weights(v, m, d) {
           oninput: e => { hub.fileFilter = e.target.value; page.render() } })),
       shown.length ? h('.panel.market-list', shown.map(file => {
         const installed = d?.enabled && d.models.some(f => f.sha256 === file.sha256)
-        const quant = quantTag(file.name), fit = memoryFit(m, file.size)
+        const quant = quantTag(file.name), fit = memoryFit(m, file.size, file)
         const source = hubURL(file.repo) + (file.format ? '/tree/' + file.revision : '/blob/' + file.revision + '/' + file.name)
         return h('.weight', { 'data-key': file.name }, h('div',
           h('.weight-head', h('b', file.name), quant && h('span.quant', quant)),

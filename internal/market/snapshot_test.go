@@ -375,6 +375,67 @@ func TestMLXInvalidSnapshots(t *testing.T) {
 	}
 }
 
+func TestMLXCustomShardsEngramAndLargeSnapshots(t *testing.T) {
+	// Real MLX conversions (such as DeepSeek-V4.1 packs for mlx-serve and oMLX)
+	// use custom indexed shard names (layer-00-a.safetensors), SSD-offloaded
+	// engram/ tables, and total sizes past 256 GiB on 512 GB Macs.
+	files := map[string][]byte{
+		"config.json":                             []byte(`{"model_type":"deepseek_v41","omlx_deepseek_v41":{"engram_tables":{"l1":{"weight_file":"engram/model-00047-of-00048.safetensors","scale_file":"engram/model-00047-of-00048.safetensors"}}}}`),
+		"tokenizer.json":                          []byte(`{"version":"1.0"}`),
+		"layer-00-a.safetensors":                  tinyWeights(),
+		"layer-00-b.safetensors":                  tinyWeights(),
+		"engram/model-00047-of-00048.safetensors": tinyWeights(),
+		"model.safetensors.index.json":            []byte(`{"weight_map":{"a":"layer-00-a.safetensors","b":"layer-00-b.safetensors"}}`),
+	}
+	snapshotHub(t, files, nil)
+	f := tinySnapshot(t)
+	body, err := StreamSnapshot(t.Context(), f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	dir := t.TempDir()
+	if err := ReceiveSnapshot(dir, body, f); err != nil {
+		t.Fatalf("receive custom MLX + engram snapshot: %v", err)
+	}
+	for name, want := range files {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+
+	// Custom-named MLX shards without model.safetensors.index.json must stay unlisted.
+	noIndex := map[string][]byte{
+		"config.json":            []byte(`{}`),
+		"tokenizer.json":         []byte(`{}`),
+		"layer-00-a.safetensors": tinyWeights(),
+	}
+	snapshotHub(t, noIndex, nil)
+	if got, err := FilesMLX(t.Context(), "open/tiny"); err != nil || len(got) != 0 {
+		t.Fatalf("expected unindexed custom shards to be unlisted, got %+v, %v", got, err)
+	}
+
+	// Large (>256 GiB, <=1 TiB) snapshot metadata must validate cleanly.
+	s := snapshot{
+		Repo:     "ddalcu/DeepSeek-V4.1-Flash-1214-MLX-Serve-Lossless",
+		Revision: hubRevision,
+		Format:   "MLX",
+		Members: []member{
+			{"config.json", 49227, hubRevision},
+			{"engram/model-00047-of-00048.safetensors", 101535150936, hubDigest},
+			{"engram/model-00048-of-00048.safetensors", 101537926640, hubDigest},
+			{"model-00001-of-00002.safetensors", 154500000000, hubDigest},
+			{"model-00002-of-00002.safetensors", 154500000000, hubDigest},
+			{"model.safetensors.index.json", 155242, hubRevision},
+			{"tokenizer.json", 6367257, hubRevision},
+		},
+	}
+	large, raw := s.describe()
+	if !large.Valid() || len(raw) == 0 || large.Size <= 256<<30 {
+		t.Fatalf("477 GiB MLX snapshot rejected: %+v", large)
+	}
+}
+
 func TestMLXStreamLimitsAndCancellation(t *testing.T) {
 	for _, response := range []string{"{", "{}extra", "cancel"} {
 		t.Run(response, func(t *testing.T) {
